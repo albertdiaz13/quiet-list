@@ -231,3 +231,110 @@ test('clearing a list counts once per fill, and only when it is really clear', (
   award(); assert.equal(clearedOf(s), 2, 'a new task makes the next clear count');
   assert.equal(validate(JSON.parse(JSON.stringify(s))).stats.cleared, 2);
 });
+
+// ---- sub-steps and assistant suggestions ----
+import { stepsOf, proposalsOf, proposalFits, STEP_MAX } from '../dist/model.js';
+
+test('a task holds a few checkable steps; they survive validation, the bin and a restore', () => {
+  const s = initial(), l = s.lists[0];
+  const [t, a, b, c, d] = ids(5);
+  applyOp(s, { type: 'add_item', listId: l.id, id: t, text: 'Plan the trip' });
+  applyOp(s, { type: 'add_step', listId: l.id, itemId: t, id: a, text: ' Book train ' });
+  applyOp(s, { type: 'add_step', listId: l.id, itemId: t, id: a, text: 'Book train again' });          // same id re-sent
+  applyOp(s, { type: 'add_step', listId: l.id, itemId: t, id: b, text: 'Pack' });
+  applyOp(s, { type: 'add_step', listId: l.id, itemId: t, id: c, text: 'Water plants' });
+  assert.equal(STEP_MAX, 3);
+  assert.throws(() => applyOp(s, { type: 'add_step', listId: l.id, itemId: t, id: d, text: 'One too many' }));
+  assert.throws(() => applyOp(s, { type: 'add_step', listId: l.id, itemId: t, id: 'x y', text: 'bad id' }));
+  applyOp(s, { type: 'update_step', listId: l.id, itemId: t, stepId: b, done: true });
+  applyOp(s, { type: 'update_step', listId: l.id, itemId: t, stepId: c, text: 'Water the plants' });
+  assert.throws(() => applyOp(s, { type: 'update_step', listId: l.id, itemId: t, stepId: c, text: '  ' }));
+  assert.throws(() => applyOp(s, { type: 'update_step', listId: l.id, itemId: t, stepId: 'nope', done: true }));
+  applyOp(s, { type: 'delete_step', listId: l.id, itemId: t, stepId: a });
+  applyOp(s, { type: 'delete_step', listId: l.id, itemId: t, stepId: a });
+  assert.deepEqual(stepsOf(l.tasks[0]), [{ id: b, text: 'Pack', done: true }, { id: c, text: 'Water the plants', done: false }]);
+  assert.equal(validate(JSON.parse(JSON.stringify(s))).lists[0].tasks[0].steps.length, 2);
+  // finishing the task leaves its steps alone; deleting and restoring keeps them
+  applyOp(s, { type: 'update_item', listId: l.id, itemId: t, done: true });
+  applyOp(s, { type: 'delete_item', listId: l.id, itemId: t });
+  applyOp(s, { type: 'restore_trash', trashId: trashOf(s)[0].id });
+  assert.deepEqual(stepsOf(l.tasks[0]).map(x => x.text), ['Pack', 'Water the plants']);
+  // malformed steps in a backup are dropped, never fatal; a task without steps has no steps key
+  l.tasks[0].steps = [null, { id: 'ok', text: 'fine', done: false }, { id: 'ok', text: 'dup', done: false }, { id: 'z', text: '', done: false }, { id: 'q', text: 'x', done: 'yes' }];
+  validate(s);
+  assert.deepEqual(l.tasks[0].steps, [{ id: 'ok', text: 'fine', done: false }]);
+  l.tasks[0].steps = 'nonsense'; validate(s);
+  assert.ok(!('steps' in l.tasks[0]));
+});
+
+test('assistant suggestions wait for approval; approving applies exactly what was shown', () => {
+  const s = initial(), l = s.lists[0];
+  const [a, b, c, d] = ids(4);
+  for (const [i, text] of [[a, 'Buy milk'], [b, 'buy milk!'], [c, 'Call the vet'], [d, 'Milk']]) applyOp(s, { type: 'add_item', listId: l.id, id: i, text });
+  const merge = { id: 'p-merge', kind: 'merge', listId: l.id, keepId: a, removeIds: [b, d], text: 'Buy milk', reason: 'Three notes about the same thing' };
+  const order = { id: 'p-order', kind: 'reorder', listId: l.id, order: [c, a, b, d], reason: 'Calls first' };
+  applyOp(s, { type: 'add_proposal', proposal: merge });
+  applyOp(s, { type: 'add_proposal', proposal: order });
+  applyOp(s, { type: 'add_proposal', proposal: order });                                             // same id again
+  assert.equal(proposalsOf(s).length, 2);
+  assert.deepEqual(texts(l), ['Buy milk', 'buy milk!', 'Call the vet', 'Milk'], 'nothing changes until approved');
+  // malformed or mismatched suggestions are refused outright
+  for (const bad of [{ id: 'x', kind: 'merge', listId: l.id, keepId: a, removeIds: [a] }, { id: 'x', kind: 'merge', listId: l.id, keepId: a, removeIds: ['ghost'] },
+    { id: 'x', kind: 'reorder', listId: l.id, order: [a] }, { id: 'x', kind: 'reorder', listId: 'nope', order: [a, b] }, { id: 'x', kind: 'delete_everything', listId: l.id }, null]) {
+    assert.throws(() => applyOp(s, { type: 'add_proposal', proposal: bad }));
+  }
+  // dismiss one: gone, list untouched
+  applyOp(s, { type: 'resolve_proposal', proposalId: 'p-order', accept: false });
+  assert.deepEqual(texts(l), ['Buy milk', 'buy milk!', 'Call the vet', 'Milk']);
+  // approve the merge: duplicates go to the bin (recoverable), the kept one stays
+  applyOp(s, { type: 'resolve_proposal', proposalId: 'p-merge', accept: true });
+  assert.deepEqual(texts(l), ['Buy milk', 'Call the vet']);
+  assert.deepEqual(trashOf(s).map(e => e.task.text).sort(), ['Milk', 'buy milk!']);
+  assert.equal(proposalsOf(s).length, 0);
+  assert.ok(!('proposals' in s));
+  // a reorder only moves tasks that still exist and are open; newer tasks keep their place after them
+  const [e] = ids(1);
+  applyOp(s, { type: 'add_item', listId: l.id, id: e, text: 'Added later' });
+  applyOp(s, { type: 'add_proposal', proposal: { id: 'p2', kind: 'reorder', listId: l.id, order: [c, a], reason: '' } });
+  applyOp(s, { type: 'update_item', listId: l.id, itemId: a, done: true });
+  assert.equal(proposalFits(s, proposalsOf(s)[0]), false, 'stale once one of its two tasks is done');
+  applyOp(s, { type: 'resolve_proposal', proposalId: 'p2', accept: true });
+  assert.deepEqual(texts(l), ['Buy milk', 'Call the vet', 'Added later'], 'a stale suggestion changes nothing even if approved');
+  assert.equal(validate(JSON.parse(JSON.stringify(s))).lists.length, 3);
+});
+
+
+// ---- documents written before steps, sharing and suggestions existed ----
+import fixture from './fixture.cjs';
+test('a document from the previous version passes through untouched, and new features only add to the task they are used on', () => {
+  const old = fixture.existingData();
+  assert.equal(old.lists.length, 21);
+  assert.equal(old.lists.reduce((n, l) => n + l.tasks.length, 0), 205);
+  const doc = validate(structuredClone(old));
+  assert.deepEqual(doc, old, 'validating changes nothing: no steps, markers or suggestions are invented');
+  assert.equal(JSON.stringify(doc), JSON.stringify(old), 'same keys in the same order, so the stored text is identical');
+
+  // ordinary work on one task leaves every other list and task exactly as it was
+  const list = doc.lists[2], task = list.tasks[0];
+  applyOp(doc, { type: 'add_step', listId: list.id, itemId: task.id, id: 's1', text: 'First part' });
+  applyOp(doc, { type: 'update_step', listId: list.id, itemId: task.id, stepId: 's1', done: true });
+  assert.deepEqual(stepsOf(doc.lists[2].tasks[0]), [{ id: 's1', text: 'First part', done: true }]);
+  const others = d => ({ ...d, lists: d.lists.map((l, i) => (i === 2 ? { ...l, tasks: l.tasks.slice(1) } : l)) });
+  assert.deepEqual(others(doc), others(old), 'only the one task changed');
+  assert.equal(doc.lists[2].tasks[0].done, old.lists[2].tasks[0].done, 'ticking a step never completes the task');
+  // taking the last step away returns the task to the old shape (apart from its revision counter)
+  applyOp(doc, { type: 'delete_step', listId: list.id, itemId: task.id, stepId: 's1' });
+  assert.deepEqual(Object.keys(doc.lists[2].tasks[0]), ['id', 'text', 'done', 'rev']);
+  assert.equal(doc.stats.cleared, 9);
+  assert.deepEqual(doc.trash, old.trash);
+  assert.equal(doc.lists[19].fresh, false, 'a list that already counted stays counted');
+  assert.equal('proposals' in doc, false);
+
+  // a suggestion that is dismissed leaves no trace
+  const open = doc.lists[0].tasks.filter(t => !t.done);
+  const before = JSON.stringify(doc);
+  applyOp(doc, { type: 'add_proposal', proposal: { id: 'p1', kind: 'reorder', listId: doc.lists[0].id, order: [open[1].id, open[0].id] } });
+  assert.equal(proposalsOf(doc).length, 1);
+  applyOp(doc, { type: 'resolve_proposal', proposalId: 'p1', accept: false });
+  assert.equal(JSON.stringify(doc), before);
+});

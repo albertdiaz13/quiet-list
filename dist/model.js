@@ -96,14 +96,72 @@ export function validate(data) {
       }
       ids.add(task.id);
       if (!isRev(task.rev)) task.rev = 1;
+      if ('steps' in task) { task.steps = cleanSteps(task.steps); if (!task.steps.length) delete task.steps; }
     }
   }
   // Optional extras. Anything malformed in them is dropped rather than refusing the whole document.
   for (const list of data.lists) if ('fresh' in list && list.fresh !== false) delete list.fresh;
+  for (const list of data.lists) { if ('link' in list && (typeof list.link !== 'string' || !list.link)) delete list.link; }
   if ('trash' in data) data.trash = cleanTrash(data.trash);
+  if ('proposals' in data) { data.proposals = cleanProposals(data.proposals); if (!data.proposals.length) delete data.proposals; }
   if ('stats' in data) data.stats = { cleared: clearedOf(data) };
   data.version = SCHEMA_VERSION;
   return data;
+}
+
+// ---- sub-steps: a few small checkable steps under one task ----
+export const STEP_MAX = 3;
+export const STEP_TEXT = 200;
+function cleanSteps(steps) {
+  if (!Array.isArray(steps)) return [];
+  const seen = new Set();
+  return steps.filter(step => {
+    if (!step || typeof step.id !== 'string' || !ID_PATTERN.test(step.id) || seen.has(step.id)) return false;
+    if (typeof step.text !== 'string' || !step.text.trim() || step.text.length > STEP_TEXT || typeof step.done !== 'boolean') return false;
+    seen.add(step.id);
+    return true;
+  }).slice(0, STEP_MAX).map(step => ({ id: step.id, text: step.text, done: step.done }));
+}
+export const stepsOf = task => (Array.isArray(task.steps) ? task.steps : []);
+function cleanStepText(text) {
+  text = String(text ?? '').trim();
+  if (!text || text.length > STEP_TEXT) throw Error(`Write a step, up to ${STEP_TEXT} characters.`);
+  return text;
+}
+
+// ---- suggestions from a connected assistant ----
+// An assistant can only propose. Nothing changes until the owner approves a proposal in the app.
+export const PROPOSAL_MAX = 20;
+const okId = value => typeof value === 'string' && ID_PATTERN.test(value);
+function cleanProposal(p) {
+  if (!p || !okId(p.id) || !okId(p.listId)) return null;
+  const reason = typeof p.reason === 'string' ? p.reason.trim().slice(0, 200) : '';
+  if (p.kind === 'merge') {
+    if (!okId(p.keepId) || !Array.isArray(p.removeIds) || !p.removeIds.length || p.removeIds.length > 10 || !p.removeIds.every(okId)) return null;
+    if (p.removeIds.includes(p.keepId) || new Set(p.removeIds).size !== p.removeIds.length) return null;
+    const out = { id: p.id, kind: 'merge', listId: p.listId, keepId: p.keepId, removeIds: [...p.removeIds], reason };
+    if (p.text != null) { if (!okText(p.text, LIMITS.text)) return null; out.text = p.text.trim(); }
+    return out;
+  }
+  if (p.kind === 'reorder') {
+    if (!Array.isArray(p.order) || p.order.length < 2 || p.order.length > 500 || !p.order.every(okId) || new Set(p.order).size !== p.order.length) return null;
+    return { id: p.id, kind: 'reorder', listId: p.listId, order: [...p.order], reason };
+  }
+  return null;
+}
+function cleanProposals(list) {
+  if (!Array.isArray(list)) return [];
+  const seen = new Set();
+  return list.map(cleanProposal).filter(p => p && !seen.has(p.id) && seen.add(p.id)).slice(0, PROPOSAL_MAX);
+}
+export const proposalsOf = state => (Array.isArray(state.proposals) ? state.proposals : []);
+// Does a proposal still describe the list as it is now? (Tasks may have changed since it was made.)
+export function proposalFits(state, p) {
+  const list = state.lists.find(l => l.id === p.listId);
+  if (!list) return false;
+  const open = new Set(list.tasks.filter(t => !t.done).map(t => t.id));
+  if (p.kind === 'merge') return open.has(p.keepId) && p.removeIds.every(id => open.has(id));
+  return p.order.filter(id => open.has(id)).length >= 2;
 }
 
 // ---- recently deleted, and the tally of cleared lists ----
@@ -140,7 +198,12 @@ function toTrash(state, entry, now) {
   const record = { ...entry, at: today };
   state.trash = [record, ...trashOf(state).filter(e => e.id !== record.id && today - e.at <= TRASH_DAYS)].slice(0, TRASH_MAX);
 }
-const plainTask = task => ({ id: task.id, text: task.text, done: task.done });
+// A task coming back from the bin or a backup: fresh id if its old one is taken, steps kept if they are sound.
+function revive(state, task) {
+  const steps = cleanSteps(task.steps);
+  return { id: hasId(state, task.id) ? id() : task.id, text: task.text.trim(), done: task.done, rev: 1, ...(steps.length ? { steps } : {}) };
+}
+const plainTask = task => ({ id: task.id, text: task.text, done: task.done, ...(stepsOf(task).length ? { steps: stepsOf(task).map(s => ({ ...s })) } : {}) });
 
 function cleanName(name) {
   name = String(name ?? '').trim();
@@ -317,18 +380,90 @@ export function applyOp(state, op, now = Date.now()) {
       if (entry.kind === 'task') {
         const home = state.lists.find(l => l.id === entry.listId) ?? state.lists[0];
         if (home.tasks.length >= LIMITS.tasks) throw Error('That list is full.');
-        home.tasks.unshift({ id: hasId(state, entry.task.id) ? id() : entry.task.id, text: entry.task.text.trim(), done: entry.task.done, rev: 1 });
+        home.tasks.unshift(revive(state, entry.task));
         if (!entry.task.done) delete home.fresh;
       } else {
         if (state.lists.length >= LIMITS.lists) throw Error(`This prototype supports ${LIMITS.lists} lists.`);
         const back = newList(entry.list.name.trim(), COLORS.includes(entry.list.color) ? entry.list.color : COLORS[0], hasId(state, entry.list.id) ? id() : entry.list.id);
         state.lists.push(back);
-        for (const task of entry.list.tasks) back.tasks.push({ id: hasId(state, task.id) ? id() : task.id, text: task.text.trim(), done: task.done, rev: 1 });
+        for (const task of entry.list.tasks) back.tasks.push(revive(state, task));
       }
       state.trash = trashOf(state).filter(e => e.id !== entry.id);
       return state;
     }
     case 'empty_trash': state.trash = []; return state;
+    // A pointer to a list someone else shared (server use only; see server/app.js).
+    case 'link_list': {
+      if (state.lists.some(l => l.id === op.id)) return state;
+      if (!okId(op.id) || typeof op.owner !== 'string' || !op.owner) throw Error('Invalid change.');
+      if (state.lists.length >= LIMITS.lists) throw Error(`This prototype supports ${LIMITS.lists} lists.`);
+      state.lists.push({ id: op.id, name: cleanName(op.name), color: COLORS.includes(op.color) ? op.color : COLORS[0], rev: 1, tasks: [], link: op.owner });
+      return state;
+    }
+    case 'unlink_list': state.lists = state.lists.filter(l => !(l.id === op.listId && l.link)); return state;
+    case 'add_step': {
+      const task = findTask(list(), op.itemId);
+      const steps = stepsOf(task);
+      if (typeof op.id === 'string' && steps.some(s => s.id === op.id)) return state;               // already applied
+      if (steps.length >= STEP_MAX) throw Error(`A task holds up to ${STEP_MAX} steps.`);
+      if (!okId(op.id)) throw Error('Invalid id.');
+      task.steps = [...steps, { id: op.id, text: cleanStepText(op.text), done: false }];
+      task.rev += 1;
+      return state;
+    }
+    case 'update_step': {
+      const task = findTask(list(), op.itemId);
+      const step = stepsOf(task).find(s => s.id === op.stepId);
+      if (!step) throw Error('Step not found.');
+      const patch = patchOf(op, { text: 'string', done: 'boolean' });
+      if ('text' in patch) step.text = cleanStepText(patch.text);
+      if ('done' in patch) step.done = patch.done;
+      task.rev += 1;
+      return state;
+    }
+    case 'delete_step': {
+      const task = findTask(list(), op.itemId);
+      if (!stepsOf(task).some(s => s.id === op.stepId)) return state;                                // already gone
+      task.steps = stepsOf(task).filter(s => s.id !== op.stepId);
+      if (!task.steps.length) delete task.steps;
+      task.rev += 1;
+      return state;
+    }
+    // A suggestion arrives (from the assistant endpoint only) and waits for the owner.
+    case 'add_proposal': {
+      const p = cleanProposal(op.proposal);
+      if (!p) throw Error('That suggestion is not in a form this app understands.');
+      findList(state, p.listId);
+      if (!proposalFits(state, p)) throw Error('That suggestion does not match the tasks on the list.');
+      if (proposalsOf(state).some(x => x.id === p.id)) return state;
+      state.proposals = [...proposalsOf(state), p].slice(-PROPOSAL_MAX);
+      return state;
+    }
+    // The owner's answer. Approving applies it; either way the suggestion is removed.
+    case 'resolve_proposal': {
+      const p = proposalsOf(state).find(x => x.id === op.proposalId);
+      if (!p) return state;
+      const rest = proposalsOf(state).filter(x => x.id !== p.id);
+      if (op.accept === true && proposalFits(state, p)) {
+        const target = findList(state, p.listId);
+        if (p.kind === 'merge') {
+          const keep = findTask(target, p.keepId);
+          if (p.text) { keep.text = cleanText(p.text); keep.rev += 1; }
+          for (const goneId of p.removeIds) {
+            const gone = deleteTask(target, goneId);
+            toTrash(state, { id: `t-${gone.id}`.slice(0, 64), kind: 'task', listId: target.id, listName: target.name, task: plainTask(gone) }, now);
+          }
+        } else {
+          const open = target.tasks.filter(t => !t.done), done = target.tasks.filter(t => t.done);
+          const byId = new Map(open.map(t => [t.id, t]));
+          const first = p.order.filter(id => byId.has(id)).map(id => byId.get(id));
+          const named = new Set(first.map(t => t.id));
+          target.tasks = [...first, ...open.filter(t => !named.has(t.id)), ...done];
+        }
+      }
+      if (rest.length) state.proposals = rest; else delete state.proposals;
+      return state;
+    }
     // Counts a cleared list, once per "fill": the list must have tasks, all done, and something
     // must have been added since it last counted. Anything else is quietly ignored.
     case 'award_clear': {
@@ -347,7 +482,7 @@ export function applyOp(state, op, now = Date.now()) {
         const copy = newList(item.name.trim(), item.color, hasId(state, item.id) ? id() : item.id);
         state.lists.push(copy);
         for (const task of item.tasks) {
-          copy.tasks.push({ id: hasId(state, task.id) ? id() : task.id, text: task.text.trim(), done: task.done, rev: 1 });
+          copy.tasks.push(revive(state, task));
         }
       }
       return state;
@@ -358,6 +493,7 @@ export function applyOp(state, op, now = Date.now()) {
       state.lists = doc.lists;
       if ('trash' in doc) state.trash = doc.trash;
       if ('stats' in doc) state.stats = doc.stats;
+      delete state.proposals;
       return state;
     }
     default: throw Error('Unknown change.');

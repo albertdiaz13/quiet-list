@@ -54,7 +54,7 @@ test('official MCP client: discovers OAuth, registers, gets consent, then uses e
   await done;
   assert.equal(client.getServerVersion().name, 'quiet-list');
   const { tools } = await client.listTools();
-  assert.deepEqual(tools.map(t => t.name), ['list_lists', 'get_list', 'add_task', 'edit_task', 'complete_task']);
+  assert.deepEqual(tools.map(t => t.name), ['list_lists', 'get_list', 'add_task', 'edit_task', 'complete_task', 'suggest_tidy_up']);
 
   const lists = (await client.callTool({ name: 'list_lists', arguments: {} })).structuredContent.lists;
   const listId = lists[0].id;

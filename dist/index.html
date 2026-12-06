@@ -37,6 +37,13 @@
   <symbol id="i-undo" viewBox="0 0 24 24"><path d="M9 6L5 10l4 4M5 10h9a5 5 0 010 10h-3" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/></symbol>
   <symbol id="i-up" viewBox="0 0 24 24"><path d="M12 19V6M6.5 11.5L12 6l5.5 5.5" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/></symbol>
   <symbol id="i-down" viewBox="0 0 24 24"><path d="M12 5v13M6.5 12.5L12 18l5.5-5.5" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+  <symbol id="i-focus" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8" fill="none" stroke="currentColor" stroke-width="2.2"/><circle cx="12" cy="12" r="3" fill="currentColor"/></symbol>
+  <symbol id="i-steps" viewBox="0 0 24 24"><path d="M5 5v9a3 3 0 003 3h3M5 9h6M15 9h4M15 17h4" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+  <symbol id="i-people" viewBox="0 0 24 24"><circle cx="9" cy="8.5" r="3.2" fill="none" stroke="currentColor" stroke-width="2.2"/><path d="M3.5 19c.6-3.3 2.7-5 5.5-5s4.9 1.7 5.5 5M15.5 5.6a3.1 3.1 0 010 5.8M17.5 14.4c1.7.7 2.7 2.3 3 4.6" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"/></symbol>
+  <symbol id="i-lock" viewBox="0 0 24 24"><rect x="5.5" y="10.5" width="13" height="9.5" rx="2.6" fill="none" stroke="currentColor" stroke-width="2.2"/><path d="M8.5 10.5V8a3.5 3.5 0 017 0v2.5" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"/></symbol>
+  <symbol id="i-lists" viewBox="0 0 24 24"><path d="M5 7h14M5 12h14M5 17h9" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"/></symbol>
+  <symbol id="i-wand" viewBox="0 0 24 24"><path d="M5 19L15.5 8.5M14 4.5v3M12.5 6h3M19 10.5v3M17.5 12h3M8 4.5v2M7 5.5h2" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"/></symbol>
+  <symbol id="i-join" viewBox="0 0 24 24"><path d="M7 5v5a4 4 0 004 4h6M13.5 10.5L17 14l-3.5 3.5" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round"/></symbol>
   <symbol id="i-gear" viewBox="0 0 24 24"><path d="M4 7h10M18 7h2M4 17h2M10 17h10" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"/><circle cx="16" cy="7" r="2.3" fill="none" stroke="currentColor" stroke-width="2.4"/><circle cx="8" cy="17" r="2.3" fill="none" stroke="currentColor" stroke-width="2.4"/></symbol>
 </svg>
 
@@ -44,9 +51,13 @@
   <section id="home" class="pane hue" aria-label="All lists">
     <header class="bar">
       <div class="brand"><svg class="mark"><use href="#i-mark"/></svg><span>Quiet List</span></div>
-      <button id="open-trophies" class="icon-btn" type="button" aria-label="Trophies"><svg><use href="#i-trophy"/></svg></button>
-      <button id="open-settings" class="icon-btn" type="button" aria-label="Settings"><svg><use href="#i-gear"/></svg></button>
     </header>
+    <nav id="home-dock" class="dock" aria-label="App">
+      <button id="open-settings" class="dock-btn" type="button" aria-label="Settings"><svg><use href="#i-gear"/></svg></button>
+      <button id="open-trophies" class="dock-btn" type="button" aria-label="Trophies"><svg><use href="#i-trophy"/></svg></button>
+      <button id="home-search" class="dock-btn" type="button" aria-label="Search all lists"><svg><use href="#i-search"/></svg></button>
+      <button id="home-add" class="dock-btn primary" type="button" aria-label="New list"><svg><use href="#i-plus"/></svg></button>
+    </nav>
     <div id="home-scroll" class="scroll">
       <div id="home-pull" class="pull" aria-hidden="true"><svg><use href="#i-plus"/></svg><span id="home-pull-text">Pull for a new list</span></div>
       <div id="home-content">
@@ -56,6 +67,7 @@
         <input id="search-text" type="text" inputmode="search" maxlength="100" enterkeyhint="search" autocapitalize="none" placeholder="Search all lists">
         <button id="search-clear" class="icon-btn" type="button" aria-label="Clear search" hidden><svg><use href="#i-close"/></svg></button>
       </form>
+      <button id="tidy-open" class="notice" type="button" hidden><svg aria-hidden="true"><use href="#i-wand"/></svg><span><b id="tidy-count"></b><small>Nothing changes until you approve it.</small></span><span class="notice-go">Review</span></button>
       <p id="results-note" class="note results-note" role="status" aria-live="polite" hidden></p>
       <ol id="results" class="rows" aria-label="Search results" hidden></ol>
       <ol id="lists" class="tiles" aria-label="Your lists"></ol>
@@ -67,14 +79,19 @@
 
   <section id="list" class="pane" aria-labelledby="title">
     <header class="bar" id="list-bar">
-      <button id="back" class="icon-btn" type="button" aria-label="All lists"><svg><use href="#i-back"/></svg></button>
       <div class="bar-title">
         <h1 id="title" class="title" tabindex="-1"></h1>
         <p id="count" class="count"></p>
       </div>
-      <button id="pick" class="icon-btn" type="button" aria-label="Pick one task for me"><svg><use href="#i-dice"/></svg></button>
-      <button id="list-more" class="icon-btn" type="button" aria-label="List options"><svg><use href="#i-more"/></svg></button>
+      <button id="back-top" class="icon-btn back-top" type="button" aria-label="All lists"><svg><use href="#i-lists"/></svg></button>
     </header>
+    <nav id="list-dock" class="dock" aria-label="List">
+      <button id="back" class="dock-btn" type="button" aria-label="All lists"><svg><use href="#i-back"/></svg></button>
+      <button id="pick" class="dock-btn" type="button" aria-label="Pick one task for me"><svg><use href="#i-dice"/></svg></button>
+      <button id="focus-open" class="dock-btn" type="button" aria-label="Focus on three tasks"><svg><use href="#i-focus"/></svg></button>
+      <button id="list-more" class="dock-btn" type="button" aria-label="List options"><svg><use href="#i-more"/></svg></button>
+      <button id="fab" class="dock-btn primary" type="button" aria-label="Add a thought"><svg><use href="#i-plus"/></svg></button>
+    </nav>
     <nav id="pager" class="pager" aria-label="Switch list"></nav>
     <div id="scroller" class="scroll">
       <div id="pull" class="pull" aria-hidden="true"><svg><use href="#i-plus"/></svg><span id="pull-text">Pull to add</span></div>
@@ -101,8 +118,7 @@
       </div>
     </div>
   </section>
-  <button id="fab" type="button" aria-label="Add a thought"><svg><use href="#i-plus"/></svg></button>
-
+  <div id="release-hint" aria-hidden="true" hidden><svg><use href="#i-lists"/></svg><span>Release to view all lists</span></div>
   <div id="combo" aria-hidden="true" hidden></div>
   <canvas id="finale" aria-hidden="true" hidden></canvas>
   <div id="banner" role="status" aria-live="polite" hidden><svg aria-hidden="true"><use href="#i-trophy"/></svg><span><b id="banner-title"></b><small id="banner-text"></small></span></div>
@@ -130,6 +146,26 @@
         <div id="swatches" class="swatches"></div>
       </fieldset>
       <p id="list-error" class="error" role="alert"></p>
+      <div id="list-extras">
+        <div class="stack">
+          <button type="button" id="paste-open" class="row-btn">Smart paste: turn a note into tasks</button>
+        </div>
+        <div class="setting">
+          <span id="pin-label">Pin for the home-screen shortcut<small>On Android, long-press the app icon and choose “Open pinned list”.</small></span>
+          <button type="button" id="pin-toggle" class="switch" role="switch" aria-checked="false" aria-labelledby="pin-label"></button>
+        </div>
+        <section id="share" aria-labelledby="share-title">
+          <h3 id="share-title">Sharing</h3>
+          <p id="share-note" class="note"></p>
+          <div id="share-link" class="copy-row" hidden><code id="share-url"></code><button type="button" id="share-copy" class="quiet-btn">Copy</button></div>
+          <div class="dialog-actions">
+            <button type="button" id="share-end" class="danger-text" hidden></button>
+            <span class="spacer"></span>
+            <button type="button" id="share-invite" class="quiet-btn strong" hidden></button>
+          </div>
+          <p id="share-status" class="note" role="status" aria-live="polite"></p>
+        </section>
+      </div>
       <div id="list-confirm" class="confirm" hidden>
         <p id="list-confirm-text"></p>
         <div class="dialog-actions">
@@ -216,6 +252,117 @@
   </div>
 </dialog>
 
+<dialog id="paste-dialog" class="sheet tall hue" aria-labelledby="paste-title">
+  <form id="paste-form" class="sheet-frame" autocomplete="off">
+    <header class="sheet-head">
+      <h2 id="paste-title">Smart paste</h2>
+      <button type="button" class="icon-btn" data-close aria-label="Close"><svg><use href="#i-close"/></svg></button>
+    </header>
+    <div class="sheet-body">
+      <label for="paste-source">Note</label>
+      <textarea id="paste-source" class="field area" rows="3" maxlength="20000" placeholder="Paste or type a note here"></textarea>
+      <fieldset>
+        <legend>Split at</legend>
+        <div class="segmented" id="paste-mode">
+          <label><input type="radio" name="paste-mode" value="lines" id="paste-lines" checked><span>Lines</span></label>
+          <label><input type="radio" name="paste-mode" value="sentences" id="paste-sentences"><span>Sentences</span></label>
+          <label><input type="radio" name="paste-mode" value="commas" id="paste-commas"><span>Commas</span></label>
+        </div>
+      </fieldset>
+      <h3 id="paste-count" role="status" aria-live="polite"></h3>
+      <ol id="paste-items" class="paste-items" aria-label="Tasks to add"></ol>
+      <button type="button" id="paste-more" class="ghost-btn small"><svg><use href="#i-plus"/></svg>Add a row</button>
+      <p id="paste-error" class="error" role="alert"></p>
+    </div>
+    <footer class="sheet-foot">
+      <span class="spacer"></span>
+      <button type="button" class="quiet-btn" data-close>Cancel</button>
+      <button type="submit" id="paste-add" class="solid-btn">Add</button>
+    </footer>
+  </form>
+</dialog>
+
+<dialog id="focus-pick-dialog" class="sheet tall hue" aria-labelledby="focus-pick-title">
+  <div class="sheet-frame">
+    <header class="sheet-head">
+      <h2 id="focus-pick-title">Choose three</h2>
+      <button type="button" class="icon-btn" data-close aria-label="Close"><svg><use href="#i-close"/></svg></button>
+    </header>
+    <div class="sheet-body">
+      <p id="focus-pick-note" class="note" role="status" aria-live="polite"></p>
+      <div id="focus-pick-list"></div>
+    </div>
+    <footer class="sheet-foot">
+      <span class="spacer"></span>
+      <button type="button" class="quiet-btn" data-close>Cancel</button>
+      <button type="button" id="focus-start" class="solid-btn" disabled>Start</button>
+    </footer>
+  </div>
+</dialog>
+
+<dialog id="focus-dialog" class="stage hue" aria-labelledby="focus-title">
+  <canvas id="focus-canvas" class="finale-layer" aria-hidden="true" hidden></canvas>
+  <div class="stage-frame">
+    <header class="stage-head">
+      <p id="focus-kicker" class="kicker">Focus</p>
+      <h2 id="focus-title" tabindex="-1"></h2>
+      <p id="focus-progress" class="pips" role="status" aria-live="polite"></p>
+    </header>
+    <ol id="focus-cards" class="focus-cards"></ol>
+    <p id="focus-done-text" class="lead" hidden></p>
+    <footer class="stage-foot">
+      <button type="button" id="focus-end" class="quiet-btn">End session</button>
+      <span class="spacer"></span>
+      <button type="button" id="focus-hide" class="quiet-btn strong">Back to lists</button>
+      <button type="button" id="focus-again" class="solid-btn" hidden>Done</button>
+    </footer>
+  </div>
+</dialog>
+
+<dialog id="tidy-dialog" class="sheet tall" aria-labelledby="tidy-title">
+  <div class="sheet-frame">
+    <header class="sheet-head">
+      <h2 id="tidy-title">Suggestions</h2>
+      <button type="button" class="icon-btn" data-close aria-label="Close"><svg><use href="#i-close"/></svg></button>
+    </header>
+    <div class="sheet-body">
+      <p id="tidy-note" class="note"></p>
+      <ol id="tidy-list" class="tidy-list" aria-label="Suggested changes"></ol>
+    </div>
+    <footer class="sheet-foot">
+      <button type="button" id="tidy-dismiss-all" class="danger-text">Dismiss all</button>
+      <span class="spacer"></span>
+      <button type="button" class="solid-btn" data-close>Done</button>
+    </footer>
+  </div>
+</dialog>
+
+<dialog id="join-dialog" class="sheet" aria-labelledby="join-title">
+  <form id="join-form" class="sheet-frame">
+    <header class="sheet-head">
+      <h2 id="join-title">Join a shared list</h2>
+      <button type="button" class="icon-btn" data-close aria-label="Close"><svg><use href="#i-close"/></svg></button>
+    </header>
+    <div class="sheet-body">
+      <p id="join-text" class="lead"></p>
+      <div id="join-account" hidden>
+        <label for="join-name">Username</label>
+        <input id="join-name" class="field" type="text" autocomplete="username" autocapitalize="none" spellcheck="false" maxlength="80">
+        <label for="join-password">Password</label>
+        <input id="join-password" class="field" type="password" autocomplete="new-password" maxlength="200">
+        <p id="join-hint" class="note"></p>
+        <button type="button" id="join-toggle" class="link-btn">I already have an account</button>
+      </div>
+      <p id="join-error" class="error" role="alert"></p>
+    </div>
+    <footer class="sheet-foot">
+      <span class="spacer"></span>
+      <button type="button" class="quiet-btn" data-close>Not now</button>
+      <button type="submit" id="join-submit" class="solid-btn">Join</button>
+    </footer>
+  </form>
+</dialog>
+
 <dialog id="trash-dialog" class="sheet tall" aria-labelledby="trash-title">
   <div class="sheet-frame">
     <header class="sheet-head">
@@ -243,6 +390,7 @@
 </dialog>
 
 <dialog id="trophy-dialog" class="sheet tall" aria-labelledby="trophy-title">
+  <canvas id="trophy-canvas" class="finale-layer" aria-hidden="true" hidden></canvas>
   <div class="sheet-frame">
     <header class="sheet-head">
       <h2 id="trophy-title">Trophies</h2>
@@ -251,6 +399,7 @@
     <div class="sheet-body">
       <p class="tally"><b id="tally-count">0</b><span id="tally-text">lists cleared</span></p>
       <p id="tally-next" class="note"></p>
+      <div id="reward-preview" class="preview-strip" role="status" aria-live="polite" hidden><svg aria-hidden="true"><use href="#i-trophy"/></svg><span><b id="reward-preview-title"></b><small id="reward-preview-text"></small></span></div>
       <h3>Trophies</h3>
       <ul id="trophy-grid" class="trophy-grid"></ul>
       <fieldset>
@@ -281,6 +430,19 @@
         <fieldset class="setting stacked">
           <legend>Theme</legend>
           <div class="theme-grid" id="theme-choice"></div>
+        </fieldset>
+        <fieldset class="setting stacked">
+          <legend>Surfaces</legend>
+          <div class="segmented two" id="surface-choice">
+            <label><input type="radio" name="surface" value="solid" id="surface-solid"><span>Solid</span></label>
+            <label><input type="radio" name="surface" value="glass" id="surface-glass"><span>Frosted glass</span></label>
+          </div>
+          <div id="glass-row" class="slider-row">
+            <label for="glass-level">Transparency</label>
+            <input id="glass-level" type="range" min="10" max="100" step="5" value="55">
+            <output id="glass-value" for="glass-level">55%</output>
+          </div>
+          <p class="note">Text and buttons keep their full contrast at every level; only the surfaces behind them change.</p>
         </fieldset>
         <fieldset class="setting stacked">
           <legend>Text size</legend>
@@ -361,12 +523,15 @@
       <details>
         <summary>Gestures and shortcuts</summary>
         <dl class="keys">
-          <dt>Add</dt><dd>Pull the list down, tap +, or press <kbd>N</kbd>. Paste several lines to add them all.</dd>
+          <dt>Add</dt><dd>Pull the list down, tap +, or press <kbd>N</kbd>. Paste several lines and review the split before anything is added (also under List options → Smart paste).</dd>
           <dt>Insert between</dt><dd>Spread two fingers apart between two tasks, or open a task and choose Insert below (<kbd>+</kbd> on a focused task).</dd>
           <dt>Done</dt><dd>Swipe a task right, or tick the circle. Quick runs climb in pitch.</dd>
-          <dt>Delete</dt><dd>Swipe a task left, or open it and choose Delete. <kbd>Ctrl</kbd>/<kbd>⌘</kbd>+<kbd>Z</kbd> undoes; Recently deleted keeps it for 30 days.</dd>
+          <dt>Steps</dt><dd>Swipe a task a little to the left and let go to open up to three steps under it. Or open the task and choose Steps (<kbd>S</kbd> on a focused task).</dd>
+          <dt>Delete</dt><dd>Swipe a task all the way left, or open it and choose Delete. <kbd>Ctrl</kbd>/<kbd>⌘</kbd>+<kbd>Z</kbd> undoes; Recently deleted keeps it for 30 days.</dd>
           <dt>Reorder</dt><dd>Hold and drag, drag the grip, or focus the grip and press <kbd>↑</kbd> <kbd>↓</kbd>.</dd>
           <dt>Move</dt><dd>Open a task and choose Move to send it to another list.</dd>
+          <dt>Focus</dt><dd>The target button picks three tasks and shows only those, full screen, until they are done.</dd>
+          <dt>All lists</dt><dd>Inside a list, swipe up until your finger reaches the top edge, then release when “Release to view all lists” shows. Move back down to cancel. The arrow button does the same.</dd>
           <dt>Switch list</dt><dd>Swipe sideways anywhere that is not a task, use the dots, or press <kbd>[</kbd> <kbd>]</kbd>.</dd>
           <dt>New list</dt><dd>On the Lists screen: pull down for one at the top, tap the empty space below for one at the end, spread two fingers between two lists for one in between, or use the New list button.</dd>
           <dt>List swipes</dt><dd>Swipe a list right to add to it without opening it (<kbd>+</kbd> when focused). Swipe left to delete it, after a confirmation (<kbd>Delete</kbd> when focused).</dd>

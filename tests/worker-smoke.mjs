@@ -46,6 +46,46 @@ const added = (await call('add_task', { list_id: list.id, text: 'From the assist
 await call('edit_task', { list_id: list.id, task_id: added.id, text: 'From the assistant, edited' });
 await call('complete_task', { list_id: list.id, task_id: itemId });
 assert.deepEqual((await state(tablet)).doc.lists[0].tasks.map(t => [t.text, t.done]), [['From the assistant, edited', false], ['Buy stamps', true]]);
+
+// steps, suggestions and sharing in this runtime (the sharing table is created on first use if the database predates it)
+const post = (cookie, path, body) => fetch(base + path, { method: 'POST', headers: { ...json, cookie }, body: JSON.stringify(body) });
+const ops = async (cookie, ...list) => (await (await post(cookie, '/api/ops', { ops: list.map(op => ({ opId: randomUUID(), op })) })).json()).results;
+const stepId = randomUUID();
+assert.equal((await ops(phone, { type: 'add_step', listId: list.id, itemId: added.id, id: stepId, text: 'A first step' }))[0].ok, true);
+assert.deepEqual((await call('get_list', { list_id: list.id })).structuredContent.tasks.find(t => t.id === added.id).steps.map(s => s.text), ['A first step']);
+const extra = (await call('add_task', { list_id: list.id, text: 'from the assistant, edited' })).structuredContent.added;
+const suggested = await call('suggest_tidy_up', { list_id: list.id, merges: [{ keep_task_id: added.id, duplicate_task_ids: [extra.id], reason: 'Same task' }] });
+assert.equal(suggested.structuredContent.queued, 1);
+let doc = (await state(phone)).doc;
+assert.equal(doc.proposals.length, 1);
+assert.equal(doc.lists[0].tasks.length, 3, 'suggesting changed nothing');
+assert.equal((await ops(phone, { type: 'resolve_proposal', proposalId: doc.proposals[0].id, accept: true }))[0].ok, true);
+doc = (await state(tablet)).doc;
+assert.equal(doc.lists[0].tasks.length, 2);
+assert.equal('proposals' in doc, false);
+
+const sharedId = randomUUID(), privateId = randomUUID();
+await ops(phone, { type: 'add_list', id: sharedId, name: 'Shared sample', color: 'teal' }, { type: 'add_list', id: privateId, name: 'Private sample', color: 'rose' });
+res = await post(phone, '/api/shares', { listId: sharedId });
+assert.equal(res.status, 201);
+const invite = await res.json();
+assert.equal((await (await fetch(base + '/api/invites/' + invite.code)).json()).listName, 'Shared sample');
+const guestName = 'smoke-guest-' + randomBytes(4).toString('hex');
+res = await fetch(base + '/api/signup', { method: 'POST', headers: json, body: JSON.stringify({ username: guestName, password, inviteCode: invite.code }) });
+assert.equal(res.status, 201);
+const guest = cookieOf(res);
+assert.deepEqual((await state(guest)).doc.lists.map(l => l.name).filter(n => /sample/.test(n)), ['Shared sample'], 'the guest gets the shared list and not the private one');
+const guestTask = randomUUID();
+assert.equal((await ops(guest, { type: 'add_item', listId: sharedId, id: guestTask, text: 'From the guest', top: true }))[0].ok, true);
+assert.deepEqual((await state(phone)).doc.lists.find(l => l.id === sharedId).tasks.map(t => t.text), ['From the guest']);
+assert.equal((await ops(guest, { type: 'update_list', listId: sharedId, name: 'Taken over' }))[0].ok, false);
+assert.equal((await ops(guest, { type: 'add_item', listId: privateId, id: randomUUID(), text: 'Sneaking in' }))[0].ok, false);
+assert.equal((await fetch(base + '/api/invites/' + invite.code)).status >= 400, true, 'a used invitation is spent');
+res = await fetch(base + '/api/shares/' + sharedId, { method: 'DELETE', headers: { ...json, cookie: phone } });
+assert.equal(res.status, 200);
+assert.equal((await state(guest)).doc.lists.some(l => l.id === sharedId), false, 'after sharing ends the guest no longer has the list');
+assert.deepEqual((await state(phone)).doc.lists.find(l => l.id === sharedId).tasks.map(t => t.text), ['From the guest'], 'and the owner keeps every task');
+
 const t0 = Date.now();
 await fetch(base + '/api/login', { method: 'POST', headers: json, body: JSON.stringify({ username: name, password }) });
 console.log(`smoke ok against ${base} (sign-in took ${Date.now() - t0} ms)`);

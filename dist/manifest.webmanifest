@@ -8,6 +8,10 @@
   "orientation": "portrait",
   "background_color": "#120a24",
   "theme_color": "#120a24",
+  "shortcuts": [
+    { "name": "Add to Brain dump", "short_name": "Add", "description": "Open Brain dump ready to type", "url": "./?shortcut=add", "icons": [{ "src": "icons/icon-192.png", "sizes": "192x192", "type": "image/png" }] },
+    { "name": "Open pinned list", "short_name": "Pinned", "description": "Open the list you pinned in List options", "url": "./?shortcut=pinned", "icons": [{ "src": "icons/icon-192.png", "sizes": "192x192", "type": "image/png" }] }
+  ],
   "icons": [
     { "src": "icons/icon-192.png", "sizes": "192x192", "type": "image/png" },
     { "src": "icons/icon-512.png", "sizes": "512x512", "type": "image/png" },

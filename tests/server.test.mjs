@@ -62,7 +62,7 @@ test('sign-up needs the setup code and a real password; sign-in works; secrets a
   assert.equal((await d.json('POST', '/api/signup', { username: 'sam', password: 'short', setupCode: SETUP })).status, 400);
   const made = await d.json('POST', '/api/signup', { username: 'Sam', password: 'correct horse battery', setupCode: SETUP });
   assert.equal(made.status, 201);
-  assert.deepEqual(made.body, { user: { username: 'sam' } });
+  assert.deepEqual(made.body, { user: { username: 'sam' }, joined: null });
   assert.match(made.headers.getSetCookie()[0], /HttpOnly; SameSite=Lax/);
   assert.equal((await d.json('POST', '/api/signup', { username: 'sam', password: 'correct horse battery', setupCode: SETUP })).status, 409);
   const other = new Browser();
@@ -171,8 +171,9 @@ test('assistant flow: connect, list, add, edit, complete; the phone sees it', as
   const init = await mcp(t, 'initialize', { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 'test', version: '1' } });
   assert.equal(init.body.result.protocolVersion, '2025-06-18');
   const tools = (await mcp(t, 'tools/list')).body.result.tools;
-  assert.deepEqual(tools.map(x => x.name), ['list_lists', 'get_list', 'add_task', 'edit_task', 'complete_task']);
+  assert.deepEqual(tools.map(x => x.name), ['list_lists', 'get_list', 'add_task', 'edit_task', 'complete_task', 'suggest_tidy_up']);
   assert.ok(tools.every(x => x.inputSchema.additionalProperties === false && !('scope' in x)));
+  assert.match(tools.at(-1).description, /changes NOTHING/);
 
   const lists = (await tool(t, 'list_lists')).structuredContent.lists;
   assert.deepEqual(lists.map(l => [l.name, l.open]), [['Brain dump', 1]]);
@@ -321,12 +322,12 @@ test('new changes sync through the server: insert position, move, bin and restor
   assert.deepEqual((await phone.json('GET', '/api/state')).body.doc.stats, { cleared: 1 });
 });
 
-test('the assistant connector is unchanged: same five tools, and none of the new powers', async () => {
+test('the assistant connector stays narrow: five task tools plus suggest-only, and none of the other powers', async () => {
   const phone = await account('toolcheck');
   const list = await firstList(phone);
   const { tokens } = await connect(phone);
   const tools = (await mcp(tokens.access_token, 'tools/list')).body.result.tools.map(t => t.name);
-  assert.deepEqual(tools, ['list_lists', 'get_list', 'add_task', 'edit_task', 'complete_task']);
+  assert.deepEqual(tools, ['list_lists', 'get_list', 'add_task', 'edit_task', 'complete_task', 'suggest_tidy_up']);
   for (const name of ['delete_task', 'move_task', 'restore_trash', 'empty_trash', 'award_clear', 'transfer_item']) {
     assert.equal((await mcp(tokens.access_token, 'tools/call', { name, arguments: { list_id: list.id } })).body.error.code, -32602, name);
   }
@@ -334,4 +335,222 @@ test('the assistant connector is unchanged: same five tools, and none of the new
   const added = (await tool(tokens.access_token, 'add_task', { list_id: list.id, text: 'only one' })).structuredContent.added;
   await tool(tokens.access_token, 'complete_task', { list_id: list.id, task_id: added.id });
   assert.equal((await phone.json('GET', '/api/state')).body.doc.stats, undefined);
+});
+
+
+// ---- sharing one list with one person ----
+const login = async name => { const d = new Browser(); const r = await d.json('POST', '/api/login', { username: name, password: 'correct horse battery' }); assert.equal(r.status, 200); return d; };
+const view = async device => (await device.json('GET', '/api/state')).body;
+const namesOf = v => v.doc.lists.map(l => l.name);
+
+test('share one list with one person: both edit it, everything else stays private', async () => {
+  const owner = await account('share-owner');
+  const first = await firstList(owner);
+  const [shop, secret, t1] = [randomUUID(), randomUUID(), randomUUID()];
+  await owner.json('POST', '/api/ops', { ops: [op({ type: 'add_list', id: shop, name: 'Groceries', color: 'sage' }), op({ type: 'add_list', id: secret, name: 'Private plans', color: 'rose' }),
+    op({ type: 'add_item', listId: shop, id: t1, text: 'Oat milk' }), op({ type: 'add_item', listId: secret, id: randomUUID(), text: 'Surprise party' }), op({ type: 'add_item', listId: first.id, id: randomUUID(), text: 'Owner brain dump' })] });
+  // invite: a one-time code, shown to the owner only
+  const invite = await owner.json('POST', '/api/shares', { listId: shop });
+  assert.equal(invite.status, 201);
+  assert.match(invite.body.code, /^[A-Za-z0-9_-]{20,}$/);
+  assert.ok(!JSON.stringify(await running.db.all('SELECT * FROM shares')).includes(invite.body.code), 'only a hash of the invitation is stored');
+  assert.deepEqual((await view(owner)).doc.lists.find(l => l.id === shop).shared, { role: 'owner', pending: true });
+  // anyone holding the code can see what it is for, and nothing else
+  const peek = await new Browser().json('GET', '/api/invites/' + invite.body.code);
+  assert.deepEqual(peek.body, { listName: 'Groceries', from: 'share-owner' });
+  assert.equal((await new Browser().json('GET', '/api/invites/' + 'x'.repeat(24))).status, 404);
+  // the invited person creates an account with the invitation (no setup code) and lands in the list
+  const guest = new Browser();
+  const joined = await guest.json('POST', '/api/signup', { username: 'share-guest', password: 'correct horse battery', inviteCode: invite.body.code });
+  assert.equal(joined.status, 201);
+  assert.equal(joined.body.joined, shop);
+  let g = await view(guest);
+  assert.deepEqual(namesOf(g), ['Brain dump', 'Groceries']);
+  assert.deepEqual(g.doc.lists[1].shared, { role: 'member', with: 'share-owner' });
+  assert.deepEqual(g.doc.lists[1].tasks.map(t => t.text), ['Oat milk']);
+  assert.ok(!JSON.stringify(g).match(/Private plans|Surprise party|Owner brain dump/), 'the guest sees that one list only');
+  assert.deepEqual((await view(owner)).doc.lists.find(l => l.id === shop).shared, { role: 'owner', with: 'share-guest' });
+  // the invitation is spent
+  assert.equal((await new Browser().json('POST', '/api/signup', { username: 'share-third', password: 'correct horse battery', inviteCode: invite.body.code })).status, 403);
+  assert.equal(await running.db.get('SELECT COUNT(*) AS n FROM users WHERE username = ?', 'share-third').then(r => r.n), 0);
+  // the guest works with tasks; the owner sees it, and the owner's version moved so their devices refresh
+  const before = (await view(owner)).version;
+  const t2 = randomUUID(), step = randomUUID();
+  const sent = await guest.json('POST', '/api/ops', { ops: [op({ type: 'add_item', listId: shop, id: t2, text: 'Bread', top: true }), op({ type: 'update_item', listId: shop, itemId: t1, done: true }), op({ type: 'add_step', listId: shop, itemId: t2, id: step, text: 'Sourdough if they have it' })] });
+  assert.deepEqual(sent.body.results.map(r => r.ok), [true, true, true]);
+  let o = await view(owner);
+  assert.ok(o.version > before);
+  assert.deepEqual(o.doc.lists.find(l => l.id === shop).tasks.map(t => [t.text, t.done, (t.steps ?? []).length]), [['Bread', false, 1], ['Oat milk', true, 0]]);
+  // and the other way round
+  const guestBefore = (await view(guest)).version;
+  await owner.json('POST', '/api/ops', { ops: [op({ type: 'add_item', listId: shop, id: randomUUID(), text: 'Eggs' })] });
+  g = await view(guest);
+  assert.ok(g.version > guestBefore, 'the guest\'s devices are told to refresh');
+  assert.deepEqual(g.doc.lists[1].tasks.map(t => t.text), ['Bread', 'Oat milk', 'Eggs']);
+  // what the guest may NOT do: rename, recolour, delete or clear-count the list, move tasks out, or reach any other list by id
+  const tries = await guest.json('POST', '/api/ops', { ops: [
+    op({ type: 'update_list', listId: shop, name: 'Mine now' }), op({ type: 'delete_list', listId: shop }), op({ type: 'award_clear', listId: shop }),
+    op({ type: 'transfer_item', listId: shop, itemId: t2, toListId: g.doc.lists[0].id }), op({ type: 'transfer_item', listId: g.doc.lists[0].id, itemId: 'x', toListId: shop }),
+    op({ type: 'add_item', listId: secret, id: randomUUID(), text: 'intruder' }), op({ type: 'update_item', listId: first.id, itemId: 'x', done: true }), op({ type: 'delete_list', listId: secret }),
+    op({ type: 'link_list', id: secret, name: 'x', color: 'sage', owner: 'whoever' }), op({ type: 'add_proposal', proposal: {} }), op({ type: 'unlink_list', listId: shop }),
+  ] });
+  assert.ok(tries.body.results.every(r => !r.ok), JSON.stringify(tries.body.results.map(r => r.ok)));
+  o = await view(owner);
+  assert.deepEqual(namesOf(o), ['Brain dump', 'Groceries', 'Private plans']);
+  assert.deepEqual(o.doc.lists.find(l => l.id === secret).tasks.map(t => t.text), ['Surprise party']);
+  // a forged pointer in the guest's own document grants nothing
+  await running.db.run("UPDATE docs SET json = json_set(json, '$.lists[#]', json(?)) WHERE user_id = (SELECT id FROM users WHERE username = 'share-guest')", JSON.stringify({ id: secret, name: 'forged', color: 'sage', rev: 1, tasks: [], link: 'someone' }));
+  g = await view(guest);
+  assert.ok(!JSON.stringify(g).includes('Surprise party') && !namesOf(g).includes('Private plans'));
+  assert.equal((await guest.json('POST', '/api/ops', { ops: [op({ type: 'add_item', listId: secret, id: randomUUID(), text: 'via forged pointer' })] })).body.results[0].ok, false);
+  assert.deepEqual((await view(owner)).doc.lists.find(l => l.id === secret).tasks.map(t => t.text), ['Surprise party']);
+  // the guest can place the shared list among their own, and their assistant never sees it
+  const moved = await guest.json('POST', '/api/ops', { ops: [op({ type: 'move_list', listId: shop, beforeId: g.doc.lists[0].id })] });
+  assert.equal(moved.body.results[0].ok, true);
+  assert.equal(namesOf(await view(guest))[0], 'Groceries');
+  const guestTokens = (await connect(guest)).tokens.access_token;
+  assert.deepEqual((await tool(guestTokens, 'list_lists')).structuredContent.lists.map(l => l.name), ['Brain dump']);
+  assert.equal((await tool(guestTokens, 'get_list', { list_id: shop })).isError, true);
+  assert.equal((await tool(guestTokens, 'add_task', { list_id: shop, text: 'from the guest assistant' })).isError, true);
+  // a second invitation is refused while someone is in; a stranger cannot end or join the share
+  assert.equal((await owner.json('POST', '/api/shares', { listId: shop })).status, 409);
+  const stranger = await account('share-stranger');
+  assert.equal((await stranger.json('POST', '/api/shares', { listId: shop })).status, 404);
+  assert.deepEqual((await stranger.json('DELETE', '/api/shares/' + shop)).body, { ok: false });
+  assert.ok(!JSON.stringify(await view(stranger)).includes('Oat milk'));
+  // the owner stops sharing: the guest loses the list at once, keeps their own lists, and old ids stop working
+  await owner.json('DELETE', '/api/shares/' + shop);
+  g = await view(guest);
+  assert.deepEqual(namesOf(g), ['Brain dump']);
+  assert.equal((await guest.json('POST', '/api/ops', { ops: [op({ type: 'add_item', listId: shop, id: randomUUID(), text: 'after the end' })] })).body.results[0].ok, false);
+  o = await view(owner);
+  assert.equal(o.doc.lists.find(l => l.id === shop).shared, undefined);
+  assert.deepEqual(o.doc.lists.find(l => l.id === shop).tasks.map(t => t.text), ['Bread', 'Oat milk', 'Eggs'], 'the list and its tasks stay with the owner');
+});
+
+test('an existing account can join; leaving and deleting behave; invitations expire', async () => {
+  const owner = await account('share-o2'), friend = await account('share-f2');
+  const listId = randomUUID();
+  await owner.json('POST', '/api/ops', { ops: [op({ type: 'add_list', id: listId, name: 'Trip', color: 'sky' }), op({ type: 'add_item', listId, id: randomUUID(), text: 'Tickets' })] });
+  const { code } = (await owner.json('POST', '/api/shares', { listId })).body;
+  assert.equal((await owner.json('POST', '/api/shares/accept', { code })).status, 400, 'not your own list');
+  assert.equal((await new Browser().json('POST', '/api/shares/accept', { code })).status, 401, 'joining needs an account');
+  assert.equal((await friend.json('POST', '/api/shares/accept', { code })).status, 200);
+  assert.equal((await friend.json('POST', '/api/shares/accept', { code })).status, 404, 'a code works once');
+  assert.deepEqual(namesOf(await view(friend)), ['Brain dump', 'Trip']);
+  // restoring a backup on the friend's side neither copies the shared list nor loses the link
+  const backup = (await view(friend)).doc;
+  await friend.json('POST', '/api/ops', { ops: [op({ type: 'replace_all', doc: backup })] });
+  const after = await view(friend);
+  assert.deepEqual(namesOf(after), ['Brain dump', 'Trip']);
+  assert.equal(after.doc.lists[1].shared.role, 'member');
+  const stored = JSON.parse((await running.db.get("SELECT json FROM docs WHERE user_id = (SELECT id FROM users WHERE username = 'share-f2')")).json);
+  assert.deepEqual(stored.lists.map(l => [l.name, l.tasks.length, !!l.link]), [['Brain dump', 0, false], ['Trip', 0, true]], 'only a pointer is stored on the friend\'s side');
+  // the friend leaves: owner keeps everything, and can invite again
+  await friend.json('DELETE', '/api/shares/' + listId);
+  assert.deepEqual(namesOf(await view(friend)), ['Brain dump']);
+  assert.equal((await view(owner)).doc.lists.find(l => l.id === listId).shared, undefined);
+  const again = (await owner.json('POST', '/api/shares', { listId })).body.code;
+  assert.equal((await friend.json('POST', '/api/shares/accept', { code: again })).status, 200);
+  // the owner deletes the shared list: it leaves the friend's view; restoring it from the bin does not re-share it
+  await owner.json('POST', '/api/ops', { ops: [op({ type: 'delete_list', listId })] });
+  assert.deepEqual(namesOf(await view(friend)), ['Brain dump']);
+  const o = await view(owner);
+  await owner.json('POST', '/api/ops', { ops: [op({ type: 'restore_trash', trashId: o.doc.trash[0].id })] });
+  assert.equal((await view(owner)).doc.lists.find(l => l.name === 'Trip').shared, undefined);
+  assert.deepEqual(namesOf(await view(friend)), ['Brain dump']);
+  // an expired invitation is useless
+  const fresh = (await owner.json('POST', '/api/shares', { listId: (await view(owner)).doc.lists.find(l => l.name === 'Trip').id })).body.code;
+  await running.db.run('UPDATE shares SET invite_expires = 1 WHERE member_id IS NULL');
+  assert.equal((await friend.json('POST', '/api/shares/accept', { code: fresh })).status, 404);
+  assert.equal((await new Browser().json('POST', '/api/signup', { username: 'share-late', password: 'correct horse battery', inviteCode: fresh })).status, 403);
+  assert.equal((await view(owner)).doc.lists.find(l => l.name === 'Trip').shared, undefined, 'an expired invitation no longer shows as pending');
+});
+
+test('assistant suggestions: queued for the owner, applied only on approval, own lists only', async () => {
+  const phone = await account('tidy');
+  const list = await firstList(phone);
+  const [a, b, c] = [randomUUID(), randomUUID(), randomUUID()];
+  await phone.json('POST', '/api/ops', { ops: [op({ type: 'add_item', listId: list.id, id: a, text: 'Buy milk' }), op({ type: 'add_item', listId: list.id, id: b, text: 'milk!!' }), op({ type: 'add_item', listId: list.id, id: c, text: 'Call the vet' })] });
+  const { tokens } = await connect(phone);
+  const t = tokens.access_token;
+  const queued = await tool(t, 'suggest_tidy_up', { list_id: list.id, merges: [{ keep_task_id: a, duplicate_task_ids: [b], reason: 'Same errand' }], new_order: { task_ids: [c, a, b], reason: 'Calls first' } });
+  assert.equal(queued.isError, false);
+  assert.equal(queued.structuredContent.queued, 2);
+  let v = await view(phone);
+  assert.deepEqual(v.doc.lists[0].tasks.map(x => x.text), ['Buy milk', 'milk!!', 'Call the vet'], 'nothing changed');
+  assert.deepEqual(v.doc.proposals.map(p => [p.kind, p.reason]), [['merge', 'Same errand'], ['reorder', 'Calls first']]);
+  // nonsense is refused; a browser cannot plant a suggestion; a read-only connection cannot suggest
+  assert.equal((await tool(t, 'suggest_tidy_up', { list_id: list.id })).isError, true);
+  assert.equal((await tool(t, 'suggest_tidy_up', { list_id: list.id, merges: [{ keep_task_id: a, duplicate_task_ids: ['ghost'] }] })).isError, true);
+  assert.equal((await tool(t, 'suggest_tidy_up', { list_id: 'nope', new_order: { task_ids: [a, b] } })).isError, true);
+  assert.equal((await phone.json('POST', '/api/ops', { ops: [op({ type: 'add_proposal', proposal: v.doc.proposals[0] })] })).body.results[0].ok, false);
+  const readOnly = (await connect(phone, { allowWrite: false })).tokens.access_token;
+  assert.equal((await tool(readOnly, 'suggest_tidy_up', { list_id: list.id, new_order: { task_ids: [a, c] } })).isError, true);
+  // the owner approves the merge and dismisses the reorder
+  await phone.json('POST', '/api/ops', { ops: [op({ type: 'resolve_proposal', proposalId: v.doc.proposals[0].id, accept: true }), op({ type: 'resolve_proposal', proposalId: v.doc.proposals[1].id, accept: false })] });
+  v = await view(phone);
+  assert.deepEqual(v.doc.lists[0].tasks.map(x => x.text), ['Buy milk', 'Call the vet']);
+  assert.equal(v.doc.proposals, undefined);
+  assert.deepEqual(v.doc.trash.map(e => e.task.text), ['milk!!'], 'the merged duplicate is recoverable');
+  // steps are visible to the assistant, read-only
+  await phone.json('POST', '/api/ops', { ops: [op({ type: 'add_step', listId: list.id, itemId: a, id: randomUUID(), text: 'Oat, not soy' })] });
+  assert.deepEqual((await tool(t, 'get_list', { list_id: list.id })).structuredContent.tasks[0].steps, [{ text: 'Oat, not soy', done: false }]);
+});
+
+test('the sharing migration matches the schema, and a database without the table heals itself', async () => {
+  const { readFile } = await import('node:fs/promises');
+  const { SCHEMA_2 } = await import('../server/app.js');
+  const file = await readFile(new URL('../server/migrations/0002_shares.sql', import.meta.url), 'utf8');
+  assert.equal(file.split('\n').slice(1).join('\n').trim(), SCHEMA_2.trim());
+  // a server whose database predates sharing (as the deployed one does) creates the table on first use
+  const { createApp, SCHEMA } = await import('../server/app.js');
+  const { DatabaseSync } = await import('node:sqlite');
+  const old = new DatabaseSync(':memory:'); old.exec(SCHEMA);
+  const db = { get: async (q, ...p) => old.prepare(q).get(...p) ?? null, all: async (q, ...p) => old.prepare(q).all(...p), run: async (q, ...p) => ({ changes: Number(old.prepare(q).run(...p).changes) }) };
+  const app = createApp({ db, assets: async () => new Response('x'), config: { setupCode: 'abc', passwordIterations: 1000 } });
+  const res = await app(new Request('http://localhost/api/signup', { method: 'POST', headers: { 'content-type': 'application/json', 'x-quiet': '1' }, body: JSON.stringify({ username: 'old-db', password: 'correct horse battery', setupCode: 'abc' }) }));
+  assert.equal(res.status, 201);
+  const state = await app(new Request('http://localhost/api/state', { headers: { cookie: res.headers.getSetCookie()[0].split(';')[0] } }));
+  assert.equal((await state.json()).doc.lists.length, 1);
+  assert.equal(old.prepare("SELECT COUNT(*) AS n FROM sqlite_master WHERE name = 'shares'").get().n, 1);
+});
+
+
+// ---- an account whose stored document predates this version ----
+import fixture from './fixture.cjs';
+test('an account stored before this version loads byte-for-byte, syncs, and keeps everything it had', async () => {
+  const d = await account('longtime');
+  const user = await running.db.get('SELECT id FROM users WHERE username = ?', 'longtime');
+  const old = fixture.existingData();
+  const stored = JSON.stringify(old);
+  await running.db.run('UPDATE docs SET version = 377, json = ? WHERE user_id = ?', stored, user.id);       // as the row was written by the old build
+  const first = await d.json('GET', '/api/state');
+  assert.equal(first.status, 200);
+  assert.equal(first.body.version, 377);
+  assert.equal(JSON.stringify(first.body.doc), stored, 'what the device receives is exactly what was stored');
+  assert.equal((await running.db.get('SELECT json FROM docs WHERE user_id = ?', user.id)).json, stored, 'reading does not rewrite the row');
+
+  // one ordinary change: completing a task. Nothing else moves.
+  const list = old.lists[3], task = list.tasks[0];
+  const res = await d.json('POST', '/api/ops', { baseVersion: 377, ops: [op({ type: 'update_item', listId: list.id, itemId: task.id, done: true })] });
+  assert.equal(res.status, 200);
+  const after = (await d.json('GET', '/api/state')).body;
+  assert.equal(after.version, 378);
+  const expected = structuredClone(old);
+  Object.assign(expected.lists[3].tasks[0], { done: true, rev: task.rev + 1 });
+  const sorted = doc => ({ ...doc, lists: doc.lists.map(l => ({ ...l, tasks: [...l.tasks].sort((a, b) => a.id.localeCompare(b.id)) })) });
+  assert.deepEqual(sorted(after.doc), sorted(expected), 'every other list, task, completion state, the tally and the bin are unchanged');
+  assert.equal(after.doc.lists.length, 21);
+  assert.equal(after.doc.lists.reduce((n, l) => n + l.tasks.length, 0), 205);
+  assert.equal(after.doc.stats.cleared, 9);
+  assert.equal(after.doc.trash.length, 3);
+
+  // the new features work on the old data, and the assistant still sees the same lists
+  const stepped = await d.json('POST', '/api/ops', { baseVersion: 378, ops: [op({ type: 'add_step', listId: old.lists[0].id, itemId: old.lists[0].tasks[0].id, id: randomUUID(), text: 'A first step' })] });
+  assert.equal(stepped.status, 200);
+  const { tokens } = await connect(d);
+  const lists = (await tool(tokens.access_token, 'list_lists')).structuredContent.lists;
+  assert.equal(lists.length, 21);
+  assert.deepEqual(lists.map(l => l.name), old.lists.map(l => l.name));
 });

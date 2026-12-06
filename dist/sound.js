@@ -97,6 +97,10 @@ export function createSound({ enabled = true } = {}) {
     nope: () => { tone({ from: 150, length: 0.07, level: 0.2, shape: 'triangle' }); tone({ at: 0.1, from: 130, length: 0.09, level: 0.2, shape: 'triangle' }); },
     spread: () => { tone({ from: 300, to: 520, length: 0.09, level: 0.1, shape: 'triangle' }); air({ length: 0.1, from: 600, to: 1800, level: 0.03 }); },
     move: () => { air({ length: 0.18, from: 500, to: 2600, level: 0.05 }); chime([10, 15], { at: 0.06, gap: 0.05, length: 0.16, level: 0.11 }); },
+    // A step is smaller than a task, so its note is too: one soft, short blip.
+    step: () => chime([15], { length: 0.1, level: 0.09 }),
+    // Three for three: three even, unhurried notes (one per task), then a held open fifth. Deliberately not the list-clear run.
+    focus: () => { chime([0, 7, 12], { gap: 0.2, length: 0.42, level: 0.15 }); chime([19, 24], { at: 0.66, gap: 0.001, length: 1.1, level: 0.11 }); air({ at: 0.6, length: 0.9, from: 1800, to: 6000, level: 0.022 }); },
     pick: () => chime([15, 10, 12, 19], { gap: 0.06, length: 0.14, level: 0.11 }),
     trophy: () => { chime([3, 7, 10, 15, 19], { gap: 0.09, length: 0.34, level: 0.17 }); chime([22, 27], { at: 0.5, gap: 0.12, length: 0.7, level: 0.14 }); air({ at: 0.45, length: 0.7, from: 2500, to: 8000, level: 0.03 }); },
     clear: () => { chime([3, 7, 10, 15, 19, 22], { gap: 0.065, length: 0.3 }); chime([27], { at: 0.42, length: 0.6, level: 0.12 }); air({ at: 0.36, length: 0.5, from: 3000, to: 7000, level: 0.03 }); },

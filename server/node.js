@@ -11,7 +11,7 @@ import { mkdirSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { DatabaseSync } from 'node:sqlite';
-import { createApp, SCHEMA } from './app.js';
+import { createApp, SCHEMA, SCHEMA_2 } from './app.js';
 
 const root = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'dist');
 const TYPES = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8',
@@ -22,6 +22,7 @@ export function sqliteAdapter(file) {
   const database = new DatabaseSync(file);
   database.exec('PRAGMA journal_mode = WAL;');
   database.exec(SCHEMA);
+  database.exec(SCHEMA_2);
   return {
     get: async (sql, ...params) => database.prepare(sql).get(...params) ?? null,
     all: async (sql, ...params) => database.prepare(sql).all(...params),

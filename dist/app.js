@@ -1,4 +1,4 @@
-import { COLORS, STORAGE_KEY, TRASH_DAYS, applyOp, validate, sample, trashOf, clearedOf } from './model.js';
+import { COLORS, STORAGE_KEY, TRASH_DAYS, STEP_MAX, applyOp, validate, sample, trashOf, clearedOf, stepsOf, proposalsOf, proposalFits } from './model.js';
 import { createLocalStore, safeStorage } from './store.js';
 import { createAccountSync, api } from './sync.js';
 import { createSound } from './sound.js';
@@ -32,10 +32,15 @@ const phoneIsLight = matchMedia('(prefers-color-scheme: light)');
 const THEMES = [['jewel', 'Jewel'], ['noir', 'Velvet Noir'], ['neon', 'Neon Arcade'], ['aurora', 'Aurora'], ['sunset', 'Sunset Lacquer'], ['light', 'Light'], ['auto', 'Match phone']];
 const SIZES = ['s', 'm', 'l', 'xl'];
 const themeChoice = () => (prefs.theme === 'dark' ? 'jewel' : THEMES.some(([id]) => id === prefs.theme) ? prefs.theme : 'jewel');
+// Surfaces: solid, or frosted glass at a chosen transparency (10 to 100).
+const glassLevel = () => Math.max(10, Math.min(100, Number.isFinite(prefs.glass) ? prefs.glass : 55));
 function applyTheme() {
-  const choice = themeChoice();
-  document.documentElement.dataset.theme = choice === 'auto' ? (phoneIsLight.matches ? 'light' : 'jewel') : choice;
-  document.documentElement.dataset.size = SIZES.includes(prefs.size) ? prefs.size : 'm';
+  const choice = themeChoice(), root = document.documentElement;
+  root.dataset.theme = choice === 'auto' ? (phoneIsLight.matches ? 'light' : 'jewel') : choice;
+  root.dataset.size = SIZES.includes(prefs.size) ? prefs.size : 'm';
+  const glass = prefs.surface === 'glass';
+  root.dataset.surface = glass ? 'glass' : 'solid';
+  root.style.setProperty('--glass', glass ? String(glassLevel() / 100) : '0');
 }
 applyTheme();
 // Sheets size themselves to the part of the screen that is actually visible (the keyboard shrinks it).
@@ -110,6 +115,19 @@ function emptyWords(list) {
   for (const ch of list.id) sum = (sum + ch.charCodeAt(0)) % 997;
   return FRESH_WORDS[sum % FRESH_WORDS.length];
 }
+// A list shared with one other person says so wherever its count is shown.
+const isGuest = list => list?.shared?.role === 'member';
+function sharedWords(list) {
+  const shared = list.shared;
+  if (!shared) return '';
+  if (shared.role === 'member') return `Shared by ${shared.with}`;
+  return shared.pending ? 'Invitation waiting' : `Shared with ${shared.with}`;
+}
+function fillMeta(node, list, text) {
+  node.textContent = text;
+  const words = sharedWords(list);
+  if (words) node.append(icon('i-people'), el('span', 'shared-words', words));
+}
 function summary(list) {
   const open = list.tasks.filter(t => !t.done).length;
   if (open) return `${open} open`;
@@ -160,6 +178,7 @@ function hideToast() {
   toast.hidden = true;
   undoSnapshot = null;
   sync.hold(false);
+  if (tidyDialog.open) renderTidy();
   // Keep keyboard focus in the app without popping a phone keyboard open.
   if (hadFocus) (view === 'list' ? $('title') : $('new-list')).focus({ preventScroll: true });
 }
@@ -175,6 +194,7 @@ function undo() {
   sound.play('undo');
   if (!saved) showToast('Could not save in this browser. Download a backup before closing.');
   render();
+  refreshOpenSheets();
   announce('Restored.');
 }
 
@@ -197,12 +217,55 @@ function playFlip(before) {
   }
 }
 
+let expandedId = null;           // the open task whose steps are showing
+function stepsChip(task, open) {
+  const steps = stepsOf(task), done = steps.filter(step => step.done).length;
+  const words = steps.length ? `${done}/${steps.length} ${steps.length === 1 ? 'step' : 'steps'}` : 'Steps';
+  const chip = el(open == null ? 'span' : 'button', 'steps-chip');
+  chip.append(icon('i-steps'), el('span', '', words));
+  if (open != null) {
+    chip.type = 'button'; chip.dataset.fk = 'k:' + task.id;
+    chip.setAttribute('aria-expanded', String(open));
+    chip.setAttribute('aria-label', `${steps.length ? `${done} of ${steps.length} steps done` : 'Steps'}, ${task.text}`);
+  }
+  return chip;
+}
+function stepsEl(task) {
+  const steps = stepsOf(task);
+  const box = el('div', 'steps');
+  box.setAttribute('role', 'group'); box.setAttribute('aria-label', 'Steps for: ' + task.text);
+  for (const step of steps) {
+    const row = el('div', 'step'); row.dataset.step = step.id;
+    if (step.done) row.dataset.done = '';
+    const label = el('label', 'check');
+    const tick = el('input'); tick.type = 'checkbox'; tick.checked = step.done; tick.dataset.fk = 'sc:' + step.id;
+    tick.setAttribute('aria-label', (step.done ? 'Reopen step: ' : 'Step done: ') + step.text);
+    label.append(tick);
+    const text = el('input', 'step-text'); text.type = 'text'; text.value = step.text; text.maxLength = 200; text.dataset.fk = 'st:' + step.id;
+    text.setAttribute('aria-label', 'Step'); text.setAttribute('enterkeyhint', 'done');
+    const remove = el('button', 'step-x'); remove.type = 'button'; remove.dataset.fk = 'sx:' + step.id;
+    remove.setAttribute('aria-label', 'Remove step: ' + step.text); remove.append(icon('i-close'));
+    row.append(label, text, remove);
+    box.append(row);
+  }
+  if (steps.length < STEP_MAX) {
+    const row = el('div', 'step');
+    const plus = el('span', 'step-plus'); plus.append(icon('i-plus'));
+    const text = el('input', 'step-text step-new'); text.type = 'text'; text.maxLength = 200; text.dataset.fk = 'sn:' + task.id;
+    text.placeholder = steps.length ? 'Another step' : 'Add a step'; text.setAttribute('aria-label', 'Add a step'); text.setAttribute('enterkeyhint', 'done');
+    row.append(plus, text);
+    box.append(row);
+  } else box.append(el('p', 'steps-note', `${STEP_MAX} steps is the limit, to keep a task small.`));
+  return box;
+}
 function rowEl(task, index, openTasks) {
   const li = el('li', 'row');
   li.dataset.id = task.id;
   if (task.done) li.dataset.done = '';
   const left = el('span', 'reveal left'); left.append(icon(task.done ? 'i-undo' : 'i-check'));
-  const right = el('span', 'reveal right'); right.append(icon('i-trash'));
+  const right = el('span', 'reveal right');
+  const bin = icon('i-trash'); bin.classList.add('for-delete');
+  right.append(bin);
   const card = el('div', 'card');
 
   const label = el('label', 'check');
@@ -214,11 +277,20 @@ function rowEl(task, index, openTasks) {
   label.append(box);
   card.append(label);
 
+  // Steps sit under the words: a count when closed, the steps themselves when open.
+  const extras = [];
+  if (task.done) { if (stepsOf(task).length) extras.push(stepsChip(task, null)); }
+  else {
+    const open = expandedId === task.id;
+    if (open || stepsOf(task).length) extras.push(stepsChip(task, open));
+    if (open) extras.push(stepsEl(task));
+  }
+
   if (task.done) {
     const text = el('div', 'text'); text.append(el('span', 't', task.text));
     const remove = el('button', 'row-x'); remove.type = 'button'; remove.dataset.fk = 'x:' + task.id;
     remove.setAttribute('aria-label', 'Delete: ' + task.text); remove.append(icon('i-trash'));
-    card.append(text, remove);
+    card.append(text, remove, ...extras);
   } else if (editingId === task.id) {
     card.classList.add('editing');
     const area = el('textarea', 'edit-text');
@@ -233,21 +305,25 @@ function rowEl(task, index, openTasks) {
       tool('tool-up icon-only', 'i-up', 'Move up', 'u', index === 0),
       tool('tool-down icon-only', 'i-down', 'Move down', 'd', index === openTasks.length - 1),
       tool('tool-insert icon-only', 'i-insert', 'Insert a task below', 'i'),
-      tool('tool-move icon-only', 'i-move', 'Move to another list', 'm', state.lists.length < 2),
+      tool('tool-steps icon-only', 'i-steps', 'Steps', 's'),
+      tool('tool-move icon-only', 'i-move', 'Move to another list', 'm', state.lists.filter(l => !isGuest(l)).length < 2 || isGuest(current())),
       tool('tool-delete icon-only', 'i-trash', 'Delete', 'r'),
     );
     for (const b of tools.children) b.title = b.textContent;
     const save = el('button', 'tool-save', 'Save'); save.type = 'button';
     tools.append(save);
-    card.append(area, tools);
+    card.append(area, ...extras, tools);
   } else {
+    li.dataset.canStep = '';                      // a short swipe left opens its steps
+    const more = icon('i-steps'); more.classList.add('for-steps');
+    right.append(more);
     const text = el('button', 'text'); text.type = 'button'; text.dataset.fk = 't:' + task.id;
     text.setAttribute('aria-label', 'Edit: ' + task.text);
     text.append(el('span', 't', task.text));
     const handle = el('button', 'handle'); handle.type = 'button'; handle.dataset.fk = 'h:' + task.id;
     handle.setAttribute('aria-label', `Reorder: ${task.text}. Use the up and down arrow keys.`);
     handle.append(icon('i-grip'));
-    card.append(text, handle);
+    card.append(text, handle, ...extras);
   }
   li.append(left, right, card);
   if (enteringId === task.id) li.classList.add('entering');
@@ -303,9 +379,12 @@ function renderList() {
   const openTasks = list.tasks.filter(t => !t.done);
   const doneTasks = list.tasks.filter(t => t.done);
   if (editingId && !openTasks.some(t => t.id === editingId)) editingId = null;
+  if (expandedId && !openTasks.some(t => t.id === expandedId)) expandedId = null;
 
   $('title').textContent = list.name;
-  $('count').textContent = countText(list);
+  fillMeta($('count'), list, countText(list));
+  $('focus-open').toggleAttribute('data-on', !!focusSession());
+  $('focus-open').setAttribute('aria-label', focusSession() ? 'Back to your three tasks' : 'Focus on three tasks');
   document.title = `${list.name} · Quiet List`;
   document.documentElement.style.setProperty('--h', hueOf(list));
   // The Lists screen has its own copy, refreshed only while it is on show, so opening a list
@@ -346,6 +425,7 @@ function renderList() {
 
 function renderHome() {
   renderSearch();
+  renderTidyNotice();
   listsEl.replaceChildren(...state.lists.map(list => {
     const li = el('li', 'tile-row hue');
     li.dataset.id = list.id;
@@ -356,7 +436,8 @@ function renderHome() {
     const right = el('span', 'reveal right'); right.append(icon('i-trash'));
     const tile = el('div', 'tile');
     const open = el('button', 'tile-open'); open.type = 'button'; open.dataset.fk = 'l:' + list.id;
-    open.append(el('span', 'tile-name', list.name), el('span', 'tile-count', summary(list)));
+    const meta = el('span', 'tile-count'); fillMeta(meta, list, summary(list));
+    open.append(el('span', 'tile-name', list.name), meta);
     const handle = el('button', 'handle'); handle.type = 'button'; handle.dataset.fk = 'lh:' + list.id;
     handle.setAttribute('aria-label', `Reorder list: ${list.name}. Use the up and down arrow keys.`);
     handle.append(icon('i-grip'));
@@ -430,7 +511,7 @@ function foldIntoTile() {
   const at = (value, centre) => centre + (value - centre) / scale;          // where the tile will be once the screen has settled
   const top = at(box.top, cy) - frame.top, left = at(box.left, cx) - frame.left, right = frame.right - at(box.right, cx), bottom = frame.bottom - at(box.bottom, cy);
   if (top < 0 || bottom < 0) return;                                        // its tile is scrolled out of view: a plain fade is clearer
-  const small = `inset(${top}px ${right}px ${bottom}px ${left}px round 26px)`;
+  const small = `inset(${top}px ${right}px ${bottom}px ${left}px round 20px)`;
   listPane.classList.add('closing-to-tile');
   // The list's content goes at once (CSS); its coloured surface shrinks onto its own tile and then dissolves into it.
   const fold = listPane.animate([
@@ -450,7 +531,7 @@ function showHome({ focus = true, fold = false } = {}) {
   const wasList = view === 'list';
   const folding = fold && wasList && !wide.matches && !calm.matches;
   view = 'home';
-  editingId = null; draft = null;
+  editingId = null; draft = null; expandedId = null;
   // When the list folds back into its tile, the Lists screen is already at rest underneath it.
   if (folding) home.style.transition = 'none';
   applyView();
@@ -476,7 +557,7 @@ function stagger() {
 function openList(listId, { replace = false, focus = false } = {}) {
   if (!state.lists.some(l => l.id === listId)) return;
   const changed = listId !== activeId;
-  if (changed) { run = 0; draft = null; $('combo').hidden = true; }
+  if (changed) { run = 0; draft = null; expandedId = null; $('combo').hidden = true; }
   activeId = listId;
   view = 'list';
   editingId = null;
@@ -495,6 +576,12 @@ function stepList(direction) {
 }
 function route() {
   const hash = location.hash.slice(1);
+  if (hash.startsWith('join-')) {                    // an invitation link: remember the code, show the app, then ask
+    const code = hash.slice(5);
+    setHash('list-' + activeId, true);
+    if (!STANDALONE) sessionReady.then(() => openJoin(code));
+    return;
+  }
   if (hash === HOME_HASH || hash === 'lists') { if (view !== 'home') showHome({ focus: false }); return; }
   const listId = hash.startsWith('list-') ? hash.slice(5) : null;
   if (listId && state.lists.some(l => l.id === listId)) {
@@ -547,28 +634,30 @@ function sendOff(li, kind) {
 
 let run = 0, lastDoneAt = 0;       // tasks finished in quick succession
 const RUN_WINDOW = 3200;           // ms between completions that still count as the same run
-async function setDone(taskId, done, li, { swiped = false } = {}) {
-  const list = current();
-  const task = list.tasks.find(t => t.id === taskId);
+const pendingCheers = [];         // lists cleared from the focus screen; celebrated when it closes
+async function setDone(taskId, done, li, { swiped = false, listId = null, staged = false } = {}) {
+  const list = listId ? state.lists.find(l => l.id === listId) : current();
+  const task = list?.tasks.find(t => t.id === taskId);
   if (!task || !act({ type: 'update_item', listId: list.id, itemId: taskId, done })) { render(); return; }
   announce((done ? 'Done: ' : 'Reopened: ') + task.text);
   const cleared = done && !list.tasks.some(t => !t.done);
   if (done) { const t = performance.now(); run = t - lastDoneAt < RUN_WINDOW ? run + 1 : 1; lastDoneAt = t; } else run = 0;
   let reward = null;
-  if (cleared) {
+  if (cleared && !isGuest(list)) {                 // the tally belongs to the list's owner
     const before = clearedOf(state);
     act({ type: 'award_clear', listId: list.id });
     reward = { counted: clearedOf(state) > before, total: clearedOf(state) };
   }
-  sound.play(cleared ? 'clear' : done ? 'done' : 'undone', { step: run - 1 });
+  sound.play(cleared && !staged ? 'clear' : done ? 'done' : 'undone', { step: run - 1 });
   if (done) {
     buzz(12);
-    showRun();
+    if (!staged) showRun();
     if (li) { sparks(li); sendOff(li, 'done'); }
   }
-  render({ focus: done ? null : 'c:' + taskId });
-  if (cleared) celebrate(list, reward);
-  if (done) thoughtOrNext();
+  render({ focus: staged ? 'none' : done ? null : 'c:' + taskId });
+  if (cleared && staged) pendingCheers.push({ list, reward });
+  else if (cleared) celebrate(list, reward);
+  if (done && !staged) thoughtOrNext();
 }
 let runTimer = 0;
 function showRun() {
@@ -753,11 +842,13 @@ function startDrag(li, pointer, { scrollBox, onDrop }) {
   update();
 }
 
-function watchItems(container, { scrollBox, itemSelector, onDrop, swipe, cardSelector = '.card', fling = true }) {
+const STEPS_AT = 40;              // px to the left where letting go opens a task's steps; further on, it deletes as before
+function watchItems(container, { scrollBox, itemSelector, onDrop, swipe, onSteps = null, cardSelector = '.card', fling = true }) {
   container.addEventListener('pointerdown', event => {
     if (event.button || gesture) return;
     const li = event.target.closest(itemSelector);
-    if (!li || li.querySelector('.editing')) return;
+    if (!li || li.querySelector('.editing') || event.target.closest('.steps')) return;
+    const canStep = !!onSteps && li.hasAttribute('data-can-step');
     const isDone = 'done' in li.dataset;
     const handle = event.target.closest('.handle');
     if (handle) {
@@ -799,11 +890,16 @@ function watchItems(container, { scrollBox, itemSelector, onDrop, swipe, cardSel
       card.style.transform = `translateX(${dx}px)`;
       const now = Math.abs(dx) > Math.min(96, li.offsetWidth * 0.3);
       if (now !== armed) { armed = now; li.toggleAttribute('data-armed', armed); if (armed) { buzz(6); sound.play('tick'); } }
+      if (canStep) {
+        const inZone = dx <= -STEPS_AT && !armed;
+        if (inZone !== (li.dataset.zone === 'steps')) { if (inZone) { li.dataset.zone = 'steps'; buzz(4); } else delete li.dataset.zone; }
+      }
     };
     const settle = () => {
       card.classList.add('spring');
       card.style.transform = '';
       li.removeAttribute('data-armed');
+      delete li.dataset.zone;
       setTimeout(() => { if (!card.style.transform) delete li.dataset.swipe; }, 320);
     };
     const up = async ev => {
@@ -812,7 +908,11 @@ function watchItems(container, { scrollBox, itemSelector, onDrop, swipe, cardSel
       if (mode !== 'swipe') return;
       gesture = null;
       suppressClick(li);
-      if (!armed) { settle(); return; }
+      if (!armed) {
+        const openSteps = canStep && dx <= -STEPS_AT && ev.type === 'pointerup';
+        if (openSteps) { delete li.dataset.swipe; onSteps(li, dx); } else settle();
+        return;
+      }
       const action = dx > 0 ? 'complete' : 'delete';
       if (!fling) { settle(); swipe(li, action); return; }     // the item stays; the action opens something
       swipe(li, action);                         // the row's exit continues from where the finger left it; nothing waits
@@ -837,6 +937,7 @@ watchItems(content, {
     if (action === 'delete') removeTask(taskId, li);
     else setDone(taskId, !('done' in li.dataset), li, { swiped: true });
   },
+  onSteps: (li, dx) => toggleSteps(li.dataset.id, { open: true, from: dx }),
 });
 watchItems(listsEl, {
   scrollBox: $('home-scroll'),
@@ -980,10 +1081,11 @@ function ghostPane(list) {
   pane.inert = true;
   const open = list.tasks.filter(t => !t.done), doneCount = list.tasks.length - open.length;
   const bar = el('header', 'bar');
-  const back = el('span', 'icon-btn'); back.append(icon('i-back'));
-  const titles = el('div', 'bar-title'); titles.append(el('div', 'title', list.name), el('p', 'count', countText(list)));
-  const more = el('span', 'icon-btn'); more.append(icon('i-more'));
-  bar.append(back, titles, more);
+  const count = el('p', 'count'); fillMeta(count, list, countText(list));
+  const titles = el('div', 'bar-title'); titles.append(el('div', 'title', list.name), count);
+  bar.append(titles);
+  const dock = el('nav', 'dock');
+  for (const name of ['i-back', 'i-dice', 'i-focus', 'i-more', 'i-plus']) { const b = el('span', 'dock-btn' + (name === 'i-plus' ? ' primary' : '')); b.append(icon(name)); dock.append(b); }
   const dots = el('nav', 'pager');
   if (state.lists.length > 1 && state.lists.length <= 8) {
     for (const other of state.lists) { const dot = el('span'); if (other.id === list.id) dot.setAttribute('aria-current', 'true'); dots.append(dot); }
@@ -1000,7 +1102,7 @@ function ghostPane(list) {
     scroll.append(empty);
   }
   if (doneCount) { const head = el('div', 'done-head'); head.append(el('span', 'done-mock', `${doneCount} done`)); scroll.append(head); }
-  pane.append(bar, dots, scroll);
+  pane.append(bar, dock, dots, scroll);
   return pane;
 }
 function landOnList(target, direction, ghost) {
@@ -1131,16 +1233,12 @@ $('capture').addEventListener('submit', event => {
   const field = $('capture'); field.classList.remove('pulse'); void field.offsetWidth; field.classList.add('pulse');
   announce('Added: ' + task.text);
 });
-// Pasting several lines drops each one in as its own thought.
+// Pasting a note of several lines opens Smart paste: the split is shown, and can be edited, before anything is added.
 thought.addEventListener('paste', event => {
-  const lines = (event.clipboardData?.getData('text') ?? '').split(/\r?\n/)
-    .map(line => line.replace(/^\s*(?:[-*•]|\d+[.)])\s+/, '').trim()).filter(Boolean).slice(0, 100);
-  if (lines.length < 2) return;
+  const text = event.clipboardData?.getData('text') ?? '';
+  if (splitNote(text, 'lines').length < 2) return;
   event.preventDefault();
-  const list = current();
-  const ops = [...lines].reverse().map(line => ({ type: 'add_item', listId: list.id, id: crypto.randomUUID(), text: line.slice(0, 2000), top: true }));
-  const ok = act(ops, { toast: `Added ${plural(lines.length, 'thought')}`, undo: true });
-  if (ok) { sound.play('add'); render(); }
+  openPaste(text);
 });
 thought.addEventListener('keydown', event => { if (event.key === 'Escape') thought.blur(); });
 $('fab').addEventListener('click', () => { sound.play('pop'); focusCapture(); });
@@ -1149,6 +1247,7 @@ $('fab').addEventListener('click', () => { sound.play('pop'); focusCapture(); })
 content.addEventListener('change', event => {
   const box = event.target.closest('.check input');
   if (!box) return;
+  if (box.closest('.step')) { tickStep(box); return; }
   const li = box.closest('.row');
   if (editingId === li.dataset.id) editingId = null;
   setDone(li.dataset.id, box.checked, li);
@@ -1157,7 +1256,10 @@ content.addEventListener('click', event => {
   const li = event.target.closest('.row');
   if (!li) return;
   const taskId = li.dataset.id;
-  if (event.target.closest('.draft-add')) commitDraft();
+  if (event.target.closest('button.steps-chip')) toggleSteps(taskId);
+  else if (event.target.closest('.step-x')) removeStep(event.target.closest('.step'));
+  else if (event.target.closest('.tool-steps')) { if (commitEditText()) { editingId = null; toggleSteps(taskId, { open: true, focusNew: true }); } }
+  else if (event.target.closest('.draft-add')) commitDraft();
   else if (event.target.closest('.draft-cancel')) cancelDraft();
   else if (event.target.closest('button.text')) startEdit(taskId);
   else if (event.target.closest('.row-x')) removeTask(taskId, li);
@@ -1174,6 +1276,7 @@ content.addEventListener('keydown', event => {
   if (!li) return;
   const taskId = li.dataset.id;
   const arrow = event.key === 'ArrowUp' ? -1 : event.key === 'ArrowDown' ? 1 : 0;
+  if (event.target.matches('.step-text')) { stepKey(event, taskId); return; }
   if (event.target.matches('.edit-text:not(.draft-text)')) {
     if (event.key === 'Enter' && !event.shiftKey) { event.preventDefault(); finishEdit(); }
     else if (event.key === 'Escape') { event.preventDefault(); finishEdit({ save: false }); }
@@ -1187,6 +1290,8 @@ content.addEventListener('keydown', event => {
   }
   // + on a focused task opens a new one directly below it (keyboard twin of spread-to-insert).
   if ((event.key === '+' || event.key === '=') && event.target.closest('button.text') && !('done' in li.dataset)) { event.preventDefault(); insertBelow(taskId); return; }
+  // S on a focused task opens or closes its steps (keyboard twin of the short swipe left).
+  if (event.key.toLowerCase() === 's' && !event.altKey && event.target.closest('button.text') && !('done' in li.dataset)) { event.preventDefault(); toggleSteps(taskId, { focusNew: true }); return; }
   if (!arrow || 'done' in li.dataset) return;
   if (event.target.closest('.handle')) { event.preventDefault(); shiftTask(taskId, arrow, 'h:' + taskId); }
   else if (event.altKey && event.target.closest('button.text')) { event.preventDefault(); shiftTask(taskId, arrow, 't:' + taskId); }
@@ -1203,6 +1308,13 @@ content.addEventListener('pointerdown', event => {
 let pointerIsDown = false;
 addEventListener('pointerdown', () => { pointerIsDown = true; }, true);
 for (const type of ['pointerup', 'pointercancel']) addEventListener(type, () => { pointerIsDown = false; }, true);
+// Runs once the finger or mouse has lifted, so a redraw never moves a control out from under a tap in progress.
+function afterPointer(run) {
+  if (!pointerIsDown) { run(); return; }
+  const lifted = () => { removeEventListener('pointerup', lifted); removeEventListener('pointercancel', lifted); setTimeout(run, 60); };
+  addEventListener('pointerup', lifted);
+  addEventListener('pointercancel', lifted);
+}
 content.addEventListener('focusout', event => {
   const card = event.target.closest('.card.editing');
   if (card?.closest('.draft')) {
@@ -1230,7 +1342,10 @@ $('clear-done').addEventListener('click', () => {
   const count = list.tasks.filter(t => t.done).length;
   if (act({ type: 'clear_done', listId: list.id }, { toast: `Cleared ${count} done`, undo: true })) { sound.play('delete'); render(); thought.focus({ preventScroll: true }); }
 });
-$('back').addEventListener('click', () => { sound.play('back'); showHome({ fold: true }); });
+for (const id of ['back', 'back-top']) $(id).addEventListener('click', () => { if (document.activeElement?.matches?.('input, textarea')) document.activeElement.blur(); sound.play('back'); showHome({ fold: true }); });
+// The header button only shows while a field has the keyboard. Pressing it must not take the focus away first,
+// or it would hide under the finger before the tap lands.
+$('back-top').addEventListener('mousedown', event => event.preventDefault());
 $('pager').addEventListener('click', event => {
   const dot = event.target.closest('button');
   if (!dot || dot.dataset.id === activeId) return;
@@ -1247,7 +1362,7 @@ listsEl.addEventListener('click', event => {
     clearSearch();
     openList(open.closest('.tile-row').dataset.id, { focus: !wide.matches });
     if (!wide.matches && !calm.matches) {
-      const inset = `inset(${from.top - frame.top}px ${frame.right - from.right}px ${frame.bottom - from.bottom}px ${from.left - frame.left}px round 26px)`;
+      const inset = `inset(${from.top - frame.top}px ${frame.right - from.right}px ${frame.bottom - from.bottom}px ${from.left - frame.left}px round 20px)`;
       listPane.animate([{ clipPath: inset, opacity: 1 }, { clipPath: 'inset(0px 0px 0px 0px round 0px)', opacity: 1 }], { duration: 400, easing: 'cubic-bezier(0.16, 1, 0.3, 1)' });
       listPane.animate([{ transform: 'scale(1)' }, { transform: 'scale(1)' }], { duration: 400 });
       const tint = el('div', 'reveal-tint');
@@ -1371,6 +1486,7 @@ let pendingDeleteId = null;
 function askDeleteList(listId) {
   const list = state.lists.find(l => l.id === listId);
   if (!list) return;
+  if (isGuest(list)) { sound.play('nope'); showToast(`“${list.name}” is shared with you. Open it and use List options to leave it.`); return; }
   if (state.lists.length === 1) {
     sound.play('nope');
     showToast('This is your only list, so it stays. Make another one first.');
@@ -1479,13 +1595,25 @@ function openListDialog(mode, { at = 'end', beforeId = null } = {}) {
   $('color-' + color).checked = true;
   $('list-error').textContent = '';
   $('list-confirm').hidden = true;
-  $('list-delete').hidden = mode === 'new';
+  const guest = mode !== 'new' && isGuest(list);
+  $('list-delete').hidden = mode === 'new' || guest;
   $('list-delete').disabled = state.lists.length === 1;
   $('list-save').textContent = mode === 'new' ? 'Create' : 'Save';
+  $('list-save').hidden = guest;
+  $('list-cancel').textContent = guest ? 'Close' : 'Cancel';
+  $('list-name').disabled = guest;
+  for (const radio of $('swatches').querySelectorAll('input')) radio.disabled = guest;
+  $('list-extras').hidden = mode === 'new';
+  if (mode !== 'new') {
+    $('pin-toggle').setAttribute('aria-checked', String(prefs.pinnedId === list.id));
+    if (shareLink?.listId !== list.id) shareLink = null;
+    $('share-status').textContent = '';
+    renderShare();
+  }
   paintListPreview();
   openSheet(listDialog);
-  $('list-name').focus();
-  if (mode !== 'new') $('list-name').select();
+  if (guest) $('list-cancel-x').focus();
+  else { $('list-name').focus(); if (mode !== 'new') $('list-name').select(); }
 }
 $('new-list').addEventListener('click', () => openListDialog('new'));
 // Tapping the empty space under the lists offers a new list at the end.
@@ -1540,6 +1668,7 @@ $('open-settings').addEventListener('click', () => {
   $('sound-toggle').setAttribute('aria-checked', String(sound.enabled));
   $('theme-' + themeChoice()).checked = true;
   $('size-' + (SIZES.includes(prefs.size) ? prefs.size : 'm')).checked = true;
+  syncSurfaceControls();
   $('open-trash').textContent = `Recently deleted (${trashOf(state).length})`;
   renderAccount();
   // Ask the server again each time this screen opens, so a setting changed on the server
@@ -1567,6 +1696,17 @@ $('theme-choice').replaceChildren(...THEMES.map(([id, name]) => {
   label.append(radio, card);
   return label;
 }));
+function syncSurfaceControls() {
+  const glass = prefs.surface === 'glass';
+  $(glass ? 'surface-glass' : 'surface-solid').checked = true;
+  $('glass-level').value = String(glassLevel());
+  $('glass-level').disabled = !glass;
+  $('glass-row').classList.toggle('off', !glass);
+  $('glass-value').textContent = `${glassLevel()}%`;
+}
+$('surface-choice').addEventListener('change', event => { prefs.surface = event.target.value; savePrefs(); applyTheme(); syncSurfaceControls(); });
+$('glass-level').addEventListener('input', event => { prefs.glass = Number(event.target.value); applyTheme(); syncSurfaceControls(); });
+$('glass-level').addEventListener('change', savePrefs);
 $('size-choice').addEventListener('change', event => { prefs.size = event.target.value; savePrefs(); applyTheme(); syncViewport(); });
 $('theme-choice').addEventListener('change', event => {
   prefs.theme = event.target.value;
@@ -1574,15 +1714,23 @@ $('theme-choice').addEventListener('change', event => {
   applyTheme();
   paintBrowserChrome();
 });
+// A backup holds your own lists: not a list someone shares with you, not sharing markers, not pending suggestions.
+function backupDoc() {
+  const doc = structuredClone(state);
+  doc.lists = doc.lists.filter(list => !isGuest(list));
+  for (const list of doc.lists) delete list.shared;
+  delete doc.proposals;
+  return doc;
+}
 $('export').addEventListener('click', () => {
-  const url = URL.createObjectURL(new Blob([JSON.stringify(state, null, 2)], { type: 'application/json' }));
+  const url = URL.createObjectURL(new Blob([JSON.stringify(backupDoc(), null, 2)], { type: 'application/json' }));
   const link = el('a'); link.href = url; link.download = 'quiet-list-backup.json';
   document.body.append(link); link.click(); link.remove();
   setTimeout(() => URL.revokeObjectURL(url), 1000);
   settingsStatus('Backup file requested. If nothing downloads here, use “Copy backup as text”.');
 });
 $('copy-backup').addEventListener('click', async () => {
-  try { await navigator.clipboard.writeText(JSON.stringify(state, null, 2)); settingsStatus('Backup copied. Paste it somewhere safe.'); }
+  try { await navigator.clipboard.writeText(JSON.stringify(backupDoc(), null, 2)); settingsStatus('Backup copied. Paste it somewhere safe.'); }
   catch { settingsStatus('This browser would not allow copying. Use the download instead.'); }
 });
 function askReplace(message, next) {
@@ -1624,10 +1772,16 @@ let remoteWaiting = 0;
 function adoptRemote() {
   if (!account) return;
   clearTimeout(remoteWaiting);
-  if (editingId || gesture || pointerIsDown) { remoteWaiting = setTimeout(adoptRemote, 700); return; }
+  if (editingId || gesture || pointerIsDown || document.activeElement?.matches?.('.step-text')) { remoteWaiting = setTimeout(adoptRemote, 700); return; }
   state = sync.current();
   if (!state.lists.some(l => l.id === activeId)) activeId = state.lists[0].id;
   render();
+  refreshOpenSheets();
+}
+function refreshOpenSheets() {
+  if (tidyDialog.open) renderTidy();
+  if (stage.open) renderStage();
+  if (listDialog.open && listDialogMode === 'edit') renderShare();
 }
 function renderSyncLine(status = {}) {
   const line = $('sync-line'), action = $('sync-action');
@@ -1860,7 +2014,7 @@ function openMove(taskId) {
   const task = from.tasks.find(t => t.id === taskId);
   if (!task) return;
   $('move-text').textContent = `“${task.text.length > 80 ? task.text.slice(0, 80) + '…' : task.text}” goes to the top of the list you pick.`;
-  $('move-targets').replaceChildren(...state.lists.filter(l => l.id !== from.id).map(list => {
+  $('move-targets').replaceChildren(...state.lists.filter(l => l.id !== from.id && !isGuest(l)).map(list => {
     const button = el('button', 'target-btn hue'); button.type = 'button';
     button.style.setProperty('--h', hueOf(list));
     button.append(el('span', '', list.name), el('small', '', summary(list)));
@@ -1980,36 +2134,79 @@ function renderTrophies() {
   $('tally-next').textContent = next
     ? `Finish every task on a list to clear it. ${next[0] - total} more for ${next[1]}.`
     : 'Every trophy earned. Still counting.';
+  const lockTag = () => { const tag = el('span', 'lock-tag'); tag.append(icon('i-lock'), el('span', '', 'Locked')); return tag; };
+  const previewButton = (kind, id, name) => {
+    const button = el('button', 'preview-btn', 'Preview'); button.type = 'button';
+    button.dataset.kind = kind; button.dataset.id = String(id);
+    button.setAttribute('aria-label', `Preview, still locked: ${name}`);
+    return button;
+  };
   $('trophy-grid').replaceChildren(...TROPHIES.map(([at, name]) => {
-    const li = el('li', 'trophy' + (total >= at ? ' earned' : ''));
-    li.append(icon('i-trophy'), el('b', '', name), el('small', '', total >= at ? `Earned at ${at}` : `At ${plural(at, 'cleared list')}`));
+    const earned = total >= at;
+    const li = el('li', 'trophy' + (earned ? ' earned' : ' locked'));
+    li.append(icon('i-trophy'), el('b', '', name), el('small', '', earned ? `Earned at ${at}` : `At ${plural(at, 'cleared list')}`));
+    if (!earned) li.append(lockTag(), previewButton('trophy', at, name));
     return li;
   }));
   const chosen = finaleChoice();
   $('finale-choice').replaceChildren(...FINALES.map(([id, name, at]) => {
+    const open = total >= at;
+    const row = el('div', 'choice-row');
     const label = el('label', 'choice');
     const radio = el('input'); radio.type = 'radio'; radio.name = 'finale'; radio.value = id; radio.id = 'finale-' + id;
-    radio.checked = id === chosen; radio.disabled = total < at;
-    const text = el('span', '', name); text.append(el('small', '', total >= at ? (at ? `Unlocked at ${at}` : 'Yours from the start') : `Unlocks at ${plural(at, 'cleared list')}`));
+    radio.checked = id === chosen; radio.disabled = !open;
+    const text = el('span', '', name + (open ? '' : ' '));
+    if (!open) text.append(lockTag());
+    text.append(el('small', '', open ? (at ? `Unlocked at ${at}` : 'Yours from the start') : `Unlocks at ${plural(at, 'cleared list')}`));
     label.append(radio, text);
-    return label;
+    row.append(label);
+    if (!open) row.append(previewButton('finale', id, name));
+    return row;
   }));
 }
-$('open-trophies').addEventListener('click', () => { renderTrophies(); openSheet(trophyDialog); });
+// A look at a reward that is still locked. Nothing is unlocked, chosen or counted by previewing.
+function previewReward(kind, id) {
+  const total = clearedOf(state);
+  const strip = $('reward-preview');
+  let title = '', text = '';
+  if (kind === 'trophy') {
+    const [at, name] = TROPHIES.find(([n]) => String(n) === id);
+    title = `Preview: ${name}`;
+    text = `Locked. Yours at ${plural(at, 'cleared list')}, ${at - total} to go. This is how it will be announced.`;
+    sound.play('trophy');
+  } else {
+    const [finale, name, at] = FINALES.find(([key]) => key === id);
+    title = `Preview: ${name}`;
+    text = `Locked. Unlocks at ${plural(at, 'cleared list')}, ${at - total} to go. Your finale is still ${FINALES.find(([key]) => key === finaleChoice())[1]}.`
+      + (calm.matches ? ' Reduce Motion is on, so the animation is not played.' : '');
+    sound.play('clear');
+    runFinale(finale, hueOf(current()), $('trophy-canvas'));
+  }
+  $('reward-preview-title').textContent = title;
+  $('reward-preview-text').textContent = text;
+  strip.hidden = true; void strip.offsetWidth; strip.hidden = false;
+  strip.scrollIntoView({ block: 'nearest' });
+}
+trophyDialog.addEventListener('click', event => {
+  const button = event.target.closest('.preview-btn');
+  if (button) previewReward(button.dataset.kind, button.dataset.id);
+});
+$('open-trophies').addEventListener('click', () => { $('reward-preview').hidden = true; renderTrophies(); openSheet(trophyDialog); });
 $('finale-choice').addEventListener('change', event => {
   prefs.finale = event.target.value;
   savePrefs();
-  runFinale(prefs.finale, hueOf(current()));          // a preview of the one just chosen
+  $('reward-preview').hidden = true;
+  runFinale(prefs.finale, hueOf(current()), $('trophy-canvas'));          // a look at the one just chosen
 });
+trophyDialog.addEventListener('close', () => { $('trophy-canvas').hidden = true; });
 
 // The finale itself: a short burst drawn on a canvas above everything, then gone.
-let finaleFrame = 0;
-function runFinale(kind, hue) {
-  const canvas = $('finale');
+const finaleFrames = new WeakMap();       // one running animation per canvas
+function runFinale(kind, hue, canvas = $('finale')) {
   document.dispatchEvent(new CustomEvent('quiet:finale', { detail: { kind, shown: !calm.matches } }));
   if (calm.matches) return;
-  cancelAnimationFrame(finaleFrame);
-  const scale = Math.min(2, devicePixelRatio || 1), width = app.clientWidth, height = app.clientHeight;
+  cancelAnimationFrame(finaleFrames.get(canvas) ?? 0);
+  const scale = Math.min(2, devicePixelRatio || 1), width = canvas.parentElement.clientWidth, height = canvas.parentElement.clientHeight;
   canvas.width = width * scale; canvas.height = height * scale; canvas.hidden = false;
   const ctx = canvas.getContext('2d');
   ctx.setTransform(scale, 0, 0, scale, 0, 0);
@@ -2017,7 +2214,12 @@ function runFinale(kind, hue) {
   const tint = (shift, light = 62) => `hsl(${(hue + shift + 360) % 360} 92% ${light}%)`;
   const bits = [];
   const burst = (x, y, count, speed, delay = 0) => { for (let i = 0; i < count; i++) { const angle = rand(0, Math.PI * 2), v = rand(speed * 0.4, speed); bits.push({ x, y, vx: Math.cos(angle) * v, vy: Math.sin(angle) * v, g: 0.06, size: rand(2, 4), color: tint(rand(-40, 60), rand(58, 78)), life: rand(0.7, 1.1), delay, shape: 'dot', trail: true }); } };
-  if (kind === 'fireworks') { burst(width * 0.3, height * 0.32, 46, 6); burst(width * 0.72, height * 0.24, 46, 6, 0.28); burst(width * 0.5, height * 0.45, 60, 7, 0.56); }
+  if (kind === 'focus') {                 // three rings open from the middle, one per task, then a ring of light flies outward
+    const cx = width / 2, cy = height * 0.4, reach = Math.hypot(width, height) * 0.62;
+    for (let i = 0; i < 3; i++) bits.push({ shape: 'ring', x: cx, y: cy, reach: reach * (0.55 + i * 0.22), width: 10 - i * 2.5, life: 1.25, delay: i * 0.16, color: i === 1 ? 'hsl(46 95% 70%)' : tint(i * 22, 70) });
+    for (let i = 0; i < 48; i++) { const angle = (i / 48) * Math.PI * 2, v = rand(5.5, 8.5); bits.push({ x: cx, y: cy, vx: Math.cos(angle) * v, vy: Math.sin(angle) * v, g: 0.02, size: rand(2, 3.6), color: i % 3 ? tint(rand(-30, 30), rand(66, 82)) : 'hsl(46 95% 74%)', life: rand(0.9, 1.4), delay: 0.42, shape: 'dot', trail: true }); }
+  }
+  else if (kind === 'fireworks') { burst(width * 0.3, height * 0.32, 46, 6); burst(width * 0.72, height * 0.24, 46, 6, 0.28); burst(width * 0.5, height * 0.45, 60, 7, 0.56); }
   else if (kind === 'gems') { for (let i = 0; i < 44; i++) bits.push({ x: rand(0, width), y: rand(-height * 0.5, -10), vx: rand(-0.5, 0.5), vy: rand(3, 6.5), g: 0.05, size: rand(8, 15), color: i % 4 ? tint(rand(-25, 25), rand(60, 76)) : 'hsl(46 95% 68%)', life: 1.6, delay: rand(0, 0.5), shape: 'gem', spin: rand(-0.1, 0.1), turn: rand(0, 6) }); }
   else if (kind === 'aurora') { for (let i = 0; i < 4; i++) bits.push({ shape: 'wave', band: i, life: 1.5, delay: i * 0.12, color: `hsl(${[150, 175, 280, (hue + 360) % 360][i]} 85% 62%)` }); for (let i = 0; i < 36; i++) bits.push({ x: rand(0, width), y: rand(0, height * 0.7), vx: 0, vy: -0.15, g: 0, size: rand(1, 2.6), color: 'hsl(60 100% 92%)', life: rand(0.8, 1.5), delay: rand(0, 0.7), shape: 'dot' }); }
   else { for (let i = 0; i < 96; i++) bits.push({ x: width / 2 + rand(-40, 40), y: height * 0.34, vx: rand(-7, 7), vy: rand(-12, -3), g: 0.28, size: rand(6, 11), color: tint(i * 37, rand(58, 74)), life: rand(1.1, 1.7), delay: rand(0, 0.12), shape: 'card', spin: rand(-0.3, 0.3), turn: rand(0, 6) }); }
@@ -2033,6 +2235,12 @@ function runFinale(kind, hue) {
       const fade = Math.min(1, (b.life - age) / (b.life * 0.4));
       ctx.globalAlpha = fade;
       ctx.fillStyle = ctx.strokeStyle = b.color;
+      if (b.shape === 'ring') {
+        const p = age / b.life, eased = 1 - (1 - p) ** 3;
+        ctx.globalAlpha = (1 - p) * 0.9; ctx.lineWidth = b.width * (1 - p * 0.6);
+        ctx.beginPath(); ctx.arc(b.x, b.y, 12 + b.reach * eased, 0, Math.PI * 2); ctx.stroke();
+        continue;
+      }
       if (b.shape === 'wave') {
         const rise = height * (0.75 - age / b.life * 0.75);
         ctx.globalAlpha = fade * 0.32;
@@ -2050,11 +2258,619 @@ function runFinale(kind, hue) {
       ctx.restore();
     }
     ctx.globalAlpha = 1;
-    if (now - start < length) finaleFrame = requestAnimationFrame(frame);
+    if (now - start < length) finaleFrames.set(canvas, requestAnimationFrame(frame));
     else { ctx.clearRect(0, 0, width, height); canvas.hidden = true; }
   };
-  finaleFrame = requestAnimationFrame(frame);
+  finaleFrames.set(canvas, requestAnimationFrame(frame));
 }
+
+/* ---------- steps: two or three small things under one task ---------- */
+function toggleSteps(taskId, { open, from = 0, focusNew = false } = {}) {
+  const list = current();
+  const task = list.tasks.find(t => t.id === taskId && !t.done);
+  if (!task) return;
+  const want = open ?? expandedId !== taskId;
+  expandedId = want ? taskId : null;
+  sound.play(want ? 'spread' : 'tick');
+  const room = stepsOf(task).length < STEP_MAX;
+  // Opening an empty set goes straight to typing the first step; otherwise the keyboard stays down.
+  render({ focus: want && room && (focusNew || !stepsOf(task).length) ? 'sn:' + taskId : want || stepsOf(task).length ? 'k:' + taskId : 't:' + taskId });
+  const row = content.querySelector(`.row[data-id="${CSS.escape(taskId)}"]`);
+  if (!row) return;
+  // Opened by a swipe: the card carries on from where the finger left it.
+  if (from && !calm.matches) row.querySelector('.card')?.animate([{ transform: `translateX(${from}px)` }, { transform: 'translateX(0)' }], { duration: 320, easing: 'cubic-bezier(0.16, 1, 0.3, 1)' });
+  if (want) row.scrollIntoView({ block: 'nearest', behavior: calm.matches ? 'auto' : 'smooth' });
+  announce(want ? (stepsOf(task).length ? `Steps shown, ${stepsOf(task).filter(s => s.done).length} of ${stepsOf(task).length} done.` : 'Steps open. Type the first step.') : 'Steps hidden.');
+}
+const stepPlace = node => ({ list: current(), taskId: node.closest('.row')?.dataset.id, stepId: node.closest('.step')?.dataset.step });
+// Stores what is typed in a step field. Returns true when something changed.
+function commitStepText(input) {
+  const { list, taskId, stepId } = stepPlace(input);
+  const task = list.tasks.find(t => t.id === taskId);
+  if (!task) return false;
+  const text = input.value.trim();
+  if (input.classList.contains('step-new')) {
+    if (!text) return false;
+    input.value = '';
+    return act({ type: 'add_step', listId: list.id, itemId: taskId, id: crypto.randomUUID(), text });
+  }
+  const step = stepsOf(task).find(s => s.id === stepId);
+  if (!step || text === step.text) return false;
+  return act(text ? { type: 'update_step', listId: list.id, itemId: taskId, stepId, text } : { type: 'delete_step', listId: list.id, itemId: taskId, stepId });
+}
+function tickStep(box) {
+  const { list, taskId, stepId } = stepPlace(box);
+  const step = stepsOf(list.tasks.find(t => t.id === taskId) ?? {}).find(s => s.id === stepId);
+  if (!step || !act({ type: 'update_step', listId: list.id, itemId: taskId, stepId, done: box.checked })) { render({ flip: false }); return; }
+  sound.play(box.checked ? 'step' : 'undone'); if (box.checked) buzz(8);
+  announce((box.checked ? 'Step done: ' : 'Step reopened: ') + step.text);
+  render({ flip: false, focus: 'sc:' + stepId });
+}
+function removeStep(row) {
+  const { list, taskId, stepId } = stepPlace(row);
+  if (!act({ type: 'delete_step', listId: list.id, itemId: taskId, stepId })) return;
+  sound.play('delete');
+  render({ focus: 'sn:' + taskId });
+  announce('Step removed.');
+}
+function stepKey(event, taskId) {
+  const input = event.target, isNew = input.classList.contains('step-new');
+  if (event.key === 'Enter') {
+    event.preventDefault();
+    if (isNew && !input.value.trim()) { toggleSteps(taskId, { open: false }); return; }
+    if (commitStepText(input) && isNew) { sound.play('add'); buzz(6); }
+    const task = current().tasks.find(t => t.id === taskId);
+    render({ flip: false, focus: task && stepsOf(task).length < STEP_MAX ? 'sn:' + taskId : 'k:' + taskId });
+  } else if (event.key === 'Escape') {
+    event.preventDefault();
+    input.value = isNew ? '' : (stepsOf(current().tasks.find(t => t.id === taskId) ?? {}).find(s => s.id === input.closest('.step')?.dataset.step)?.text ?? '');
+    toggleSteps(taskId, { open: false });
+  }
+}
+// Leaving a step field keeps what was typed.
+content.addEventListener('focusout', event => {
+  if (!event.target.matches?.('.step-text')) return;
+  if (commitStepText(event.target)) afterPointer(() => render({ flip: false }));
+});
+
+/* ---------- smart paste: a note becomes tasks, after you have looked at the split ---------- */
+const pasteDialog = $('paste-dialog');
+function splitNote(text, mode) {
+  const tidy = line => line.replace(/^\s*(?:(?:[-*•–—]\s*)?\[[ xX]?\]|[-*•–—]|\d+[.)])\s+/, '').trim();
+  let parts;
+  if (mode === 'sentences') parts = (text.replace(/\s*\n+\s*/g, ' ').match(/[^.!?]+[.!?]*/g) ?? []).map(part => part.replace(/[.\s]+$/, ''));
+  else if (mode === 'commas') parts = text.split(/[,;\n]+/);
+  else parts = text.split(/\r?\n/);
+  return parts.map(tidy).filter(Boolean).slice(0, 100).map(part => part.slice(0, 2000));
+}
+function guessSplit(text) {
+  const body = text.trim();
+  if (/\n/.test(body)) return 'lines';
+  if ((body.match(/[.!?](?:\s|$)/g) ?? []).length >= 2) return 'sentences';
+  return /[,;]/.test(body) ? 'commas' : 'lines';
+}
+function pasteRow(text) {
+  const li = el('li');
+  const input = el('input', 'field'); input.type = 'text'; input.value = text; input.maxLength = 2000;
+  input.setAttribute('enterkeyhint', 'next');
+  const join = el('button', 'paste-join'); join.type = 'button'; join.title = 'Join with the task above'; join.append(icon('i-up'));
+  const remove = el('button', 'paste-x'); remove.type = 'button'; remove.title = 'Remove'; remove.append(icon('i-close'));
+  li.append(input, join, remove);
+  return li;
+}
+function syncPaste() {
+  const rows = [...$('paste-items').children];
+  rows.forEach((li, i) => {
+    const [input, join, remove] = li.children;
+    input.setAttribute('aria-label', `Task ${i + 1}`);
+    join.disabled = i === 0;
+    join.setAttribute('aria-label', `Join task ${i + 1} with the task above`);
+    remove.setAttribute('aria-label', `Remove task ${i + 1}`);
+  });
+  const count = rows.filter(li => li.firstChild.value.trim()).length;
+  $('paste-count').textContent = count ? `${plural(count, 'task')} for “${current().name}”` : 'Nothing to add yet';
+  $('paste-add').textContent = count ? `Add ${plural(count, 'task')}` : 'Add';
+  $('paste-add').disabled = !count;
+  $('paste-error').textContent = '';
+}
+function splitPaste() {
+  const mode = pasteDialog.querySelector('input[name="paste-mode"]:checked')?.value ?? 'lines';
+  $('paste-items').replaceChildren(...splitNote($('paste-source').value, mode).map(pasteRow));
+  syncPaste();
+}
+function openPaste(text = '') {
+  if (editingId) finishEdit({ refocus: false });
+  pasteDialog.style.setProperty('--h', hueOf(current()));
+  $('paste-source').value = text.slice(0, 20000);
+  $('paste-' + guessSplit(text)).checked = true;
+  splitPaste();
+  openSheet(pasteDialog);
+  if (text.trim()) $('paste-add').focus(); else $('paste-source').focus();
+}
+$('paste-source').addEventListener('input', splitPaste);
+$('paste-mode').addEventListener('change', () => { sound.play('tick'); splitPaste(); });
+$('paste-items').addEventListener('input', syncPaste);
+$('paste-items').addEventListener('click', event => {
+  const li = event.target.closest('li');
+  if (!li) return;
+  const next = li.nextElementSibling ?? li.previousElementSibling;
+  if (event.target.closest('.paste-x')) { li.remove(); sound.play('tick'); }
+  else if (event.target.closest('.paste-join') && li.previousElementSibling) {
+    const above = li.previousElementSibling.firstChild;
+    above.value = `${above.value.trim()} ${li.firstChild.value.trim()}`.trim().slice(0, 2000);
+    li.remove(); sound.play('tick');
+  } else return;
+  syncPaste();
+  (next?.isConnected ? next.firstChild : $('paste-more')).focus();
+});
+$('paste-items').addEventListener('keydown', event => {
+  if (event.key !== 'Enter' || !event.target.matches('input')) return;
+  event.preventDefault();                                        // Enter moves down the list; it never adds by surprise
+  const next = event.target.closest('li').nextElementSibling;
+  (next ? next.firstChild : $('paste-add')).focus();
+});
+$('paste-more').addEventListener('click', () => {
+  if ($('paste-items').children.length >= 100) { $('paste-error').textContent = 'One hundred at a time is the limit.'; return; }
+  const li = pasteRow('');
+  $('paste-items').append(li);
+  syncPaste();
+  li.firstChild.focus();
+});
+$('paste-form').addEventListener('submit', event => {
+  event.preventDefault();
+  const list = current();
+  const lines = [...$('paste-items').children].map(li => li.firstChild.value.trim()).filter(Boolean);
+  if (!lines.length) { $('paste-error').textContent = 'Nothing to add yet.'; return; }
+  const ops = [...lines].reverse().map(line => ({ type: 'add_item', listId: list.id, id: crypto.randomUUID(), text: line.slice(0, 2000), top: true }));
+  try { act(ops, { toast: `Added ${plural(lines.length, 'thought')}`, undo: true, throws: true }); }
+  catch (error) { $('paste-error').textContent = error.message; render(); return; }
+  pasteDialog.close();
+  sound.play('add'); buzz(8);
+  render();
+  scroller.scrollTop = 0;
+});
+$('paste-open').addEventListener('click', () => { listDialog.close(); openPaste(''); });
+
+/* ---------- touch: swipe up to the top edge, release to see all lists ----------
+   One deliberate gesture: the finger starts in the lower part of the screen and travels all the way
+   to the top edge. Only then does "Release to view all lists" show; letting go there goes back.
+   Moving back down before letting go cancels. The listeners only watch (they are passive and never
+   stop anything), so scrolling, pull-to-add and the task swipes behave exactly as they always have. */
+const releaseHint = $('release-hint');
+let rise = null;
+const topInset = () => Math.max(0, (parseFloat(getComputedStyle($('list-bar')).paddingTop) || 12) - 12);      // the status bar / island
+function armRise(armed) {
+  if (!rise || rise.armed === armed) return;
+  rise.armed = armed; rise.since = performance.now();
+  listPane.classList.toggle('release-armed', armed);
+  releaseHint.hidden = !armed;
+  if (armed) { buzz(8); sound.play('tick'); announce('Release to view all lists.'); }
+}
+function dropRise() { if (rise) { armRise(false); rise = null; } }
+listPane.addEventListener('touchstart', event => {
+  dropRise();
+  if (event.touches.length !== 1 || wide.matches || view !== 'list' || gesture || navBusy || editingId || draft || document.querySelector('dialog[open]')) return;
+  const touch = event.touches[0];
+  if (touch.clientY < innerHeight * 0.4 || event.target.closest('.dock, input, textarea')) return;
+  rise = { x: touch.clientX, y: touch.clientY, armed: false, since: 0, edge: topInset() + 34 };
+}, { passive: true });
+listPane.addEventListener('touchmove', event => {
+  if (!rise) return;
+  if (event.touches.length !== 1 || gesture) { dropRise(); return; }       // a second finger, or a reorder / swipe / pull took over
+  const touch = event.touches[0];
+  if (!rise.armed) { if (touch.clientY <= rise.edge && Math.abs(touch.clientX - rise.x) < (rise.y - touch.clientY) * 0.6) armRise(true); }
+  else if (touch.clientY > rise.edge + 44) armRise(false);                 // came back down: cancelled (going up again re-arms)
+}, { passive: true });
+for (const type of ['touchend', 'touchcancel']) {
+  listPane.addEventListener(type, event => {
+    if (!rise) return;
+    const go = event.type === 'touchend' && rise.armed && performance.now() - rise.since >= 80;   // the hint was really on screen
+    dropRise();
+    if (!go) return;
+    suppressClick(listPane);
+    sound.play('back');
+    showHome({ fold: true });
+  });
+}
+
+/* ---------- focus: choose three tasks, see only those ---------- */
+const focusPick = $('focus-pick-dialog'), stage = $('focus-dialog');
+const FOCUS_SIZE = 3;
+let picking = [];                 // while choosing: [{ listId, taskId }]
+function taskAt(ref) {
+  const list = state.lists.find(l => l.id === ref.listId);
+  const task = list?.tasks.find(t => t.id === ref.taskId);
+  return task ? { list, task } : null;
+}
+// The running session, minus any task that no longer exists (deleted here or on another device).
+function focusSession() {
+  const items = Array.isArray(prefs.focus?.items) ? prefs.focus.items.filter(taskAt) : [];
+  return items.length ? { ...prefs.focus, items } : null;
+}
+function renderFocusPick() {
+  const here = current();
+  const groups = [here, ...state.lists.filter(l => l !== here)].map(list => ({ list, tasks: list.tasks.filter(t => !t.done) })).filter(group => group.tasks.length);
+  const total = groups.reduce((n, group) => n + group.tasks.length, 0);
+  const need = Math.min(FOCUS_SIZE, total);
+  picking = picking.filter(ref => { const found = taskAt(ref); return found && !found.task.done; });
+  const full = picking.length >= need;
+  const groupEl = ({ list, tasks }) => {
+    const section = el('section', 'pick-group hue'); section.style.setProperty('--h', hueOf(list));
+    const stack = el('div', 'stack');
+    for (const task of tasks) {
+      const label = el('label', 'choice');
+      const box = el('input'); box.type = 'checkbox'; box.dataset.list = list.id; box.dataset.task = task.id;
+      box.checked = picking.some(ref => ref.taskId === task.id);
+      box.disabled = full && !box.checked;
+      label.append(box, el('span', '', task.text));
+      stack.append(label);
+    }
+    section.append(el('h3', '', list.name), stack);
+    return section;
+  };
+  const box = $('focus-pick-list');
+  const openBefore = box.querySelector('details')?.open ?? false;
+  const nodes = [];
+  if (groups[0]?.list === here) nodes.push(groupEl(groups[0]));
+  const others = groups.filter(group => group.list !== here);
+  if (others.length) {
+    const more = el('details'); more.open = openBefore || groups[0]?.list !== here || picking.some(ref => ref.listId !== here.id);
+    more.append(el('summary', '', `From other lists (${others.reduce((n, group) => n + group.tasks.length, 0)})`), ...others.map(groupEl));
+    nodes.push(more);
+  }
+  box.replaceChildren(...nodes);
+  $('focus-pick-title').textContent = need === 3 ? 'Choose three' : need === 2 ? 'Choose two' : 'Choose one';
+  $('focus-pick-note').textContent = full ? 'That is the set. Start when you are ready.'
+    : `${picking.length} of ${need} chosen. Everything else stays out of sight until these are done.`;
+  $('focus-start').disabled = !full;
+}
+$('focus-pick-list').addEventListener('change', event => {
+  const box = event.target.closest('input[type="checkbox"]');
+  if (!box) return;
+  const scroll = focusPick.querySelector('.sheet-body').scrollTop;
+  if (box.checked) picking.push({ listId: box.dataset.list, taskId: box.dataset.task });
+  else picking = picking.filter(ref => ref.taskId !== box.dataset.task);
+  sound.play('tick');
+  renderFocusPick();
+  focusPick.querySelector('.sheet-body').scrollTop = scroll;
+  focusPick.querySelector(`input[data-task="${CSS.escape(box.dataset.task)}"]`)?.focus({ preventScroll: true });
+});
+function openFocusPick() {
+  if (!state.lists.some(list => list.tasks.some(t => !t.done))) { sound.play('nope'); showToast('Nothing open to focus on. Add a task first.'); return; }
+  picking = [];
+  focusPick.style.setProperty('--h', hueOf(current()));
+  renderFocusPick();
+  openSheet(focusPick);
+  focusPick.querySelector('.sheet-body').scrollTop = 0;
+}
+$('focus-open').addEventListener('click', () => {
+  if (editingId) finishEdit({ refocus: false });
+  if (focusSession()) openStage(); else openFocusPick();
+});
+$('focus-start').addEventListener('click', () => {
+  if (!picking.length) return;
+  prefs.focus = { items: picking.map(ref => ({ ...ref })), celebrated: false };
+  savePrefs();
+  if (!account) store.save(state);         // sample lists that were never changed get stored now, so the session can find its tasks again
+  focusPick.close();
+  openStage({ fresh: true });
+});
+const FOCUS_TITLES = { open: ['Just this one', 'Just these two', 'Just these three'], done: ['Done.', 'Both done.', 'Three for three.'] };
+function renderStage() {
+  const session = focusSession();
+  if (!session) { prefs.focus = null; savePrefs(); if (stage.open) stage.close(); return; }
+  const entries = session.items.map(taskAt);
+  const doneCount = entries.filter(entry => entry.task.done).length, total = entries.length;
+  const finished = doneCount === total && !!session.celebrated;
+  stage.classList.toggle('finished', finished);
+  stage.style.setProperty('--h', hueOf(entries.find(entry => !entry.task.done)?.list ?? entries[0].list));
+  $('focus-kicker').textContent = finished ? 'Focus complete' : 'Focus';
+  $('focus-title').textContent = FOCUS_TITLES[finished ? 'done' : 'open'][total - 1];
+  const pips = entries.map((entry, i) => { const pip = el('i'); if (i < doneCount) pip.className = 'on'; return pip; });
+  $('focus-progress').replaceChildren(...pips, el('span', '', `${doneCount} of ${total} done`));
+  $('focus-cards').replaceChildren(...entries.map(({ list, task }, i) => {
+    const li = el('li', 'focus-card hue'); li.style.setProperty('--h', hueOf(list)); li.style.setProperty('--i', String(i));
+    li.dataset.list = list.id; li.dataset.task = task.id;
+    if (task.done) li.dataset.done = '';
+    const label = el('label', 'check');
+    const box = el('input'); box.type = 'checkbox'; box.checked = task.done; box.disabled = finished; box.dataset.fk = 'f:' + task.id;
+    box.setAttribute('aria-label', (task.done ? 'Reopen: ' : 'Done: ') + task.text);
+    label.append(box);
+    const words = el('div'); const steps = stepsOf(task);
+    words.append(el('b', '', task.text), el('small', '', list.name + (steps.length ? ` · ${steps.filter(s => s.done).length}/${steps.length} steps` : '')));
+    li.append(label, words);
+    return li;
+  }));
+  $('focus-done-text').hidden = !finished;
+  $('focus-done-text').textContent = total === 1 ? 'The one thing you picked is finished.' : `All ${total === 2 ? 'two' : 'three'} of the things you picked are finished.`;
+  $('focus-end').hidden = $('focus-hide').hidden = finished;
+  $('focus-again').hidden = !finished;
+}
+function openStage({ fresh = false } = {}) {
+  renderStage();
+  if (!focusSession() || stage.open) return;
+  syncViewport();
+  stage.showModal();
+  sound.play(fresh ? 'pick' : 'open');
+  $('focus-title').focus({ preventScroll: true });
+  render({ flip: false, focus: 'none' });                    // the dock shows that a session is running
+}
+function endFocus() {
+  prefs.focus = null; savePrefs();
+  if (stage.open) stage.close();
+}
+function celebrateFocus(total) {
+  sound.play('focus'); buzz(30);
+  runFinale('focus', hueOf(current()), $('focus-canvas'));
+  announce(`${FOCUS_TITLES.done[total - 1]} Every task you picked is finished.`);
+  $('focus-again').focus({ preventScroll: true });
+}
+$('focus-cards').addEventListener('click', event => {       // the whole card is the target, not just the circle
+  const card = event.target.closest('.focus-card');
+  if (!card || event.target.closest('.check')) return;
+  const box = card.querySelector('input');
+  if (!box.disabled) box.click();
+});
+$('focus-cards').addEventListener('change', event => {
+  const box = event.target.closest('input');
+  const card = box?.closest('.focus-card');
+  if (!card) return;
+  setDone(card.dataset.task, box.checked, null, { listId: card.dataset.list, staged: true });
+  const session = focusSession();
+  if (!session) { endFocus(); return; }
+  const allDone = session.items.every(ref => taskAt(ref).task.done);
+  if (allDone && !session.celebrated) { prefs.focus = { ...prefs.focus, celebrated: true }; savePrefs(); }
+  renderStage();
+  if (allDone && !session.celebrated) celebrateFocus(session.items.length);
+  else stage.querySelector(`[data-fk="f:${CSS.escape(card.dataset.task)}"]`)?.focus({ preventScroll: true });
+});
+$('focus-end').addEventListener('click', () => { sound.play('close'); endFocus(); });
+$('focus-hide').addEventListener('click', () => { sound.play('close'); stage.close(); });
+$('focus-again').addEventListener('click', () => { sound.play('close'); endFocus(); });
+stage.addEventListener('close', () => {
+  if (focusSession()?.celebrated) { prefs.focus = null; savePrefs(); }
+  $('focus-canvas').hidden = true;
+  render({ flip: false, focus: 'none' });
+  const cheer = pendingCheers.pop();                         // a list cleared from in here gets its own moment now
+  pendingCheers.length = 0;
+  if (cheer) celebrate(cheer.list, cheer.reward);
+});
+
+/* ---------- assistant suggestions: shown one by one, applied only when approved ---------- */
+const tidyDialog = $('tidy-dialog');
+let tidyUndo = null;              // { text, snapshot } for the change just approved, while Undo is still on offer
+function renderTidyNotice() {
+  const count = proposalsOf(state).length;
+  $('tidy-open').hidden = !count || searching();
+  $('tidy-count').textContent = `${plural(count, 'suggestion')} from your assistant`;
+}
+const clip = (text, max = 90) => (text.length > max ? text.slice(0, max) + '…' : text);
+function tidyCard(proposal) {
+  const list = state.lists.find(l => l.id === proposal.listId);
+  const fits = !!list && proposalFits(state, proposal);
+  const li = el('li', 'tidy-card hue'); li.dataset.id = proposal.id;
+  if (list) li.style.setProperty('--h', hueOf(list));
+  const merge = proposal.kind === 'merge';
+  li.append(el('h3', '', merge ? 'Merge duplicates' : 'New order'), el('p', 'where', list ? list.name : 'A list that is no longer here'));
+  if (proposal.reason) li.append(el('p', 'why', proposal.reason));
+  if (fits) {
+    const change = el('dl', 'tidy-change');
+    const textOf = id => list.tasks.find(t => t.id === id)?.text ?? '';
+    if (merge) {
+      const kept = textOf(proposal.keepId);
+      change.append(el('dt', '', 'Keep'));
+      if (proposal.text && proposal.text !== kept) change.append(el('dd', 'gone', clip(kept)), el('dt', '', 'Reworded as'), el('dd', '', clip(proposal.text)));
+      else change.append(el('dd', '', clip(kept)));
+      change.append(el('dt', '', 'Move to Recently deleted'), ...proposal.removeIds.map(id => el('dd', 'gone', clip(textOf(id)))));
+    } else {
+      const open = list.tasks.filter(t => !t.done);
+      const named = proposal.order.map(id => open.find(t => t.id === id)).filter(Boolean);
+      const after = [...named, ...open.filter(t => !named.includes(t))];
+      const column = (tasks, compare) => {
+        const ol = el('ol');
+        tasks.slice(0, 12).forEach((task, i) => { const item = el('li', compare && compare[i] !== task ? 'moved' : '', clip(task.text, 60)); ol.append(item); });
+        if (tasks.length > 12) ol.append(el('li', '', `and ${tasks.length - 12} more`));
+        const dd = el('dd'); dd.append(ol); return dd;
+      };
+      change.append(el('dt', '', 'Now'), column(open), el('dt', '', 'Suggested'), column(after, open));
+    }
+    li.append(change);
+  } else li.append(el('p', 'note stale', 'The list has changed since this was suggested, so it can no longer be applied.'));
+  const actions = el('div', 'dialog-actions');
+  const no = el('button', 'quiet-btn tidy-no', 'Dismiss'); no.type = 'button';
+  no.setAttribute('aria-label', `Dismiss: ${merge ? 'merge duplicates' : 'new order'} in ${list?.name ?? 'a missing list'}`);
+  actions.append(el('span', 'spacer'), no);
+  if (fits) {
+    const yes = el('button', 'solid-btn tidy-yes', 'Approve'); yes.type = 'button';
+    yes.setAttribute('aria-label', `Approve: ${merge ? 'merge duplicates' : 'new order'} in ${list.name}`);
+    actions.append(yes);
+  }
+  li.append(actions);
+  return li;
+}
+function renderTidy() {
+  const proposals = proposalsOf(state);
+  if (tidyUndo && undoSnapshot !== tidyUndo.snapshot) tidyUndo = null;
+  const note = $('tidy-note');
+  note.textContent = proposals.length
+    ? 'Your assistant suggested these. Each one shows exactly what would change. Nothing happens until you approve it.'
+    : 'No suggestions waiting. Ask your connected assistant to tidy a list and its ideas appear here.';
+  if (tidyUndo) {
+    const undoIt = el('button', 'link-btn', 'Undo'); undoIt.type = 'button'; undoIt.id = 'tidy-undo';
+    undoIt.addEventListener('click', () => { undo(); });
+    note.replaceChildren(`${tidyUndo.text} `, undoIt);
+  }
+  $('tidy-list').replaceChildren(...proposals.map(tidyCard));
+  $('tidy-dismiss-all').hidden = proposals.length < 2;
+  renderTidyNotice();
+}
+$('tidy-open').addEventListener('click', () => { tidyUndo = null; renderTidy(); openSheet(tidyDialog); });
+$('tidy-list').addEventListener('click', event => {
+  const card = event.target.closest('.tidy-card');
+  const proposal = proposalsOf(state).find(p => p.id === card?.dataset.id);
+  if (!proposal) return;
+  const accept = !!event.target.closest('.tidy-yes');
+  if (!accept && !event.target.closest('.tidy-no')) return;
+  const listName = state.lists.find(l => l.id === proposal.listId)?.name ?? 'the list';
+  const text = proposal.kind === 'merge' ? `Merged in “${listName}”. The duplicates are in Recently deleted.` : `Reordered “${listName}”.`;
+  if (!act({ type: 'resolve_proposal', proposalId: proposal.id, accept }, accept ? { toast: text, undo: true } : {})) return;
+  sound.play(accept ? 'move' : 'tick');
+  tidyUndo = accept ? { text, snapshot: undoSnapshot } : null;
+  render();
+  renderTidy();
+  announce(accept ? text : 'Dismissed.');
+  ($('tidy-list').querySelector('button') ?? tidyDialog.querySelector('.sheet-foot .solid-btn')).focus();
+});
+$('tidy-dismiss-all').addEventListener('click', () => {
+  const ops = proposalsOf(state).map(p => ({ type: 'resolve_proposal', proposalId: p.id, accept: false }));
+  if (!ops.length || !act(ops)) return;
+  tidyUndo = null;
+  sound.play('tick');
+  render(); renderTidy();
+  announce('All suggestions dismissed.');
+});
+
+/* ---------- sharing one list with one person ---------- */
+let shareLink = null;             // { listId, url } just after an invitation was made; the code is never shown again
+const signedIn = () => !!account && !sync.isSignedOut();
+function renderShare() {
+  const list = current(), shared = list.shared;
+  const invite = $('share-invite'), end = $('share-end');
+  let note = '', inviteText = '', endText = '';
+  if (!signedIn()) note = server ? 'Sign in (Settings, then Account) to share this list with one other person. Your other lists always stay private.'
+    : 'Sharing needs an account, and this copy runs without a server.';
+  else if (isGuest(list)) { note = `${shared.with} shares this list with you. You can both add, edit, complete, reorder and delete its tasks. Only ${shared.with} can rename or delete the list. None of your other lists are visible to them.`; endText = 'Leave this list'; }
+  else if (shared?.with) { note = `Shared with ${shared.with}. You can both add, edit, complete, reorder and delete its tasks. They cannot see any of your other lists.`; endText = 'Stop sharing'; }
+  else if (shared?.pending) { note = 'An invitation is waiting to be used. If the link was lost, make a new one; the old one then stops working.'; inviteText = 'New invitation link'; endText = 'Cancel invitation'; }
+  else { note = 'Invite one person to this list. They will see and change this list only; every other list stays private.'; inviteText = 'Invite someone'; }
+  $('share-note').textContent = note;
+  invite.textContent = inviteText; invite.hidden = !inviteText;
+  end.textContent = endText; end.hidden = !endText; delete end.dataset.sure;
+  const showLink = shareLink?.listId === list.id && !!shared?.pending;
+  $('share-link').hidden = !showLink;
+  if (showLink) $('share-url').textContent = shareLink.url;
+}
+$('share-invite').addEventListener('click', async () => {
+  const list = current(), status = $('share-status');
+  status.textContent = 'Making an invitation…';
+  try {
+    await sync.flush();                                        // a list made a moment ago must reach the account first
+    const result = await api('POST', '/api/shares', { listId: list.id });
+    if (!result.ok) { status.textContent = result.data?.error ?? 'That did not work. Try again.'; return; }
+    shareLink = { listId: list.id, url: `${location.origin}${location.pathname}#join-${result.data.code}` };
+    status.textContent = `Send this link to one person. It works once and lasts ${result.data.days} days. It is shown only now.`;
+    await sync.pull();
+    renderShare();
+    $('share-copy').focus();
+  } catch { status.textContent = 'Could not reach the server. Check the connection and try again.'; }
+});
+$('share-copy').addEventListener('click', async () => {
+  try { await navigator.clipboard.writeText($('share-url').textContent); $('share-status').textContent = 'Invitation link copied.'; }
+  catch { $('share-status').textContent = 'Copy was blocked. Select the link and copy it by hand.'; }
+});
+$('share-end').addEventListener('click', async () => {
+  const end = $('share-end'), list = current(), guest = isGuest(list);
+  if (!end.dataset.sure) {                                     // ask once, in place
+    end.dataset.sure = '1';
+    end.textContent = guest ? 'Leave? Tap again to confirm' : 'Sure? Tap again to confirm';
+    setTimeout(() => { if (end.dataset.sure) renderShare(); }, 5000);
+    return;
+  }
+  try {
+    await sync.flush();
+    const result = await api('DELETE', '/api/shares/' + encodeURIComponent(list.id));
+    if (!result.ok) { $('share-status').textContent = result.data?.error ?? 'That did not work. Try again.'; return; }
+    shareLink = null;
+    await sync.pull();
+    if (guest) { listDialog.close(); showHome(); showToast(`You left “${list.name}”.`); return; }
+    $('share-status').textContent = 'Sharing has ended. The list and its tasks stay with you.';
+    renderShare();
+  } catch { $('share-status').textContent = 'Could not reach the server. Check the connection and try again.'; }
+});
+$('pin-toggle').addEventListener('click', () => {
+  const on = prefs.pinnedId !== activeId;
+  prefs.pinnedId = on ? activeId : null;
+  savePrefs();
+  if (!account) store.save(state);         // as above: the pinned list must still be there, under the same id, next time
+  $('pin-toggle').setAttribute('aria-checked', String(on));
+  sound.play('tick');
+});
+
+/* ---------- joining a list someone shared (an invitation link ends in #join-…) ---------- */
+const joinDialog = $('join-dialog');
+let joinCode = null, joinInfo = null, joinNew = true;
+function renderJoin() {
+  const known = signedIn();
+  $('join-text').textContent = joinInfo
+    ? `${joinInfo.from} invited you to the list “${joinInfo.listName}”. You will both be able to add, edit and complete its tasks. Nothing else of yours, or of theirs, is shared.`
+    : 'Checking the invitation…';
+  $('join-account').hidden = !joinInfo || known;
+  $('join-submit').hidden = !joinInfo;
+  $('join-submit').textContent = known ? `Join as ${account.username}` : joinNew ? 'Create account and join' : 'Sign in and join';
+  $('join-toggle').textContent = joinNew ? 'I already have an account' : 'I need an account';
+  $('join-hint').textContent = joinNew ? 'Choose a username and a password of at least 12 characters. The account is for this app only.' : '';
+  $('join-password').autocomplete = joinNew ? 'new-password' : 'current-password';
+}
+async function openJoin(code) {
+  joinCode = code; joinInfo = null; joinNew = true;
+  $('join-error').textContent = '';
+  renderJoin();
+  openSheet(joinDialog);
+  try {
+    const result = await api('GET', '/api/invites/' + encodeURIComponent(code));
+    if (!result.ok) { $('join-text').textContent = result.data?.error ?? 'That invitation is not valid any more. Ask for a new one.'; return; }
+    joinInfo = result.data;
+    renderJoin();
+    if (signedIn()) $('join-submit').focus(); else $('join-name').focus();
+  } catch { $('join-text').textContent = 'Could not reach the server. Check the connection and open the link again.'; }
+}
+$('join-toggle').addEventListener('click', () => { joinNew = !joinNew; $('join-error').textContent = ''; renderJoin(); });
+$('join-form').addEventListener('submit', async event => {
+  event.preventDefault();
+  const error = $('join-error'), submit = $('join-submit');
+  error.textContent = ''; submit.disabled = true;
+  try {
+    let listId = null;
+    if (!signedIn()) {
+      const body = { username: $('join-name').value, password: $('join-password').value, ...(joinNew ? { inviteCode: joinCode } : {}) };
+      const result = await api('POST', joinNew ? '/api/signup' : '/api/login', body);
+      if (!result.ok) { error.textContent = result.data?.error ?? 'That did not work. Try again.'; return; }
+      $('join-password').value = '';
+      if (account && account.username !== result.data.user.username) sync.stop({ forget: true });
+      listId = result.data.joined ?? null;
+      if (!(await enterAccount(result.data.user.username, { offerMove: false }))) { error.textContent = 'Signed in, but your lists could not be loaded. Check the connection and try again.'; return; }
+    }
+    if (!listId) {
+      const result = await api('POST', '/api/shares/accept', { code: joinCode });
+      if (!result.ok) { error.textContent = result.data?.error ?? 'That did not work. Try again.'; renderJoin(); return; }
+      listId = result.data.listId;
+      await sync.pull();
+      state = sync.current();
+    }
+    joinDialog.close();
+    sound.play('done');
+    render({ flip: false });
+    if (state.lists.some(l => l.id === listId)) { openList(listId, { replace: true }); showToast(`Joined “${current().name}”.`); }
+  } catch { error.textContent = 'Could not reach the server. Check the connection and try again.'; }
+  finally { submit.disabled = false; }
+});
+
+/* ---------- home-screen shortcuts (long-press the installed app's icon, where the phone supports it) ---------- */
+function runShortcut(kind) {
+  if (kind === 'add') {
+    const list = state.lists.find(l => /^brain\s*dump$/i.test(l.name.trim()) && !isGuest(l)) ?? state.lists[0];
+    openList(list.id, { replace: true });
+    openQuickAdd(list.id);
+  } else if (kind === 'pinned') {
+    const list = state.lists.find(l => l.id === prefs.pinnedId);
+    if (list) openList(list.id, { replace: true });
+    else { showHome({ focus: false }); showToast('No pinned list yet. Open a list, then List options, to pin one.'); }
+  }
+}
+
+/* ---------- home dock ---------- */
+$('home-add').addEventListener('click', () => openListDialog('new'));
+$('home-search').addEventListener('click', () => { $('home-scroll').scrollTo({ top: 0, behavior: calm.matches ? 'auto' : 'smooth' }); searchText.focus({ preventScroll: true }); });
 
 /* ---------- toast + keyboard ---------- */
 $('toast-undo').addEventListener('click', undo);
@@ -2089,9 +2905,30 @@ render({ flip: false });
 renderSyncLine();
 const STANDALONE = false;      // the single-file preview build flips this: no server, no offline shell
 if (account) sync.begin(account.username);   // start from the device copy at once, even with no connection
-if (!STANDALONE) checkSession();
+const sessionReady = STANDALONE ? Promise.resolve() : checkSession();
 if (!STANDALONE && 'serviceWorker' in navigator && (location.protocol === 'https:' || ['localhost', '127.0.0.1'].includes(location.hostname))) {
   navigator.serviceWorker.register('sw.js').catch(() => { /* offline shell is optional */ });
 }
 if (location.hash) route(); else setHash('list-' + activeId, true);
+// Opened from a home-screen shortcut: do what it says, then drop the marker from the address.
+const shortcut = new URLSearchParams(location.search).get('shortcut');
+if (shortcut) {
+  try { history.replaceState(null, '', location.pathname + location.hash); } catch { /* some hosts refuse; harmless */ }
+  runShortcut(shortcut);
+}
+// The preview has no assistant behind it, so it carries one sample pair of suggestions to try the review sheet with.
+if (STANDALONE && !prefs.demoTidy && !account) {
+  prefs.demoTidy = true; savePrefs();
+  const list = state.lists.find(l => l.tasks.filter(t => !t.done).length >= 3);
+  if (list && !proposalsOf(state).length) {
+    const open = list.tasks.filter(t => !t.done);
+    const twin = { type: 'add_item', listId: list.id, id: crypto.randomUUID(), text: open[1].text.toLowerCase() + ' again' };
+    try {
+      act([twin,
+        { type: 'add_proposal', proposal: { id: crypto.randomUUID(), kind: 'merge', listId: list.id, keepId: open[1].id, removeIds: [twin.id], reason: 'These two look like the same task.' } },
+        { type: 'add_proposal', proposal: { id: crypto.randomUUID(), kind: 'reorder', listId: list.id, order: [open[open.length - 1].id, ...open.slice(0, -1).map(t => t.id)], reason: 'Sample suggestion: the quickest one first.' } }], { throws: true });
+      render({ flip: false });
+    } catch { /* the sample is optional */ }
+  }
+}
 if (loaded.problem) showToast('Saved lists could not be read. Showing samples; the old data was set aside, not erased.');

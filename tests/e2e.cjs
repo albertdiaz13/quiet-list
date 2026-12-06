@@ -51,8 +51,9 @@ async function finger(page, points, { hold = 0, steps = 10 } = {}) {
 async function run(name, contextOptions, body, url = '/') {
   if (process.env.ONLY && !new RegExp(process.env.ONLY, 'i').test(name)) return;      // ONLY=theme node tests/e2e.cjs
   const browser = await chromium.launch();
-  const { theme, ...deviceOptions } = contextOptions;
+  const { theme, fixture, ...deviceOptions } = contextOptions;
   const context = await browser.newContext(deviceOptions);
+  if (fixture) await context.addInitScript(doc => { if (!localStorage.getItem('quiet-list-v1')) localStorage.setItem('quiet-list-v1', doc); }, JSON.stringify(fixture));
   if (contextOptions.theme) await context.addInitScript(theme => { if (!localStorage.getItem('quiet-list-ui')) localStorage.setItem('quiet-list-ui', JSON.stringify({ theme })); }, contextOptions.theme);
   await context.addInitScript(CUE_RECORDER);
   const page = await context.newPage();
@@ -302,6 +303,12 @@ const keyboardFlows = async page => {
     data.setData('text', '- milk\n- eggs\n\n3. flour');
     document.getElementById('thought').dispatchEvent(new ClipboardEvent('paste', { clipboardData: data, bubbles: true, cancelable: true }));
   });
+  // nothing is added until the split has been looked at
+  await page.waitForTimeout(400);
+  assert.ok(await page.evaluate(() => document.getElementById('paste-dialog').open), 'the review sheet opens');
+  assert.equal((await openTexts(page)).includes('milk'), false);
+  assert.deepEqual(await page.$$eval('#paste-items input', n => n.map(i => i.value)), ['milk', 'eggs', 'flour']);
+  await page.click('#paste-add'); await page.waitForTimeout(500);
   assert.deepEqual((await openTexts(page)).slice(0, 3), ['milk', 'eggs', 'flour']);
 
   // a second tab in the same browser picks the change up
@@ -393,14 +400,14 @@ const addThought = async (page, text) => { await page.fill('#thought', text); aw
 async function accountFlows() {
   const browser = await chromium.launch();
   const problems = [];
-  const device = async (name, options) => {
+  const device = async (name, options, url = base + '/') => {
     const context = await browser.newContext(options);
     await context.addInitScript(CUE_RECORDER);
     const page = await context.newPage();
     page.on('console', m => { if (m.type() === 'error' && !/ERR_INTERNET_DISCONNECTED|Failed to load resource: the server responded with a status of 401/.test(m.text())) problems.push(`${name}: ${m.text()}`); });
     page.on('pageerror', e => problems.push(`${name} pageerror: ${e.message}`));
-    await page.goto(base + '/');
-    await page.waitForSelector('#open .row, #empty:not([hidden])');
+    await page.goto(url);
+    await page.waitForSelector('#open .row, #empty:not([hidden])', { state: 'attached' });
     return { context, page };
   };
   let iphone, pixel;
@@ -573,6 +580,62 @@ async function accountFlows() {
       await waitFor(async () => (await openTexts(B))[0] === 'Edited by the assistant', 'phone 2 too');
     });
 
+    const toHome = async page => { if (await page.getAttribute('#app', 'data-view') === 'list') { await page.evaluate(() => document.getElementById('back').click()); await page.waitForTimeout(450); } };
+    const openNamed = async (page, name) => {
+      await toHome(page);
+      await page.evaluate(n => [...document.querySelectorAll('#lists .tile-row')].find(r => r.querySelector('.tile-name').textContent === n).querySelector('.tile-open').click(), name);
+      await page.waitForTimeout(500);
+    };
+    await step('Assistant suggests a tidy-up: shown one by one, applied only when approved, on both phones', async () => {
+      const open = (await call('get_list', { list_id: listId })).structuredContent.tasks.filter(t => !t.done);
+      const twin = (await call('add_task', { list_id: listId, text: open[1].text + ' (again)' })).structuredContent.added;
+      await waitFor(async () => (await openTexts(A)).includes(twin.text), 'the duplicate reaches phone 1');
+      const before = await openTexts(A);
+      const order = [open[open.length - 1].id, ...open.slice(0, -1).map(t => t.id)];
+      const asked = await call('suggest_tidy_up', { list_id: listId, merges: [{ keep_task_id: open[1].id, duplicate_task_ids: [twin.id], merged_text: open[1].text + ' (once)', reason: 'The same task twice' }], new_order: { task_ids: order, reason: 'Quickest first' } });
+      assert.equal(asked.isError, false);
+      assert.equal(asked.structuredContent.queued, 2);
+      // suggesting changes nothing
+      await toHome(A);
+      await waitFor(async () => await A.isVisible('#tidy-open'), 'the suggestions are announced on the Lists screen');
+      assert.equal((await A.textContent('#tidy-count')).trim(), '2 suggestions from your assistant');
+      assert.deepEqual((await call('get_list', { list_id: listId })).structuredContent.tasks.filter(t => !t.done).map(t => t.text).sort(), [...before].sort(), 'the list itself is untouched');
+      await A.tap('#tidy-open'); await A.waitForTimeout(500);
+      assert.equal(await A.locator('#tidy-list .tidy-card').count(), 2);
+      const merge = await A.textContent('#tidy-list .tidy-card:nth-child(1)');
+      assert.match(merge, /Merge duplicates/); assert.match(merge, /The same task twice/); assert.match(merge, /Reworded as/); assert.match(merge, /\(once\)/); assert.match(merge, /Move to Recently deleted/); assert.match(merge, /\(again\)/);
+      const reorder = await A.textContent('#tidy-list .tidy-card:nth-child(2)');
+      assert.match(reorder, /New order/); assert.match(reorder, /Now/); assert.match(reorder, /Suggested/);
+      // approve the merge only
+      await A.tap('#tidy-list .tidy-card:nth-child(1) .tidy-yes'); await A.waitForTimeout(500);
+      assert.equal(await A.locator('#tidy-list .tidy-card').count(), 1, 'the approved one is gone; the other still waits');
+      assert.match(await A.textContent('#tidy-note'), /Merged in/);
+      assert.equal(await A.isVisible('#tidy-undo'), true, 'an approved change can be undone');
+      // dismiss the reorder: the order stays as it was
+      await A.tap('#tidy-list .tidy-card:nth-child(1) .tidy-no'); await A.waitForTimeout(400);
+      assert.equal(await A.locator('#tidy-list .tidy-card').count(), 0);
+      assert.match(await A.textContent('#tidy-note'), /No suggestions waiting/);
+      await A.evaluate(() => document.getElementById('tidy-dialog').close());
+      assert.equal(await A.isVisible('#tidy-open'), false);
+      const merged = before.filter(t => t !== twin.text).map(t => (t === open[1].text ? open[1].text + ' (once)' : t));
+      await waitFor(async () => JSON.stringify((await call('get_list', { list_id: listId })).structuredContent.tasks.filter(t => !t.done).map(t => t.text)) === JSON.stringify(merged), 'the server has the merge and the old order', 25000);
+      await waitFor(async () => JSON.stringify(await openTexts(B)) === JSON.stringify(merged), 'phone 2 shows the merge and the old order', 25000);
+      await A.evaluate(() => document.getElementById('open-settings').click()); await A.waitForTimeout(400);
+      assert.match(await A.textContent('#open-trash'), /Recently deleted \(\d+\)/);
+      await A.evaluate(() => document.getElementById('open-trash').click()); await A.waitForTimeout(400);
+      assert.ok((await A.textContent('#trash-list')).includes(twin.text), 'the merged-away duplicate can be restored');
+      await A.evaluate(() => { document.getElementById('trash-dialog').close(); document.getElementById('settings-dialog').close(); });
+      // a suggestion that no longer fits can only be dismissed
+      const now = (await call('get_list', { list_id: listId })).structuredContent.tasks.filter(t => !t.done);
+      await call('suggest_tidy_up', { list_id: listId, new_order: { task_ids: [now[1].id, now[0].id], reason: 'Swap the first two' } });
+      await call('complete_task', { list_id: listId, task_id: now[1].id });
+      await waitFor(async () => await A.isVisible('#tidy-open'), 'the new suggestion arrives');
+      await waitFor(async () => { await A.evaluate(() => document.getElementById('tidy-open').click()); await A.waitForTimeout(300); const stale = await A.locator('#tidy-list .stale').count(); if (!stale) await A.evaluate(() => document.getElementById('tidy-dialog').close()); return stale === 1; }, 'it is marked as no longer fitting');
+      assert.equal(await A.locator('#tidy-list .tidy-yes').count(), 0);
+      await A.tap('#tidy-list .tidy-no'); await A.waitForTimeout(300);
+      await A.evaluate(() => document.getElementById('tidy-dialog').close());
+    });
+
     await step('Owner sees the connection and can cut it off', async () => {
       await A.evaluate(() => document.getElementById('open-settings').click());
       await A.waitForSelector('#connections button');
@@ -583,7 +646,135 @@ async function accountFlows() {
       assert.equal((await call('list_lists')).status, 401);
     });
 
+    let guest, inviteUrl;
+    await step('Sharing: the owner invites one person to one list; the link is shown once', async () => {
+      await closeSettings(A); await A.waitForTimeout(300);
+      await openNamed(A, 'Someday');
+      await A.tap('#list-more'); await A.waitForTimeout(500);
+      assert.match(await A.textContent('#share-note'), /Invite one person to this list\..*every other list stays private/);
+      await A.tap('#share-invite');
+      await A.waitForSelector('#share-link:not([hidden])');
+      inviteUrl = await A.textContent('#share-url');
+      assert.match(inviteUrl, new RegExp('^' + base.replace(/[.]/g, '\\.') + '/#join-[A-Za-z0-9_-]{20,}$'));
+      assert.match(await A.textContent('#share-status'), /works once and lasts 7 days\. It is shown only now/);
+      await layoutChecks(A);
+      // closing and reopening: waiting, but the link itself is not shown again from the server
+      await A.evaluate(() => document.getElementById('list-dialog').close()); await A.reload(); await A.waitForSelector('#open .row'); await A.waitForTimeout(600);
+      await A.tap('#list-more'); await A.waitForTimeout(500);
+      assert.match(await A.textContent('#share-note'), /An invitation is waiting to be used/);
+      assert.equal(await A.isVisible('#share-link'), false);
+      await A.evaluate(() => document.getElementById('list-dialog').close());
+    });
+
+    await step('Sharing: the invited person creates an account from the link and gets that one list only', async () => {
+      guest = await device('guest', devices['Pixel 7'], inviteUrl);          // opened cold, the way a tapped link arrives
+      const G = guest.page;
+      await G.waitForSelector('#join-dialog[open]');
+      await waitFor(async () => /sample-owner invited you to the list “Someday”/.test(await G.textContent('#join-text')), 'the invitation says who and what');
+      assert.match(await G.textContent('#join-text'), /Nothing else of yours, or of theirs, is shared/);
+      await layoutChecks(G);
+      await G.fill('#join-name', 'sample-guest');
+      await G.fill('#join-password', 'another long sample passphrase');
+      await G.click('#join-submit');
+      await waitFor(async () => await title(G) === 'Someday', 'the guest lands in the shared list');
+      assert.equal(await isOpen(G, 'join-dialog'), false);
+      assert.match(await G.textContent('#count'), /Shared by sample-owner|sample-owner/);
+      await toHome(G);
+      assert.deepEqual(await titles(G), ['Brain dump', 'Someday'], 'their own starter list plus the shared one; none of the owner\'s other lists');
+      assert.equal(await G.evaluate(() => location.hash.includes('join-')), false, 'the code does not linger in the address');
+      // the owner sees who joined
+      await waitFor(async () => { await A.evaluate(() => document.getElementById('list-more').click()); await A.waitForTimeout(300); const note = await A.textContent('#share-note'); await A.evaluate(() => document.getElementById('list-dialog').close()); return /Shared with sample-guest/.test(note); }, 'the owner sees the guest', 20000);
+      assert.match(await A.textContent('#count'), /sample-guest/);
+      // the link is spent
+      const again = await device('stranger', devices['iPhone 13']);
+      await again.page.goto(inviteUrl);                                       // this time into an app that is already open
+      await again.page.waitForSelector('#join-dialog[open]');
+      await waitFor(async () => !/Checking/.test(await again.page.textContent('#join-text')), 'the spent link is answered');
+      assert.equal(await again.page.isVisible('#join-submit'), false, 'a used invitation offers nothing');
+      await again.context.close();
+      problems.splice(0, problems.length, ...problems.filter(p => !/stranger: .*40[0-9]/.test(p)));
+    });
+
+    await step('Sharing: both people add, complete and reorder; changes reach the other within seconds', async () => {
+      const G = guest.page;
+      await openNamed(G, 'Someday');
+      const start = await openTexts(A);
+      await addThought(G, 'Added by the guest');
+      await waitFor(async () => (await openTexts(A))[0] === 'Added by the guest', 'the owner sees the guest\'s task', 20000);
+      await G.evaluate(() => document.activeElement.blur());
+      await addThought(A, 'Added by the owner');
+      await waitFor(async () => (await openTexts(G))[0] === 'Added by the owner', 'the guest sees the owner\'s task', 20000);
+      await A.evaluate(() => document.activeElement.blur());
+      // the guest completes one with a swipe; the owner sees it done
+      await G.waitForTimeout(600);
+      const row = await center(G, '#open .row:nth-child(2) .text');
+      await finger(G, [row, { x: row.x + 170, y: row.y + 4 }]);
+      await waitFor(async () => !(await openTexts(A)).includes('Added by the guest'), 'completion crosses over', 20000);
+      // the owner adds a step; the guest sees and ticks it
+      await A.focus('#open .row:nth-child(1) button.text'); await A.keyboard.press('s'); await A.waitForTimeout(300);
+      await A.keyboard.type('Shared step'); await A.keyboard.press('Enter'); await A.waitForTimeout(200);
+      await A.evaluate(() => document.activeElement.blur());
+      await waitFor(async () => /0\/1 step/.test(await G.textContent('#open .row:nth-child(1)')), 'the step reaches the guest', 20000);
+      await G.tap('#open .row:nth-child(1) .steps-chip'); await G.waitForTimeout(350);
+      await G.tap('#open .row:nth-child(1) .step .check'); await G.waitForTimeout(300);
+      await waitFor(async () => /1\/1 step/.test(await A.textContent('#open .row:nth-child(1)')), 'the tick reaches the owner', 20000);
+      assert.equal((await openTexts(A)).length, start.length + 1);
+      // phone 2 of the owner sees the same list too
+      await openNamed(B, 'Someday');
+      await waitFor(async () => (await openTexts(B))[0] === 'Added by the owner', 'the owner\'s other phone agrees', 20000);
+    });
+
+    await step('Sharing: the guest cannot rename, recolour, delete or move things out; other lists stay private', async () => {
+      const G = guest.page;
+      await G.tap('#list-more'); await G.waitForTimeout(500);
+      assert.equal(await G.isDisabled('#list-name'), true);
+      assert.equal(await G.locator('#swatches input:not(:disabled)').count(), 0);
+      assert.equal(await G.isVisible('#list-save'), false);
+      assert.equal(await G.isVisible('#list-delete'), false);
+      assert.match(await G.textContent('#share-note'), /sample-owner shares this list with you.*None of your other lists are visible to them/);
+      assert.equal(await G.textContent('#share-end'), 'Leave this list');
+      await G.evaluate(() => document.getElementById('list-dialog').close());
+      // forcing it through the API is refused by the server, not just hidden
+      const forced = await G.evaluate(async () => {
+        const state = await (await fetch('/api/state')).json();
+        const shared = state.doc.lists.find(l => l.name === 'Someday');
+        const send = async op => { const res = await fetch('/api/ops', { method: 'POST', headers: { 'content-type': 'application/json', 'x-quiet': '1' }, body: JSON.stringify({ baseVersion: state.version, ops: [{ opId: crypto.randomUUID(), op }] }) }); return { status: res.status, body: await res.json() }; };
+        const rename = await send({ type: 'update_list', listId: shared.id, name: 'Taken over' });
+        const remove = await send({ type: 'delete_list', listId: shared.id });
+        const after = await (await fetch('/api/state')).json();
+        return { rename: JSON.stringify(rename.body.results ?? rename.body), remove: JSON.stringify(remove.body.results ?? remove.body), names: after.doc.lists.map(l => l.name), sent: state.doc.lists.map(l => l.name) };
+      });
+      assert.match(forced.rename, /Only the list's owner can do that/, 'the server itself refuses a rename by the guest');
+      assert.match(forced.remove, /Only the list's owner can do that/, 'and a delete');
+      assert.deepEqual(forced.names, ['Brain dump', 'Someday'], 'nothing changed');
+      assert.deepEqual(forced.sent, ['Brain dump', 'Someday'], 'the server sends the guest only their own lists and the shared one');
+      problems.splice(0, problems.length, ...problems.filter(p => !/guest: .*40[0-9]/.test(p)));
+      assert.equal(await title(A), 'Someday', 'still named as the owner named it');
+      // the owner's private lists were never sent to the guest's device
+      const kept = await G.evaluate(() => JSON.stringify(Object.entries(localStorage)));
+      for (const secret of ['Written before signing in', 'Gift ideas', 'Edited by the assistant']) assert.equal(kept.includes(secret), false, `"${secret}" is not on the guest's device`);
+    });
+
+    await step('Sharing: the owner stops sharing; the list leaves the guest and stays whole for the owner', async () => {
+      const G = guest.page;
+      const mine = await openTexts(A);
+      await A.tap('#list-more'); await A.waitForTimeout(500);
+      assert.equal(await A.textContent('#share-end'), 'Stop sharing');
+      await A.tap('#share-end');
+      assert.match(await A.textContent('#share-end'), /Tap again to confirm/);
+      await A.tap('#share-end');
+      await waitFor(async () => /Sharing has ended/.test(await A.textContent('#share-status')), 'sharing ends');
+      await A.evaluate(() => document.getElementById('list-dialog').close());
+      assert.deepEqual(await openTexts(A), mine, 'every task is still with the owner');
+      await waitFor(async () => { await toHome(G); return JSON.stringify(await titles(G)) === JSON.stringify(['Brain dump']); }, 'the list leaves the guest\'s device', 25000);
+      assert.equal((await G.evaluate(() => JSON.stringify(Object.entries(localStorage)))).includes('Added by the owner'), false, 'and its tasks are gone from the guest\'s device copy');
+      await guest.context.close();
+      await toHome(A);
+    });
+
     await step('Sign out removes the account copy from the device and brings back local lists', async () => {
+      await A.evaluate(() => document.getElementById('open-settings').click());
+      await A.waitForSelector('#account-in:not([hidden])');
       await A.click('#logout');
       await waitFor(async () => (await titles(A)).length === 4, 'local lists return');
       assert.equal(await A.evaluate(() => localStorage.getItem('quiet-list-account')), null);
@@ -917,7 +1108,7 @@ const spreadToInsertTask = async page => {
 
 const listsScreenCreation = async page => {
   await page.tap('#back'); await page.waitForTimeout(500);
-  const make = async name => { await page.keyboard.type(name); await page.keyboard.press('Enter'); await page.waitForTimeout(500); assert.equal(await title(page), name); await page.tap('#back'); await page.waitForTimeout(500); };
+  const make = async name => { await page.keyboard.type(name); await page.keyboard.press('Enter'); await page.waitForTimeout(500); assert.equal(await title(page), name); await page.tap('#back-top'); await page.waitForTimeout(500); };   // typing: the dock is tucked away, the header carries the way back
   // pull down: a new list at the top
   const first = await center(page, '#lists .tile-row:nth-child(1) .tile-open');
   await finger(page, [first, { x: first.x + 8, y: first.y + 190 }]);
@@ -1237,7 +1428,7 @@ const colourPreview = async page => {
   assert.deepEqual([await page.textContent('#preview-name'), await page.textContent('#preview-count')], ['New list', 'Empty']);
   await page.keyboard.type('Gaming');
   assert.equal(await page.textContent('#preview-name'), 'Gaming', 'the name is previewed as it is typed');
-  const look = sel => page.evaluate(s => { const t = document.querySelector(s); const c = getComputedStyle(t); return { bg: c.backgroundImage, color: c.color, radius: c.borderRadius, name: getComputedStyle(t.querySelector('.tile-name')).font }; }, sel);
+  const look = sel => page.evaluate(s => { const t = document.querySelector(s); const c = getComputedStyle(t); return { bg: getComputedStyle(t.querySelector('.tile-open'), '::before').backgroundImage, card: c.backgroundColor, color: c.color, radius: c.borderRadius, name: getComputedStyle(t.querySelector('.tile-name')).font }; }, sel);   // the list's colour lives in the dot beside its name
   const seen = new Set();
   for (const [colour, gem, hue] of [['sky', 'Sapphire', '258'], ['rose', 'Ruby', '12'], ['sage', 'Emerald', '158'], ['teal', 'Lagoon', '200']]) {
     await page.check('#color-' + colour, { force: true }); await page.waitForTimeout(350);
@@ -1250,7 +1441,7 @@ const colourPreview = async page => {
   const preview = await look('#list-preview .tile');
   await page.tap('#list-save'); await page.waitForTimeout(600);
   assert.equal(await title(page), 'Gaming');
-  await page.tap('#back'); await page.waitForTimeout(700);
+  await page.tap('#back-top'); await page.waitForTimeout(700);
   const made = await look('#lists .tile-row:last-child .tile');
   assert.deepEqual(made, preview, 'the saved card is painted exactly like its preview');
   // editing: the preview shows the real count; picking a colour and cancelling changes nothing
@@ -1327,6 +1518,585 @@ const frameTimes = async page => {
   assert.ok(report.p95 <= 50, '95% of frames under 50ms: ' + report.p95);
 };
 
+
+/* ---------- this round: steps, smart paste, focus, top-edge swipe, surfaces, reward previews, shortcuts, existing data ---------- */
+const { existingData } = require('./fixture.cjs');
+// One finger under manual control, so the screen can be inspected in the middle of a gesture.
+async function liveFinger(page) {
+  const cdp = await page.context().newCDPSession(page);
+  let at = null;
+  const send = (type, p) => cdp.send('Input.dispatchTouchEvent', { type, touchPoints: p ? [{ x: p.x, y: p.y }] : [] });
+  return {
+    down: async p => { at = p; await send('touchStart', p); },
+    to: async (p, steps = 12) => { for (let s = 1; s <= steps; s++) { await send('touchMove', { x: at.x + (p.x - at.x) * s / steps, y: at.y + (p.y - at.y) * s / steps }); await page.waitForTimeout(14); } at = p; },
+    up: async () => { await page.waitForTimeout(40); await send('touchEnd'); await cdp.detach(); await page.waitForTimeout(700); },
+  };
+}
+const isOpen = (page, id) => page.evaluate(i => document.getElementById(i).open, id);
+const chipText = (page, n) => page.textContent(`#open .row:nth-child(${n}) .steps-chip`);
+const stepTexts = page => page.$$eval('#open .step-text:not(.step-new)', n => n.map(i => i.value));
+const stored = page => page.evaluate(() => JSON.parse(localStorage.getItem('quiet-list-v1')));
+
+const stepsFlow = async page => {
+  const start = await openTexts(page);
+  // a part-way left swipe shows the steps mark, not the delete mark; letting go there opens the steps
+  let row = await center(page, '#open .row:nth-child(2) .text');
+  let f = await liveFinger(page);
+  await f.down(row); await f.to({ x: row.x - 66, y: row.y + 2 });
+  assert.equal(await page.getAttribute('#open .row:nth-child(2)', 'data-zone'), 'steps');
+  assert.equal(await page.getAttribute('#open .row:nth-child(2)', 'data-armed'), null, 'not armed to delete yet');
+  await f.up();
+  assert.deepEqual(await openTexts(page), start, 'nothing was deleted');
+  assert.equal(await page.evaluate(() => document.activeElement.classList.contains('step-new')), true, 'ready to type the first step');
+  await cues(page);
+  for (const text of ['Check the drawer', 'Ask at the shop', 'Try the box in the hall']) { await page.keyboard.type(text); await page.keyboard.press('Enter'); await page.waitForTimeout(250); }
+  assert.deepEqual(await stepTexts(page), ['Check the drawer', 'Ask at the shop', 'Try the box in the hall']);
+  assert.equal(await page.locator('#open .step-new').count(), 0, 'three is the limit');
+  assert.match(await page.textContent('#open .steps-note'), /3 steps is the limit/);
+  assert.equal((await chipText(page, 2)).trim(), '0/3 steps');
+  await page.evaluate(() => document.activeElement.blur());
+  await layoutChecks(page);
+  // ticking a step counts it, plays its own small sound, and does not complete the task
+  await cues(page);
+  await page.tap('#open .row:nth-child(2) .step:nth-child(1) .check'); await page.waitForTimeout(300);
+  assert.equal((await chipText(page, 2)).trim(), '1/3 steps');
+  assert.deepEqual(await cues(page), ['step']);
+  assert.deepEqual(await openTexts(page), start, 'the task itself is still open');
+  // editing a step's words, then leaving the field, keeps them
+  await page.tap('#open .row:nth-child(2) .step:nth-child(2) .step-text');
+  await page.keyboard.press('End'); await page.keyboard.type(' tomorrow');
+  await page.tap('#title'); await page.waitForTimeout(350);
+  assert.equal((await stepTexts(page))[1], 'Ask at the shop tomorrow');
+  // removing one makes room again
+  await page.tap('#open .row:nth-child(2) .step:nth-child(3) .step-x'); await page.waitForTimeout(300);
+  assert.equal((await stepTexts(page)).length, 2);
+  assert.equal(await page.locator('#open .step-new').count(), 1);
+  await page.evaluate(() => document.activeElement.blur());
+  // everything is stored, and comes back after a reload (collapsed, with the count on the chip)
+  await page.reload(); await page.waitForSelector('#open .row'); await page.waitForTimeout(400);
+  assert.equal((await chipText(page, 2)).trim(), '1/2 steps');
+  assert.equal(await page.locator('#open .steps').count(), 0);
+  const saved = (await stored(page)).lists[0].tasks.find(t => t.text === start[1]);
+  assert.deepEqual(saved.steps.map(s => [s.text, s.done]), [['Check the drawer', true], ['Ask at the shop tomorrow', false]]);
+  await page.tap('#open .row:nth-child(2) .steps-chip'); await page.waitForTimeout(350);
+  assert.equal(await page.locator('#open .steps').count(), 1, 'the chip opens them without a swipe');
+  await page.tap('#open .row:nth-child(2) .steps-chip'); await page.waitForTimeout(350);
+  assert.equal(await page.locator('#open .steps').count(), 0);
+
+  // the swipes that existed before still do exactly what they did
+  row = await center(page, '#open .row:nth-child(3) .text');
+  await finger(page, [row, { x: row.x - 26, y: row.y + 2 }]);                          // too short: springs back
+  assert.deepEqual(await openTexts(page), start);
+  assert.equal(await page.locator('#open .steps').count(), 0);
+  f = await liveFinger(page);
+  await f.down(row); await f.to({ x: row.x - 190, y: row.y + 3 });
+  assert.notEqual(await page.getAttribute('#open .row:nth-child(3)', 'data-armed'), null, 'past the old threshold it is armed to delete');
+  await f.up();
+  assert.equal((await openTexts(page)).includes(start[2]), false, 'a full left swipe still deletes');
+  await page.tap('#toast-undo'); await page.waitForTimeout(500);
+  assert.deepEqual(await openTexts(page), start, 'and Undo still brings it back');
+  // a full left swipe that comes back before letting go cancels, as before
+  f = await liveFinger(page);
+  await f.down(row); await f.to({ x: row.x - 190, y: row.y + 3 }); await f.to({ x: row.x - 10, y: row.y + 3 }); await f.up();
+  assert.deepEqual(await openTexts(page), start);
+  assert.equal(await page.locator('#open .steps').count(), 0);
+  // completing a task keeps its steps; the done row shows them as a count
+  row = await center(page, '#open .row:nth-child(2) .text');
+  await finger(page, [row, { x: row.x + 170, y: row.y + 4 }]);
+  assert.equal((await openTexts(page)).includes(start[1]), false);
+  await page.evaluate(() => { const d = document.querySelector('#done-wrap details, #done-wrap'); if (d && 'open' in d) d.open = true; });
+  assert.match(await page.evaluate(() => document.querySelector('#done .steps-chip, #done-list .steps-chip, [data-done] .steps-chip')?.textContent ?? ''), /1\/2 steps/);
+  assert.equal(await page.evaluate(() => document.querySelector('[data-done] .steps-chip').tagName), 'SPAN', 'not a control on a finished task');
+};
+
+const stepsKeyboard = async page => {
+  const start = await openTexts(page);
+  await page.focus('#open .row:nth-child(1) button.text'); await page.keyboard.press('s'); await page.waitForTimeout(300);
+  assert.equal(await page.evaluate(() => document.activeElement.classList.contains('step-new')), true, 'S opens the steps of the focused task');
+  await page.keyboard.type('Only step'); await page.keyboard.press('Enter'); await page.waitForTimeout(250);
+  await page.keyboard.press('Enter'); await page.waitForTimeout(300);                       // Enter on the empty field closes them
+  assert.equal(await page.locator('#open .steps').count(), 0);
+  assert.equal((await chipText(page, 1)).trim(), '0/1 step');
+  assert.equal(await page.evaluate(() => document.activeElement.classList.contains('steps-chip')), true, 'focus returns to the chip');
+  await page.keyboard.press('Enter'); await page.waitForTimeout(300);
+  assert.equal(await page.locator('#open .steps').count(), 1);
+  await page.focus('#open .step .check input'); await page.keyboard.press('Space'); await page.waitForTimeout(250);
+  assert.equal((await chipText(page, 1)).trim(), '1/1 step');
+  // Escape in a step field leaves what was there and closes
+  await page.focus('#open .step .step-text'); await page.keyboard.type('zzz'); await page.keyboard.press('Escape'); await page.waitForTimeout(300);
+  assert.equal(await page.locator('#open .steps').count(), 0);
+  assert.equal((await stored(page)).lists[0].tasks.find(t => t.text === start[0]).steps[0].text, 'Only step');
+  // the same thing from the task's own toolbar
+  await page.click('#open .row:nth-child(2) button.text'); await page.waitForTimeout(300);
+  await page.click('#open .row:nth-child(2) .tool-steps'); await page.waitForTimeout(350);
+  assert.equal(await page.evaluate(() => document.activeElement.classList.contains('step-new')), true);
+  assert.deepEqual(await openTexts(page), start);
+  await layoutChecks(page);
+};
+
+const smartPaste = async page => {
+  const wideScreen = page.viewportSize().width >= 900;
+  const tap = sel => (wideScreen ? page.click(sel) : page.tap(sel));
+  const start = await openTexts(page);
+  await tap('#list-more'); await page.waitForTimeout(450);
+  await tap('#paste-open'); await page.waitForTimeout(500);
+  assert.equal(await isOpen(page, 'paste-dialog'), true);
+  assert.equal(await isOpen(page, 'list-dialog'), false);
+  assert.equal(await page.isDisabled('#paste-add'), true, 'nothing to add yet');
+  await page.fill('#paste-source', 'Notes from Tuesday:\n- [ ] renew the bus pass\n- [x] water the plants\n2. email Sam about the shed; measure the window\n\n   \n• buy string');
+  assert.deepEqual(await page.$$eval('#paste-items input', n => n.map(i => i.value)), ['Notes from Tuesday:', 'renew the bus pass', 'water the plants', 'email Sam about the shed; measure the window', 'buy string']);
+  assert.equal(await page.textContent('#paste-add'), 'Add 5 tasks');
+  // a different split of the same note
+  await page.check('#paste-commas', { force: true });
+  assert.equal(await page.locator('#paste-items li').count(), 6, 'commas and semicolons split too');
+  await page.check('#paste-lines', { force: true });
+  assert.equal(await page.locator('#paste-items li').count(), 5);
+  // edit the proposal: drop the heading, reword one, join two, add one by hand
+  await tap('#paste-items li:nth-child(1) .paste-x');
+  await page.fill('#paste-items li:nth-child(1) input', 'Renew the bus pass online');
+  await tap('#paste-items li:nth-child(3) .paste-join');
+  assert.deepEqual(await page.$$eval('#paste-items input', n => n.map(i => i.value)), ['Renew the bus pass online', 'water the plants email Sam about the shed; measure the window', 'buy string']);
+  await tap('#paste-more'); await page.keyboard.type('Added by hand');
+  await tap('#paste-more');                                                          // an empty row is simply ignored
+  assert.equal(await page.textContent('#paste-add'), 'Add 4 tasks');
+  assert.deepEqual(await openTexts(page), start, 'still nothing added to the list');
+  await layoutChecks(page);
+  await page.evaluate(() => document.activeElement.blur());
+  await tap('#paste-add'); await page.waitForTimeout(600);
+  assert.equal(await isOpen(page, 'paste-dialog'), false);
+  assert.deepEqual(await openTexts(page), ['Renew the bus pass online', 'water the plants email Sam about the shed; measure the window', 'buy string', 'Added by hand', ...start]);
+  assert.match(await page.textContent('#toast-text'), /Added 4 thoughts/);
+  await tap('#toast-undo'); await page.waitForTimeout(500);
+  assert.deepEqual(await openTexts(page), start, 'one Undo takes the whole batch back');
+  // closing the sheet adds nothing; a one-line paste into the capture field is just text, as before
+  await tap('#list-more'); await page.waitForTimeout(450); await tap('#paste-open'); await page.waitForTimeout(450);
+  await page.fill('#paste-source', 'one\ntwo');
+  await page.evaluate(() => document.getElementById('paste-dialog').close()); await page.waitForTimeout(300);
+  assert.deepEqual(await openTexts(page), start);
+  if (wideScreen) await page.focus('#thought'); else await tap('#fab');
+  const pasted = await page.evaluate(() => { const data = new DataTransfer(); data.setData('text', 'just one line, with a comma');
+    return document.getElementById('thought').dispatchEvent(new ClipboardEvent('paste', { clipboardData: data, bubbles: true, cancelable: true })); });
+  assert.equal(pasted, true, 'a single line is left to the browser');
+  assert.equal(await isOpen(page, 'paste-dialog'), false);
+};
+
+const focusFlow = (calm = false) => async page => {
+  const start = await openTexts(page);
+  await page.click('#focus-open'); await page.waitForTimeout(500);
+  assert.equal(await isOpen(page, 'focus-pick-dialog'), true);
+  assert.equal(await page.textContent('#focus-pick-title'), 'Choose three');
+  assert.equal(await page.isDisabled('#focus-start'), true);
+  const pick = async sel => { await page.locator(sel).first().evaluate(n => n.click()); await page.waitForTimeout(120); };
+  await pick('#focus-pick-list input[type=checkbox]:not(:checked)');
+  await pick('#focus-pick-list input[type=checkbox]:not(:checked)');
+  assert.equal(await page.isDisabled('#focus-start'), true, 'two is not three');
+  assert.match(await page.textContent('#focus-pick-note'), /2 of 3 chosen/);
+  // the third comes from another list
+  await page.evaluate(() => { document.querySelector('#focus-pick-list details').open = true; });
+  await pick('#focus-pick-list details input[type=checkbox]');
+  assert.equal(await page.isDisabled('#focus-start'), false);
+  assert.equal(await page.locator('#focus-pick-list input:not(:checked):not(:disabled)').count(), 0, 'a fourth cannot be chosen');
+  await layoutChecks(page);
+  await page.click('#focus-start'); await page.waitForTimeout(600);
+  assert.equal(await isOpen(page, 'focus-dialog'), true);
+  const names = await page.$$eval('#focus-cards .focus-card b', n => n.map(b => b.textContent));
+  assert.deepEqual(names.slice(0, 2), start.slice(0, 2));
+  assert.equal(names.length, 3);
+  assert.equal(await page.textContent('#focus-title'), 'Just these three');
+  // full-screen: the stage covers the whole window and nothing behind it can be reached
+  const cover = await page.evaluate(() => { const r = document.getElementById('focus-dialog').getBoundingClientRect(); return [Math.round(r.left), Math.round(r.top), Math.round(r.width) >= innerWidth, Math.round(r.height) >= innerHeight]; });
+  assert.deepEqual(cover, [0, 0, true, true]);
+  await layoutChecks(page);
+  // hide and come back: the session is kept, and the dock says so
+  await page.click('#focus-hide'); await page.waitForTimeout(400);
+  assert.equal(await isOpen(page, 'focus-dialog'), false);
+  assert.notEqual(await page.getAttribute('#focus-open', 'data-on'), null);
+  await page.reload(); await page.waitForSelector('#open .row'); await page.waitForTimeout(400);
+  assert.notEqual(await page.getAttribute('#focus-open', 'data-on'), null, 'survives a reload');
+  await page.click('#focus-open'); await page.waitForTimeout(500);
+  assert.equal(await isOpen(page, 'focus-dialog'), true, 'the button goes straight back to the session');
+  await page.evaluate(() => { window.__cues.splice(0); window.__finales.splice(0); });
+  // finish them: two are ordinary, the third is the moment
+  await page.click('#focus-cards .focus-card:nth-child(1) .check'); await page.waitForTimeout(350);
+  assert.match(await page.textContent('#focus-progress'), /1 of 3 done/);
+  await page.click('#focus-cards .focus-card:nth-child(2)'); await page.waitForTimeout(350);          // the whole card is a target
+  assert.match(await page.textContent('#focus-progress'), /2 of 3 done/);
+  assert.deepEqual(await page.evaluate(() => window.__finales), [], 'no celebration before the last one');
+  // changing your mind is allowed
+  await page.click('#focus-cards .focus-card:nth-child(2) .check'); await page.waitForTimeout(300);
+  assert.match(await page.textContent('#focus-progress'), /1 of 3 done/);
+  await page.click('#focus-cards .focus-card:nth-child(2) .check'); await page.waitForTimeout(300);
+  await page.evaluate(() => window.__cues.splice(0));
+  await page.click('#focus-cards .focus-card:nth-child(3) .check'); await page.waitForTimeout(500);
+  assert.deepEqual(await page.evaluate(() => window.__finales), [calm ? 'focus:still' : 'focus'], 'its own celebration, not a list finale');
+  assert.ok((await cues(page)).includes('focus'), 'and its own sound');
+  assert.equal(await page.textContent('#focus-title'), 'Three for three.');
+  assert.equal(await page.textContent('#focus-kicker'), 'Focus complete');
+  assert.equal(await page.isVisible('#focus-done-text'), true);
+  assert.equal(await page.isVisible('#focus-canvas'), !calm, calm ? 'no animation with Reduce Motion' : 'the celebration is drawn');
+  assert.equal(await page.evaluate(() => document.activeElement.id), 'focus-again');
+  await page.click('#focus-again'); await page.waitForTimeout(500);
+  assert.equal(await isOpen(page, 'focus-dialog'), false);
+  assert.equal(await page.getAttribute('#focus-open', 'data-on'), null, 'the session is over');
+  assert.deepEqual(await openTexts(page), start.slice(2), 'the two from this list are done');
+  assert.equal(await page.evaluate(() => JSON.parse(localStorage.getItem('quiet-list-ui')).focus), null);
+  // ending early leaves the tasks alone
+  await page.click('#focus-open'); await page.waitForTimeout(450);
+  await pick('#focus-pick-list input[type=checkbox]:not(:checked)'); await pick('#focus-pick-list input[type=checkbox]:not(:checked)'); await pick('#focus-pick-list input[type=checkbox]:not(:checked)');
+  await page.click('#focus-start'); await page.waitForTimeout(500);
+  await page.click('#focus-end'); await page.waitForTimeout(400);
+  assert.equal(await isOpen(page, 'focus-dialog'), false);
+  assert.deepEqual(await openTexts(page), start.slice(2));
+  assert.equal(await page.getAttribute('#focus-open', 'data-on'), null);
+};
+
+const topEdgeSwipe = async page => {
+  await withInsets(page);
+  // (runs on the 21-list fixture: its first list is long, so there is real scrolling to protect)
+  const scrollTop = () => page.evaluate(() => document.getElementById('scroller').scrollTop);
+  const hint = () => page.isVisible('#release-hint');
+  const view = () => page.getAttribute('#app', 'data-view');
+  const x = 200, low = 640;
+  // 1. an ordinary upward scroll that stops well short of the top: scrolls, no hint, stays put
+  let f = await liveFinger(page);
+  await f.down({ x, y: low }); await f.to({ x, y: 300 }, 16);
+  assert.equal(await hint(), false);
+  await f.up();
+  assert.ok(await scrollTop() > 150, 'the list scrolled as usual');
+  assert.equal(await view(), 'list');
+  // 2. all the way to the top edge: the hint appears only there; coming back down cancels
+  f = await liveFinger(page);
+  await f.down({ x, y: low }); await f.to({ x, y: 200 }, 16);
+  assert.equal(await hint(), false, 'not yet: the finger is nowhere near the edge');
+  await f.to({ x: x + 6, y: 70 }, 10);
+  assert.equal(await hint(), true, 'at the top edge the hint shows');
+  assert.equal(await page.textContent('#release-hint'), 'Release to view all lists');
+  await page.waitForTimeout(260);                              // let it finish arriving before measuring
+  const hintBox = await box(page, '#release-hint');
+  assert.ok(hintBox.top >= 59, 'the hint sits below the island');
+  await f.to({ x, y: 320 }, 10);
+  assert.equal(await hint(), false, 'moving back hides it');
+  await f.up();
+  assert.equal(await view(), 'list', 'released after moving back: nothing happens');
+  // 3. to the edge and released there: back to all lists
+  await page.evaluate(() => window.__cues.splice(0));
+  f = await liveFinger(page);
+  await f.down({ x, y: low }); await f.to({ x: x - 8, y: 64 }, 22);
+  assert.equal(await hint(), true);
+  await page.waitForTimeout(120);
+  await f.up();
+  assert.equal(await view(), 'home');
+  assert.ok((await cues(page)).includes('back'));
+  assert.equal(await hint(), false);
+  await page.tap('#lists .tile-row:nth-child(1) .tile-open'); await page.waitForTimeout(600);
+  // 4. things that must not trigger it
+  f = await liveFinger(page);                                   // starts in the upper part of the screen
+  await f.down({ x, y: 300 }); await f.to({ x, y: 62 }, 14);
+  assert.equal(await hint(), false, 'a short reach from the upper half is not the gesture');
+  await f.up(); assert.equal(await view(), 'list');
+  f = await liveFinger(page);                                   // a diagonal drag that happens to end near the top
+  await f.down({ x: 30, y: 560 }); await f.to({ x: 385, y: 66 }, 16);
+  assert.equal(await hint(), false, 'a slanted drag is not the gesture');
+  await f.up();
+  await page.waitForTimeout(400);
+  if (await view() !== 'list') { await page.tap('#lists .tile-row:nth-child(1) .tile-open'); await page.waitForTimeout(600); }
+  await page.evaluate(() => { document.getElementById('scroller').scrollTop = 0; });
+  // with a sheet open the gesture is off
+  await page.tap('#list-more'); await page.waitForTimeout(450);
+  f = await liveFinger(page);
+  await f.down({ x, y: low }); await f.to({ x, y: 64 }, 14);
+  assert.equal(await hint(), false);
+  await f.up();
+  await page.evaluate(() => document.getElementById('list-dialog').close()); await page.waitForTimeout(300);
+  assert.equal(await view(), 'list');
+  // 5. the neighbours still work: pull to add, swipe to complete, paging
+  const top = await center(page, '#open .row:nth-child(2) .text');
+  await finger(page, [top, { x: top.x, y: top.y + 190 }]);
+  assert.equal(await page.evaluate(() => document.activeElement.id), 'thought', 'pull-to-add is untouched');
+  await page.evaluate(() => document.activeElement.blur());
+  const before = await openTexts(page);
+  const row = await center(page, '#open .row:nth-child(1) .text');
+  await finger(page, [row, { x: row.x + 170, y: row.y + 4 }]);
+  assert.equal((await openTexts(page)).length, before.length - 1, 'swipe to complete is untouched');
+  const name = await title(page);
+  await finger(page, [{ x: 330, y: 150 }, { x: 60, y: 156 }]);
+  assert.notEqual(await title(page), name, 'paging between lists is untouched');
+};
+
+// While the keyboard is up the dock steps aside; the way back to all lists must still be one tap away.
+const wayBackWhileTyping = async page => {
+  assert.equal(await page.isVisible('#back'), true);
+  assert.equal(await page.isVisible('#back-top'), false, 'not shown when the dock is there');
+  await page.tap('#fab'); await page.waitForTimeout(350);
+  assert.equal(await page.evaluate(() => document.activeElement.id), 'thought');
+  assert.equal(await page.isVisible('#back'), false, 'the dock is out of the way of the keyboard');
+  assert.equal(await page.isVisible('#back-top'), true);
+  const target = await box(page, '#back-top');
+  assert.ok(target.width >= 44 && target.height >= 44, 'a full-size touch target');
+  await page.keyboard.type('half a thought');
+  await page.tap('#back-top'); await page.waitForTimeout(600);
+  assert.equal(await page.getAttribute('#app', 'data-view'), 'home');
+  assert.notEqual(await page.evaluate(() => document.activeElement.id), 'thought', 'the keyboard is let go');
+  // and the same from a step field
+  await page.tap('#lists .tile-row:nth-child(1) .tile-open'); await page.waitForTimeout(500);
+  assert.equal(await page.isVisible('#back'), true, 'the dock is back');
+  await page.focus('#open .row:nth-child(1) button.text'); await page.keyboard.press('s'); await page.waitForTimeout(350);
+  assert.equal(await page.isVisible('#back-top'), true);
+  await page.tap('#back-top'); await page.waitForTimeout(600);
+  assert.equal(await page.getAttribute('#app', 'data-view'), 'home');
+};
+
+const topEdgeCalm = async page => {            // desktop width + Reduce Motion: the gesture is touch-only, and the Lists screen is always there
+  assert.equal(await page.isVisible('#release-hint'), false);
+  assert.equal(await page.isVisible('#lists'), true);
+};
+
+// Measures contrast from real pixels. Two photographs are taken, one as shown and one with the chosen elements'
+// glyphs hidden. Where the two differ is exactly where text (or an icon) is drawn; the second photograph says
+// what is really behind it there: the surface, whatever shows through it, blur and all.
+async function renderedContrast(page, selector) {
+  const ready = await page.evaluate(sel => {
+    if (document.activeElement?.matches('input, textarea')) { getSelection().removeAllRanges(); document.activeElement.blur(); }    // a caret or selection is not the surface
+    // only text nothing else is drawn over: a name sliding under the dock is covered, not unreadable
+    const clear = n => { const r = n.getBoundingClientRect(); return [[r.left + 2, r.top + 2], [r.right - 2, r.top + 2], [r.left + 2, r.bottom - 2], [r.right - 2, r.bottom - 2], [(r.left + r.right) / 2, (r.top + r.bottom) / 2]]
+      .every(([x, y]) => { const top = document.elementFromPoint(x, y); return top && (n.contains(top) || top.contains(n)); }); };
+    let count = 0;
+    for (const n of document.querySelectorAll(sel)) {
+      const r = n.getBoundingClientRect();
+      if (!n.getClientRects().length || r.width <= 2 || r.height <= 2 || r.top < 0 || r.bottom > innerHeight || r.left < 0 || r.right > innerWidth || !clear(n)) continue;
+      n.dataset.probe = String(count++);
+    }
+    return count;
+  }, selector);
+  if (!ready) return [];
+  await page.waitForTimeout(60);
+  const shown = (await page.screenshot({ type: 'png', scale: 'css' })).toString('base64');
+  const targets = await page.evaluate(() => {
+    const probe = document.createElement('canvas').getContext('2d', { willReadFrequently: true });
+    const rgba = c => { probe.clearRect(0, 0, 1, 1); probe.fillStyle = c; probe.fillRect(0, 0, 1, 1); return [...probe.getImageData(0, 0, 1, 1).data]; };
+    return [...document.querySelectorAll('[data-probe]')].map(n => {
+      const r = n.getBoundingClientRect(), color = rgba(getComputedStyle(n).color);
+      n.style.setProperty('transition', 'none', 'important'); n.style.setProperty('color', 'transparent', 'important'); n.style.setProperty('-webkit-text-fill-color', 'transparent', 'important'); n.style.setProperty('caret-color', 'transparent', 'important');
+      return { name: (n.id || n.className.baseVal || n.className || n.tagName).toString().split(' ')[0] + ':' + (n.textContent || n.value || '').trim().slice(0, 18), color, x: r.left, y: r.top, w: r.width, h: r.height };
+    });
+  });
+  await page.waitForTimeout(120);
+  const hidden = (await page.screenshot({ type: 'png', scale: 'css' })).toString('base64');
+  return page.evaluate(async ([shown, hidden, targets]) => {
+    const load = async png => { const img = new Image(); img.src = 'data:image/png;base64,' + png; await img.decode();
+      const canvas = document.createElement('canvas'); canvas.width = img.width; canvas.height = img.height;
+      const ctx = canvas.getContext('2d', { willReadFrequently: true }); ctx.drawImage(img, 0, 0); return ctx; };
+    const [a, b] = [await load(shown), await load(hidden)];
+    const lin = v => { v /= 255; return v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4; };
+    const lum = ([r, g, bl]) => 0.2126 * lin(r) + 0.7152 * lin(g) + 0.0722 * lin(bl);
+    const out = [];
+    for (const t of targets) {
+      const box = [Math.floor(t.x), Math.floor(t.y), Math.max(1, Math.floor(t.w)), Math.max(1, Math.floor(t.h))];
+      const with_ = a.getImageData(...box).data, without = b.getImageData(...box).data;
+      const alpha = t.color[3] / 255; let worst = 99, glyphs = 0;
+      for (let i = 0; i < with_.length; i += 4) {
+        if (Math.abs(with_[i] - without[i]) + Math.abs(with_[i + 1] - without[i + 1]) + Math.abs(with_[i + 2] - without[i + 2]) < 60) continue;      // not under a glyph
+        glyphs++;
+        const bg = [without[i], without[i + 1], without[i + 2]];
+        const fg = t.color.slice(0, 3).map((v, k) => v * alpha + bg[k] * (1 - alpha));
+        const [hi, lo] = [lum(fg), lum(bg)].sort((p, q) => q - p);
+        worst = Math.min(worst, (hi + 0.05) / (lo + 0.05));
+      }
+      if (glyphs) out.push({ name: t.name, worst, glyphs });
+    }
+    for (const n of document.querySelectorAll('[data-probe]')) { for (const prop of ['color', '-webkit-text-fill-color', 'caret-color', 'transition']) n.style.removeProperty(prop); delete n.dataset.probe; }
+    return out;
+  }, [shown, hidden, targets]);
+}
+const setSurface = (page, surface, glass, theme) => page.evaluate(([surface, glass, theme]) => {
+  const pick = id => { const n = document.getElementById(id); n.checked = true; n.dispatchEvent(new Event('change', { bubbles: true })); };
+  pick('theme-' + theme); pick('surface-' + surface);
+  const level = document.getElementById('glass-level');
+  if (surface === 'glass') { level.value = String(glass); level.dispatchEvent(new Event('input', { bubbles: true })); level.dispatchEvent(new Event('change', { bubbles: true })); }
+}, [surface, glass, theme]);
+
+const surfaces = async page => {
+  const wideScreen = page.viewportSize().width >= 900;
+  const tap = sel => (wideScreen ? page.click(sel) : page.tap(sel));
+  const home = async () => { if (await page.isVisible('#back')) { await page.tap('#back'); await page.waitForTimeout(350); } };
+  // (runs on the 21-list fixture, so task text really scrolls underneath the dock)
+  // the control itself
+  await home();
+  await tap('#open-settings'); await page.waitForTimeout(450);
+  assert.equal(await page.isChecked('#surface-solid'), true, 'solid is where everyone starts');
+  assert.equal(await page.isDisabled('#glass-level'), true);
+  assert.equal(await page.getAttribute('html', 'data-surface'), 'solid');
+  await page.check('#surface-glass', { force: true });
+  assert.equal(await page.getAttribute('html', 'data-surface'), 'glass');
+  assert.equal(await page.isDisabled('#glass-level'), false);
+  assert.ok(await inView(page, '#settings-close'));
+  await page.focus('#glass-level'); await page.keyboard.press('End');
+  assert.equal(await page.textContent('#glass-value'), '100%');
+  assert.equal(await page.evaluate(() => getComputedStyle(document.documentElement).getPropertyValue('--glass').trim()), '1');
+  await page.keyboard.press('Home');
+  assert.equal(await page.textContent('#glass-value'), '10%');
+  await page.reload(); await page.waitForSelector('#lists .tile-row'); await page.waitForTimeout(300);
+  assert.equal(await page.getAttribute('html', 'data-surface'), 'glass', 'the choice is remembered');
+  assert.equal(await page.evaluate(() => JSON.parse(localStorage.getItem('quiet-list-ui')).glass), 10);
+  assert.equal(await page.evaluate(() => getComputedStyle(document.getElementById('settings-dialog')).backdropFilter.includes('blur')), true, 'sheets (and the phone dock) blur what is behind them');
+  assert.ok(await page.evaluate(() => { const probe = document.createElement('canvas').getContext('2d'); probe.fillStyle = getComputedStyle(document.querySelector('.tile')).backgroundColor; probe.fillRect(0, 0, 1, 1); return probe.getImageData(0, 0, 1, 1).data[3]; }) < 250, 'cards let the room show through');
+
+  const worst = {};
+  const note = (key, list) => { for (const t of list) { const k = key + ' ' + t.name; if (t.worst < (worst[key]?.worst ?? 99)) worst[key] = { worst: t.worst, where: k }; } };
+  for (const theme of ['jewel', 'noir', 'neon', 'aurora', 'sunset', 'light']) {
+    for (const [surface, glass] of [['solid', 0], ['glass', 10], ['glass', 55], ['glass', 100]]) {
+      await setSurface(page, surface, glass, theme);
+      const tag = `${theme}/${surface}${glass || ''}`;
+      // Lists screen: names, counts, the dock
+      await home();
+      note('text ' + tag, await renderedContrast(page, '#lists .tile-name, #lists .tile-count, #home .brand, #sync-line'));
+      note('icon ' + tag, await renderedContrast(page, '#home-dock .dock-btn:not(.primary)'));
+      // a list: task text, count, steps chip, dock over scrolled rows
+      await tap('#lists .tile-row:nth-child(1) .tile-open'); await page.waitForTimeout(450);
+      await page.evaluate(() => { document.getElementById('scroller').scrollTop = 260; }); await page.waitForTimeout(150);
+      note('text ' + tag, await renderedContrast(page, '#open .row .t, #count, #title'));
+      note('icon ' + tag, await renderedContrast(page, '#list-dock .dock-btn:not(.primary), #open .row .grip'));
+      // a sheet over the list: labels, notes, fields
+      await tap('#list-more'); await page.waitForTimeout(450);
+      note('text ' + tag, await renderedContrast(page, '#list-dialog h2, #list-dialog label.sr + input, #list-name, #share-note, #paste-open, #pin-label, #list-cancel, #colour-name'));
+      await page.evaluate(() => document.getElementById('list-dialog').close()); await page.waitForTimeout(250);
+    }
+  }
+  const failures = Object.entries(worst).filter(([key, v]) => v.worst < (key.startsWith('icon') ? 3 : 4.5)).map(([, v]) => `${v.where} ${v.worst.toFixed(2)}`);
+  const lowest = kind => Object.entries(worst).filter(([k]) => k.startsWith(kind)).sort((a, b) => a[1].worst - b[1].worst)[0];
+  console.log(`   rendered contrast (${page.viewportSize().width}px), lowest text: ${lowest('text')[1].where} ${lowest('text')[1].worst.toFixed(2)}; lowest icon: ${lowest('icon')[1].where} ${lowest('icon')[1].worst.toFixed(2)}`);
+  assert.deepEqual(failures, [], 'text is at least 4.5:1 and icons 3:1 against the pixels really behind them, at every transparency level');
+};
+
+const goHome = async page => { if (await page.isVisible('#back')) { await page.click('#back'); await page.waitForTimeout(400); } };
+const rewardPreviews = (calm = false) => async page => {
+  await goHome(page);
+  await page.click('#open-trophies'); await page.waitForTimeout(450);
+  assert.equal(await page.textContent('#tally-count'), '0');
+  assert.equal(await page.locator('#trophy-grid .trophy.locked').count(), 6);
+  assert.equal(await page.locator('#trophy-grid .trophy.locked .lock-tag').count(), 6, 'each locked trophy says so in words');
+  assert.equal(await page.locator('#trophy-grid .preview-btn').count(), 6);
+  assert.equal(await page.locator('#finale-choice .preview-btn').count(), 3, 'three finales are still locked');
+  assert.equal(await page.locator('#finale-choice input:disabled').count(), 3);
+  assert.equal(await page.isVisible('#reward-preview'), false);
+  await layoutChecks(page);
+  const before = await page.evaluate(() => [localStorage.getItem('quiet-list-v1'), JSON.parse(localStorage.getItem('quiet-list-ui') ?? '{}').finale ?? null]);
+  await page.evaluate(() => { window.__cues.splice(0); window.__finales.splice(0); });
+  // a locked trophy
+  await page.click('#trophy-grid .trophy:nth-child(3) .preview-btn'); await page.waitForTimeout(300);
+  assert.equal(await page.textContent('#reward-preview-title'), 'Preview: Clear Head');
+  assert.match(await page.textContent('#reward-preview-text'), /^Locked\. Yours at 10 cleared lists, 10 to go\./);
+  assert.deepEqual(await cues(page), ['trophy']);
+  assert.equal(await page.isVisible('#banner'), false, 'no real trophy banner');
+  // a locked finale
+  await page.click('#finale-choice .choice-row:nth-child(3) .preview-btn'); await page.waitForTimeout(300);
+  assert.equal(await page.textContent('#reward-preview-title'), 'Preview: Gem shower');
+  assert.match(await page.textContent('#reward-preview-text'), /Locked\. Unlocks at 10 cleared lists, 10 to go\. Your finale is still Confetti\./);
+  assert.deepEqual(await page.evaluate(() => window.__finales.splice(0)), [calm ? 'gems:still' : 'gems']);
+  assert.equal(await page.isVisible('#trophy-canvas'), !calm, calm ? 'Reduce Motion: described, not animated' : 'played inside the sheet');
+  if (calm) assert.match(await page.textContent('#reward-preview-text'), /Reduce Motion is on/);
+  assert.equal(await page.isVisible('#finale'), false, 'never on the main screen');
+  // nothing was earned, chosen or counted
+  assert.equal(await page.locator('#trophy-grid .trophy.locked').count(), 6);
+  assert.equal(await page.locator('#finale-choice input:disabled').count(), 3);
+  assert.equal(await page.isChecked('#finale-confetti'), true);
+  assert.equal(await page.textContent('#tally-count'), '0');
+  assert.deepEqual(await page.evaluate(() => [localStorage.getItem('quiet-list-v1'), JSON.parse(localStorage.getItem('quiet-list-ui') ?? '{}').finale ?? null]), before);
+  await page.evaluate(() => document.getElementById('trophy-dialog').close()); await page.waitForTimeout(300);
+  // the unlock rules are the old ones: clearing one list earns the first trophy and nothing more
+  await page.click('#lists .tile-row:nth-child(4) .tile-open'); await page.waitForTimeout(450);
+  await page.fill('#thought', 'A candle'); await page.keyboard.press('Enter'); await page.waitForTimeout(300);
+  await page.evaluate(() => { document.activeElement.blur(); window.__finales.splice(0); });
+  await page.click('#open .row:nth-child(1) .check'); await page.waitForTimeout(1100);
+  assert.deepEqual(await page.evaluate(() => window.__finales.splice(0)), [calm ? 'confetti:still' : 'confetti'], 'a real clear still plays the finale that is really chosen');
+  await goHome(page);
+  await page.click('#open-trophies'); await page.waitForTimeout(450);
+  assert.equal(await page.textContent('#tally-count'), '1');
+  assert.equal(await page.locator('#trophy-grid .trophy.earned').count(), 1);
+  assert.equal(await page.locator('#trophy-grid .trophy.earned .preview-btn, #trophy-grid .trophy.earned .lock-tag').count(), 0, 'earned ones are not marked locked');
+  assert.equal(await page.locator('#finale-choice input:disabled').count(), 3, 'finales still unlock at 3, 10 and 25');
+};
+
+const shortcuts = async page => {
+  const manifest = await page.evaluate(async () => (await fetch(document.querySelector('link[rel=manifest]').href)).json());
+  assert.deepEqual(manifest.shortcuts.map(s => [s.name, s.url]), [['Add to Brain dump', './?shortcut=add'], ['Open pinned list', './?shortcut=pinned']]);
+  for (const s of manifest.shortcuts) for (const icon of s.icons) assert.equal(await page.evaluate(async src => (await fetch(src)).status, icon.src), 200);
+  // "Add to Brain dump": lands in that list with the add sheet up, wherever the app was left
+  await page.tap('#back'); await page.waitForTimeout(350);
+  await page.tap('#lists .tile-row:nth-child(3) .tile-open'); await page.waitForTimeout(450);
+  await page.goto(base + '/?shortcut=add'); await page.waitForSelector('#open .row'); await page.waitForTimeout(600);
+  assert.equal(await title(page), 'Brain dump');
+  assert.equal(await isOpen(page, 'quick-dialog'), true);
+  assert.equal(await page.evaluate(() => document.activeElement.id), 'quick-text');
+  assert.equal(await page.evaluate(() => location.search), '', 'the marker is dropped, so a reload does not repeat it');
+  await page.keyboard.type('From the home screen'); await page.keyboard.press('Enter'); await page.waitForTimeout(400);
+  await page.evaluate(() => document.getElementById('quick-dialog').close()); await page.waitForTimeout(300);
+  assert.equal((await openTexts(page))[0], 'From the home screen');
+  // "Open pinned list": nothing pinned yet says how to pin
+  await page.goto(base + '/?shortcut=pinned'); await page.waitForSelector('#lists .tile-row'); await page.waitForTimeout(600);
+  assert.equal(await page.getAttribute('#app', 'data-view'), 'home');
+  assert.match(await page.textContent('#toast-text'), /No pinned list yet/);
+  // pin Weekend from its options
+  await page.tap('#lists .tile-row:nth-child(2) .tile-open'); await page.waitForTimeout(450);
+  await page.tap('#list-more'); await page.waitForTimeout(450);
+  assert.equal(await page.getAttribute('#pin-toggle', 'aria-checked'), 'false');
+  await page.tap('#pin-toggle');
+  assert.equal(await page.getAttribute('#pin-toggle', 'aria-checked'), 'true');
+  await page.evaluate(() => document.getElementById('list-dialog').close());
+  await page.tap('#back'); await page.waitForTimeout(350);
+  await page.goto(base + '/?shortcut=pinned'); await page.waitForSelector('#open .row'); await page.waitForTimeout(600);
+  assert.equal(await title(page), 'Weekend');
+  assert.equal(await page.getAttribute('#app', 'data-view'), 'list');
+  // pinning another list moves the pin (only one)
+  await page.tap('#back'); await page.waitForTimeout(350);
+  await page.tap('#lists .tile-row:nth-child(3) .tile-open'); await page.waitForTimeout(450);
+  await page.tap('#list-more'); await page.waitForTimeout(450);
+  assert.equal(await page.getAttribute('#pin-toggle', 'aria-checked'), 'false');
+  await page.tap('#pin-toggle');
+  await page.evaluate(() => document.getElementById('list-dialog').close());
+  await page.goto(base + '/?shortcut=pinned'); await page.waitForSelector('#open .row'); await page.waitForTimeout(600);
+  assert.equal(await title(page), 'Someday');
+  // an unknown shortcut is ignored
+  await page.goto(base + '/?shortcut=nonsense'); await page.waitForSelector('#open .row'); await page.waitForTimeout(400);
+  assert.equal(await page.evaluate(() => location.search), '');
+};
+
+// The app as it will meet a long-used account: old-shape data, many lists, nothing lost or rewritten by looking.
+const existingDataFlow = async page => {
+  const old = existingData();
+  const before = await page.evaluate(() => localStorage.getItem('quiet-list-v1'));
+  assert.equal(before, JSON.stringify(old), 'opening the app does not rewrite what is stored');
+  await layoutChecks(page);
+  if (await page.getAttribute('#app', 'data-view') === 'list' && await page.isVisible('#back')) { await page.click('#back'); await page.waitForTimeout(400); }
+  assert.deepEqual(await tileNames(page), old.lists.map(l => l.name));
+  const counts = await page.$$eval('#lists .tile-count', n => n.map(c => c.textContent.trim()));
+  const expectCount = l => { const open = l.tasks.filter(t => !t.done).length, done = l.tasks.length - open; return !l.tasks.length ? 'Empty' : open ? `${open} open` : 'All done'; };
+  for (const [i, l] of old.lists.entries()) assert.ok(counts[i].startsWith(expectCount(l).split(' ')[0]), `list ${i + 1}: "${counts[i]}" should start like "${expectCount(l)}"`);
+  await page.click('#open-trophies'); await page.waitForTimeout(400);
+  assert.equal(await page.textContent('#tally-count'), '9', 'the cleared tally is the same');
+  assert.equal(await page.locator('#trophy-grid .trophy.earned').count(), 2, 'trophies at 1 and 5 are still earned');
+  assert.equal(await page.locator('#finale-choice input:disabled').count(), 2, 'finales earned at 0 and 3 are still open');
+  await page.evaluate(() => document.getElementById('trophy-dialog').close());
+  await page.click('#open-settings'); await page.waitForTimeout(400);
+  assert.equal(await page.textContent('#open-trash'), 'Recently deleted (3)');
+  await page.evaluate(() => document.getElementById('settings-dialog').close()); await page.waitForTimeout(250);
+  // open the biggest list: every task, in order, with its completion state
+  await page.click('#lists .tile-row:nth-child(1) .tile-open'); await page.waitForTimeout(500);
+  const big = old.lists[0];
+  assert.deepEqual(await openTexts(page), big.tasks.filter(t => !t.done).map(t => t.text));
+  assert.equal(await page.locator('#list [data-done]').count(), big.tasks.filter(t => t.done).length);
+  assert.equal(await page.locator('#open .steps-chip').count(), 0, 'old tasks do not grow a steps marker');
+  assert.equal(await page.evaluate(() => localStorage.getItem('quiet-list-v1')), before, 'still not rewritten after browsing');
+  // one ordinary change touches one task only
+  await page.click('#open .row:nth-child(1) .check'); await page.waitForTimeout(900);
+  const after = await stored(page);
+  const expected = JSON.parse(before);
+  const t = expected.lists[0].tasks[0]; t.done = true; t.rev += 1;
+  const sorted = doc => ({ ...doc, lists: doc.lists.map(l => ({ ...l, tasks: [...l.tasks].sort((a, b) => a.id.localeCompare(b.id)) })) });
+  assert.deepEqual(sorted(after), sorted(expected), 'everything else is exactly as it was');
+  await layoutChecks(page);
+};
+
 (async () => {
   const { startServer } = await import('../server/node.js');
   const running = await startServer({ port: 0, setupCode: SETUP, passwordIterations: 1000 });
@@ -1358,6 +2128,25 @@ const frameTimes = async page => {
   await run('Settings sheet on a very small phone (320x568)', { ...devices['iPhone 13'], viewport: { width: 320, height: 568 } }, settingsSheet(false));
   await run('Sheets with the keyboard open (390x360 visible)', devices['iPhone 13'], shrinkLikeKeyboard);
   await run('Single-file preview bundle', devices['iPhone 13'], previewBundle, '/preview');
+  const desktop = { viewport: { width: 1280, height: 800 } }, calmDesktop = { ...desktop, reducedMotion: 'reduce' };
+  await run('Steps: part-way left swipe opens them; full swipe still deletes (phone)', devices['iPhone 13'], stepsFlow);
+  await run('Steps: keyboard and toolbar (desktop)', desktop, stepsKeyboard);
+  await run('Smart paste: review, edit the split, add, undo (phone)', devices['Pixel 7'], smartPaste);
+  await run('Smart paste (desktop)', desktop, smartPaste);
+  await run('Focus session: choose three, full screen, its own celebration (phone)', devices['iPhone 13'], focusFlow());
+  await run('Focus session (desktop)', desktop, focusFlow());
+  await run('Focus session with Reduce Motion', { ...devices['Pixel 7'], reducedMotion: 'reduce' }, focusFlow(true));
+  await run('Top-edge swipe: hint, release, cancel; scrolling and other gestures untouched', { ...devices['iPhone 13'], viewport: { width: 393, height: 852 }, fixture: existingData() }, topEdgeSwipe);
+  await run('Top-edge swipe is absent on desktop', calmDesktop, topEdgeCalm);
+  await run('While typing, the way back to all lists stays one tap away', devices['iPhone 13'], wayBackWhileTyping);
+  await run('While typing, the way back (Reduce Motion)', { ...devices['Pixel 7'], reducedMotion: 'reduce' }, wayBackWhileTyping);
+  await run('Surfaces: solid and frosted glass keep contrast at every level (phone)', { ...devices['iPhone 13'], fixture: existingData() }, surfaces);
+  await run('Surfaces: solid and frosted glass keep contrast at every level (desktop)', { ...desktop, fixture: existingData() }, surfaces);
+  await run('Reward previews: locked, labelled, nothing earned (phone)', devices['Pixel 7'], rewardPreviews());
+  await run('Reward previews with Reduce Motion (desktop)', calmDesktop, rewardPreviews(true));
+  await run('Home-screen shortcuts: add to Brain dump, open pinned list', devices['Pixel 7'], shortcuts);
+  await run('Existing data: 21 lists, 205 tasks, old shape (phone)', { ...devices['iPhone 13'], fixture: existingData() }, existingDataFlow);
+  await run('Existing data: 21 lists, 205 tasks, old shape (desktop)', { ...desktop, fixture: existingData() }, existingDataFlow);
   if (!process.env.ONLY || /account|sync/i.test(process.env.ONLY)) await accountFlows();
   running.server.close(); previewServer.close();
   for (const r of results) console.log(r.join('  '));

@@ -15,3 +15,7 @@ binding = "DB"
 database_name = "quiet-list"
 database_id = "099ec871-2479-44c5-9f31-60115b84a75e"   # an identifier, not a secret; useless without account sign-in
 migrations_dir = "server/migrations"
+
+# Task reminders: once a minute the Worker sends the push notifications that have come due (free plan: fine).
+[triggers]
+crons = ["* * * * *"]

@@ -4,11 +4,12 @@
 // would make (add_item, update_item, move_item, …). Ids are client-generated UUIDs so
 // retries are idempotent, ordering is expressed relative to a neighbour ("before X")
 // rather than by index, and every record carries a `rev` counter for optimistic
-// concurrency. Nothing here stores or shows a date.
+// concurrency. Dates appear only where the owner asks for them: an optional due date on a task,
+// and a per-day count of finished tasks for the streak.
 
 export const STORAGE_KEY = 'quiet-list-v1'; // storage slot name; schema version lives in the document
 export const SCHEMA_VERSION = 2;
-export const COLORS = ['lavender', 'sage', 'peach', 'sky', 'rose', 'teal'];
+export const COLORS = ['lavender', 'sage', 'peach', 'sky', 'rose', 'teal', 'coral', 'gold', 'lime', 'mint', 'cobalt', 'plum'];
 export const LIMITS = { lists: 100, tasks: 10000, name: 80, text: 2000 };
 
 const id = () => crypto.randomUUID();
@@ -89,6 +90,7 @@ export function validate(data) {
     ids.add(list.id);
     if (!COLORS.includes(list.color)) list.color = COLORS[0];
     if (!isRev(list.rev)) list.rev = 1;
+    if ('icon' in list && !okIcon(list.icon)) delete list.icon;
     for (const task of list.tasks) {
       if (!task || typeof task.id !== 'string' || !task.id || ids.has(task.id) || typeof task.text !== 'string'
         || !task.text.trim() || task.text.length > LIMITS.text || typeof task.done !== 'boolean') {
@@ -97,6 +99,7 @@ export function validate(data) {
       ids.add(task.id);
       if (!isRev(task.rev)) task.rev = 1;
       if ('steps' in task) { task.steps = cleanSteps(task.steps); if (!task.steps.length) delete task.steps; }
+      if ('due' in task) { const due = cleanDue(task.due); if (due) task.due = due; else delete task.due; }
     }
   }
   // Optional extras. Anything malformed in them is dropped rather than refusing the whole document.
@@ -104,7 +107,7 @@ export function validate(data) {
   for (const list of data.lists) { if ('link' in list && (typeof list.link !== 'string' || !list.link)) delete list.link; }
   if ('trash' in data) data.trash = cleanTrash(data.trash);
   if ('proposals' in data) { data.proposals = cleanProposals(data.proposals); if (!data.proposals.length) delete data.proposals; }
-  if ('stats' in data) data.stats = { cleared: clearedOf(data) };
+  if ('stats' in data) data.stats = cleanStats(data);
   data.version = SCHEMA_VERSION;
   return data;
 }
@@ -127,6 +130,54 @@ function cleanStepText(text) {
   text = String(text ?? '').trim();
   if (!text || text.length > STEP_TEXT) throw Error(`Write a step, up to ${STEP_TEXT} characters.`);
   return text;
+}
+
+// ---- a list's emoji: one picture beside its name, optional ----
+const PICTURE = /\p{Extended_Pictographic}|\p{Regional_Indicator}/u;
+export function okIcon(value) {
+  if (typeof value !== 'string' || !value || value.length > 16 || /\s/.test(value) || !PICTURE.test(value)) return false;
+  if (typeof Intl !== 'undefined' && Intl.Segmenter) return [...new Intl.Segmenter('en', { granularity: 'grapheme' }).segment(value)].length === 1;
+  return true;
+}
+
+// ---- due dates: a day, an optional time, and whether to be reminded ----
+// `date` and `time` are the owner's own wall clock (what is shown). `at` is the same moment as a timestamp,
+// worked out on the device that set it, so a server can send the reminder without knowing anyone's time zone.
+const DATE = /^\d{4}-(0[1-9]|1[0-2])-(0[1-9]|[12]\d|3[01])$/, TIME = /^([01]\d|2[0-3]):[0-5]\d$/;
+export function cleanDue(due) {
+  if (!due || typeof due !== 'object' || typeof due.date !== 'string' || !DATE.test(due.date)) return null;
+  const out = { date: due.date };
+  if (due.time != null) { if (typeof due.time !== 'string' || !TIME.test(due.time)) return null; out.time = due.time; }
+  if (due.at != null) { if (!Number.isInteger(due.at) || due.at < 0 || due.at > 8.64e15) return null; out.at = due.at; }
+  if (due.remind === true && out.time && out.at != null) out.remind = true;
+  return out;
+}
+export const dueOf = task => (task && task.due && typeof task.due.date === 'string' ? task.due : null);
+
+// ---- the streak: how many tasks were finished on each recent day (the owner's local dates) ----
+export const DAYS_KEPT = 21;
+function cleanDays(days) {
+  if (!days || typeof days !== 'object' || Array.isArray(days)) return {};
+  const keys = Object.keys(days).filter(k => DATE.test(k) && Number.isInteger(days[k]) && days[k] > 0 && days[k] <= 100000).sort().slice(-DAYS_KEPT);
+  return Object.fromEntries(keys.map(k => [k, days[k]]));
+}
+function cleanStats(doc) {
+  const out = { cleared: clearedOf(doc) };
+  const days = cleanDays(doc.stats?.days);
+  if (Object.keys(days).length) out.days = days;
+  return out;
+}
+export const daysOf = state => cleanDays(state.stats?.days);
+const dayKey = date => `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`;
+export const localDay = (when = new Date()) => dayKey(when);
+// Consecutive days with at least one finished task, ending today (or yesterday, so the streak is not lost before you start).
+export function streakOf(state, today = localDay()) {
+  const days = daysOf(state);
+  const cursor = new Date(today + 'T12:00:00');
+  if (!days[today]) cursor.setDate(cursor.getDate() - 1);
+  let n = 0;
+  while (days[dayKey(cursor)]) { n += 1; cursor.setDate(cursor.getDate() - 1); }
+  return n;
 }
 
 // ---- suggestions from a connected assistant ----
@@ -200,10 +251,10 @@ function toTrash(state, entry, now) {
 }
 // A task coming back from the bin or a backup: fresh id if its old one is taken, steps kept if they are sound.
 function revive(state, task) {
-  const steps = cleanSteps(task.steps);
-  return { id: hasId(state, task.id) ? id() : task.id, text: task.text.trim(), done: task.done, rev: 1, ...(steps.length ? { steps } : {}) };
+  const steps = cleanSteps(task.steps), due = cleanDue(task.due);
+  return { id: hasId(state, task.id) ? id() : task.id, text: task.text.trim(), done: task.done, rev: 1, ...(steps.length ? { steps } : {}), ...(due ? { due } : {}) };
 }
-const plainTask = task => ({ id: task.id, text: task.text, done: task.done, ...(stepsOf(task).length ? { steps: stepsOf(task).map(s => ({ ...s })) } : {}) });
+const plainTask = task => ({ id: task.id, text: task.text, done: task.done, ...(stepsOf(task).length ? { steps: stepsOf(task).map(s => ({ ...s })) } : {}), ...(dueOf(task) ? { due: { ...task.due } } : {}) });
 
 function cleanName(name) {
   name = String(name ?? '').trim();
@@ -238,10 +289,11 @@ function placeBefore(array, item, beforeId, missing) {
   array.splice(at, 0, item);
 }
 
-export function createList(state, name, color = COLORS[0], listId = null) {
+export function createList(state, name, color = COLORS[0], listId = null, icon = null) {
   name = cleanName(name);
   if (state.lists.length >= LIMITS.lists) throw Error(`This prototype supports ${LIMITS.lists} lists.`);
   const list = newList(name, COLORS.includes(color) ? color : COLORS[0], freshId(state, listId));
+  if (icon != null && okIcon(icon)) list.icon = icon;
   state.lists.push(list);
   return list;
 }
@@ -250,8 +302,10 @@ export function updateList(state, listId, patch) {
   const list = findList(state, listId);
   const name = 'name' in patch ? cleanName(patch.name) : list.name;
   if ('color' in patch && !COLORS.includes(patch.color)) throw Error('Pick one of the list colours.');
+  if ('icon' in patch && patch.icon !== '' && !okIcon(patch.icon)) throw Error('Pick one emoji for the list.');
   list.name = name;
   if ('color' in patch) list.color = patch.color;
+  if ('icon' in patch) { if (patch.icon) list.icon = patch.icon; else delete list.icon; }
   list.rev += 1;
   return list;
 }
@@ -327,15 +381,15 @@ export function applyOp(state, op, now = Date.now()) {
   switch (op.type) {
     case 'add_list': {
       if (typeof op.id === 'string' && state.lists.some(l => l.id === op.id)) return state;   // already applied
-      const made = createList(state, op.name, op.color, op.id);
+      const made = createList(state, op.name, op.color, op.id, typeof op.icon === 'string' ? op.icon : null);
       // Optional position. If the neighbour has gone meanwhile, the new list simply stays last.
       if (op.beforeId != null && state.lists.some(l => l.id === op.beforeId)) placeBefore(state.lists, made, op.beforeId, 'List not found.');
       return state;
     }
-    case 'update_list': updateList(state, op.listId, patchOf(op, { name: 'string', color: 'string' })); return state;
+    case 'update_list': updateList(state, op.listId, patchOf(op, { name: 'string', color: 'string', icon: 'string' })); return state;
     case 'delete_list': {
       const gone = deleteList(state, op.listId);
-      toTrash(state, { id: `l-${gone.id}`.slice(0, 64), kind: 'list', list: { id: gone.id, name: gone.name, color: gone.color, tasks: gone.tasks.map(plainTask) } }, now);
+      toTrash(state, { id: `l-${gone.id}`.slice(0, 64), kind: 'list', list: { id: gone.id, name: gone.name, color: gone.color, ...(gone.icon ? { icon: gone.icon } : {}), tasks: gone.tasks.map(plainTask) } }, now);
       return state;
     }
     case 'move_list': moveList(state, op.listId, before()); return state;
@@ -385,6 +439,7 @@ export function applyOp(state, op, now = Date.now()) {
       } else {
         if (state.lists.length >= LIMITS.lists) throw Error(`This prototype supports ${LIMITS.lists} lists.`);
         const back = newList(entry.list.name.trim(), COLORS.includes(entry.list.color) ? entry.list.color : COLORS[0], hasId(state, entry.list.id) ? id() : entry.list.id);
+        if (okIcon(entry.list.icon)) back.icon = entry.list.icon;
         state.lists.push(back);
         for (const task of entry.list.tasks) back.tasks.push(revive(state, task));
       }
@@ -398,6 +453,23 @@ export function applyOp(state, op, now = Date.now()) {
       if (!okId(op.id) || typeof op.owner !== 'string' || !op.owner) throw Error('Invalid change.');
       if (state.lists.length >= LIMITS.lists) throw Error(`This prototype supports ${LIMITS.lists} lists.`);
       state.lists.push({ id: op.id, name: cleanName(op.name), color: COLORS.includes(op.color) ? op.color : COLORS[0], rev: 1, tasks: [], link: op.owner });
+      return state;
+    }
+    // A due date (and, with a time, a reminder) on one task. null removes it.
+    case 'set_due': {
+      const task = findTask(list(), op.itemId);
+      if (op.due == null) { if (!task.due) return state; delete task.due; }
+      else { const due = cleanDue(op.due); if (!due) throw Error('That date is not valid.'); task.due = due; }
+      task.rev += 1;
+      return state;
+    }
+    // One more (or, after an undo, one fewer) task finished on a given local day. Kept for DAYS_KEPT days.
+    case 'count_done': {
+      if (typeof op.day !== 'string' || !DATE.test(op.day)) throw Error('Invalid change.');
+      const days = daysOf(state);
+      days[op.day] = Math.max(0, (days[op.day] ?? 0) + (op.undo === true ? -1 : 1));
+      const kept = cleanDays(days);
+      state.stats = { cleared: clearedOf(state), ...(Object.keys(kept).length ? { days: kept } : {}) };
       return state;
     }
     case 'unlink_list': state.lists = state.lists.filter(l => !(l.id === op.listId && l.link)); return state;
@@ -469,7 +541,7 @@ export function applyOp(state, op, now = Date.now()) {
     case 'award_clear': {
       const target = list();
       if (target.fresh === false || !target.tasks.length || target.tasks.some(t => !t.done)) return state;
-      state.stats = { cleared: clearedOf(state) + 1 };
+      state.stats = { ...cleanStats(state), cleared: clearedOf(state) + 1 };
       target.fresh = false;
       return state;
     }
@@ -480,6 +552,7 @@ export function applyOp(state, op, now = Date.now()) {
         if (state.lists.length >= LIMITS.lists) throw Error(`This prototype supports ${LIMITS.lists} lists.`);
         if (state.lists.some(l => l.id === item.id)) continue;                                  // already applied
         const copy = newList(item.name.trim(), item.color, hasId(state, item.id) ? id() : item.id);
+        if (item.icon) copy.icon = item.icon;
         state.lists.push(copy);
         for (const task of item.tasks) {
           copy.tasks.push(revive(state, task));

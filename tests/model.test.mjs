@@ -338,3 +338,56 @@ test('a document from the previous version passes through untouched, and new fea
   applyOp(doc, { type: 'resolve_proposal', proposalId: 'p1', accept: false });
   assert.equal(JSON.stringify(doc), before);
 });
+
+// ---- round 5: twelve colours, list icons, due dates, the daily streak ----
+import { COLORS, okIcon, cleanDue, streakOf, localDay, daysOf, DAYS_KEPT } from '../dist/model.js';
+test('twelve colours; an optional one-emoji icon per list', () => {
+  assert.equal(COLORS.length, 12);
+  const s = initial();
+  applyOp(s, { type: 'add_list', id: 'l-new', name: 'Garden', color: 'mint', icon: '🌱' });
+  const l = s.lists.find(x => x.id === 'l-new');
+  assert.equal(l.color, 'mint'); assert.equal(l.icon, '🌱');
+  applyOp(s, { type: 'update_list', listId: 'l-new', icon: '✈️' }); assert.equal(l.icon, '✈️');
+  applyOp(s, { type: 'update_list', listId: 'l-new', icon: '' }); assert.equal('icon' in l, false);
+  for (const bad of ['ab', '🌱🌱', ' ', '<b>', 'x'.repeat(20)]) assert.equal(okIcon(bad), false, bad);
+  for (const good of ['🌱', '✈️', '❤️', '🏃', '🇪🇸', '👩‍💻']) assert.equal(okIcon(good), true, good);
+  assert.throws(() => applyOp(s, { type: 'update_list', listId: 'l-new', icon: 'nope' }));
+  applyOp(s, { type: 'add_list', id: 'l-x', name: 'X', color: 'chartreuse' });
+  assert.equal(s.lists.find(x => x.id === 'l-x').color, 'lavender', 'an unknown colour falls back, as before');
+  assert.deepEqual(validate(JSON.parse(JSON.stringify(s))), s);
+});
+test('due dates: set, change, clear; only real dates and times; a reminder needs a time', () => {
+  const s = initial(), l = s.lists[0];
+  applyOp(s, { type: 'add_item', listId: l.id, id: 't1', text: 'Sample' });
+  const t = l.tasks[0];
+  applyOp(s, { type: 'set_due', listId: l.id, itemId: 't1', due: { date: '2030-02-28' } });
+  assert.deepEqual(t.due, { date: '2030-02-28' });
+  applyOp(s, { type: 'set_due', listId: l.id, itemId: 't1', due: { date: '2030-03-01', time: '09:30', at: 1_900_000_000_000, remind: true } });
+  assert.deepEqual(t.due, { date: '2030-03-01', time: '09:30', at: 1_900_000_000_000, remind: true });
+  assert.deepEqual(cleanDue({ date: '2030-03-01', remind: true }), { date: '2030-03-01' }, 'no time, no reminder');
+  for (const bad of [{ date: '2030-13-01' }, { date: '30-01-01' }, { date: '2030-01-01', time: '25:00' }, 'tomorrow', null]) assert.equal(cleanDue(bad), null);
+  assert.throws(() => applyOp(s, { type: 'set_due', listId: l.id, itemId: 't1', due: { date: 'soon' } }), /not valid/);
+  applyOp(s, { type: 'set_due', listId: l.id, itemId: 't1', due: null });
+  assert.equal('due' in t, false);
+  assert.deepEqual(validate(JSON.parse(JSON.stringify(s))), s);
+});
+test('streak: days with at least one done in a row, ending today or yesterday; kept short', () => {
+  const s = initial();
+  const day = n => localDay(new Date(2030, 0, 10 + n));
+  for (const n of [0, 1, 2, 2]) applyOp(s, { type: 'count_done', day: day(n) });
+  assert.equal(daysOf(s)[day(2)], 2);
+  assert.equal(streakOf(s, day(2)), 3);
+  assert.equal(streakOf(s, day(3)), 3, 'still alive the next day');
+  assert.equal(streakOf(s, day(4)), 0, 'a whole day missed');
+  applyOp(s, { type: 'count_done', day: day(2), undo: true }); applyOp(s, { type: 'count_done', day: day(2), undo: true }); applyOp(s, { type: 'count_done', day: day(2), undo: true });
+  assert.equal(daysOf(s)[day(2)] ?? 0, 0, 'never below zero');
+  for (let n = 0; n < 40; n++) applyOp(s, { type: 'count_done', day: day(n) });
+  assert.ok(Object.keys(daysOf(s)).length <= DAYS_KEPT);
+  assert.throws(() => applyOp(s, { type: 'count_done', day: 'today' }));
+  assert.deepEqual(validate(JSON.parse(JSON.stringify(s))), s);
+});
+test('documents from before this version load unchanged', () => {
+  const old = sample();
+  const before = JSON.stringify(old);
+  assert.equal(JSON.stringify(validate(JSON.parse(before))), before);
+});

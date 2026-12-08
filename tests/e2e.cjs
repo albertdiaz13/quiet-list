@@ -25,6 +25,7 @@ const CUE_RECORDER = () => {
 };
 const cues = page => page.evaluate(() => window.__cues.splice(0));
 let base;
+let e2e = null;            // the test server's database, app and the pushes it sent (reminders scenario)
 const openTexts = page => page.$$eval('#open .row .t, #open .row .edit-text', nodes => nodes.map(n => n.value ?? n.textContent));
 const center = async (page, selector) => {
   const box = await page.locator(selector).first().boundingBox();
@@ -804,7 +805,7 @@ const pagingAndSound = async page => {
   assert.equal(await page.getAttribute('html', 'data-audio'), 'idle');
   assert.deepEqual(await cues(page), []);
   const start = await openTexts(page);
-  const blank = async () => { const box = await page.locator('#open').boundingBox(); return { x: 195, y: box.y + box.height + 70 }; };   // empty space under the tasks
+  const blank = async () => { const box = await page.locator('#done-wrap').boundingBox(); return { x: 195, y: Math.min(box.y + box.height + 40, page.viewportSize().height - 30) }; };   // empty space under the tasks
 
   // 1. swipe left on empty space: next list slides in
   let from = await blank();
@@ -1108,7 +1109,7 @@ const spreadToInsertTask = async page => {
 
 const listsScreenCreation = async page => {
   await page.tap('#back'); await page.waitForTimeout(500);
-  const make = async name => { await page.keyboard.type(name); await page.keyboard.press('Enter'); await page.waitForTimeout(500); assert.equal(await title(page), name); await page.tap('#back-top'); await page.waitForTimeout(500); };   // typing: the dock is tucked away, the header carries the way back
+  const make = async name => { await page.keyboard.type(name); await page.keyboard.press('Enter'); await page.waitForTimeout(500); assert.equal(await title(page), name); await page.tap('#back'); await page.waitForTimeout(500); };   // typing: the dock is tucked away, the header carries the way back
   // pull down: a new list at the top
   const first = await center(page, '#lists .tile-row:nth-child(1) .tile-open');
   await finger(page, [first, { x: first.x + 8, y: first.y + 190 }]);
@@ -1428,7 +1429,7 @@ const colourPreview = async page => {
   assert.deepEqual([await page.textContent('#preview-name'), await page.textContent('#preview-count')], ['New list', 'Empty']);
   await page.keyboard.type('Gaming');
   assert.equal(await page.textContent('#preview-name'), 'Gaming', 'the name is previewed as it is typed');
-  const look = sel => page.evaluate(s => { const t = document.querySelector(s); const c = getComputedStyle(t); return { bg: getComputedStyle(t.querySelector('.tile-open'), '::before').backgroundImage, card: c.backgroundColor, color: c.color, radius: c.borderRadius, name: getComputedStyle(t.querySelector('.tile-name')).font }; }, sel);   // the list's colour lives in the dot beside its name
+  const look = sel => page.evaluate(s => { const t = document.querySelector(s); const c = getComputedStyle(t); return { bg: c.backgroundImage, border: c.borderColor, color: c.color, radius: c.borderRadius, name: getComputedStyle(t.querySelector('.tile-name')).font }; }, sel);   // the list's colour washes the whole card
   const seen = new Set();
   for (const [colour, gem, hue] of [['sky', 'Sapphire', '258'], ['rose', 'Ruby', '12'], ['sage', 'Emerald', '158'], ['teal', 'Lagoon', '200']]) {
     await page.check('#color-' + colour, { force: true }); await page.waitForTimeout(350);
@@ -1441,7 +1442,7 @@ const colourPreview = async page => {
   const preview = await look('#list-preview .tile');
   await page.tap('#list-save'); await page.waitForTimeout(600);
   assert.equal(await title(page), 'Gaming');
-  await page.tap('#back-top'); await page.waitForTimeout(700);
+  await page.tap('#back'); await page.waitForTimeout(700);
   const made = await look('#lists .tile-row:last-child .tile');
   assert.deepEqual(made, preview, 'the saved card is painted exactly like its preview');
   // editing: the preview shows the real count; picking a colour and cancelling changes nothing
@@ -1825,24 +1826,24 @@ const topEdgeSwipe = async page => {
 
 // While the keyboard is up the dock steps aside; the way back to all lists must still be one tap away.
 const wayBackWhileTyping = async page => {
+  // the back button lives in the top bar, so the keyboard never hides it
   assert.equal(await page.isVisible('#back'), true);
-  assert.equal(await page.isVisible('#back-top'), false, 'not shown when the dock is there');
+  assert.equal(await page.locator('#back-top').count(), 0, 'no second back button any more');
   await page.tap('#fab'); await page.waitForTimeout(350);
   assert.equal(await page.evaluate(() => document.activeElement.id), 'thought');
-  assert.equal(await page.isVisible('#back'), false, 'the dock is out of the way of the keyboard');
-  assert.equal(await page.isVisible('#back-top'), true);
-  const target = await box(page, '#back-top');
+  assert.equal(await page.isVisible('#back'), true, 'still there while typing');
+  const target = await box(page, '#back');
   assert.ok(target.width >= 44 && target.height >= 44, 'a full-size touch target');
+  assert.ok(target.top >= 0 && target.bottom <= 120, 'top of the screen, clear of the keyboard');
   await page.keyboard.type('half a thought');
-  await page.tap('#back-top'); await page.waitForTimeout(600);
+  await page.tap('#back'); await page.waitForTimeout(600);
   assert.equal(await page.getAttribute('#app', 'data-view'), 'home');
   assert.notEqual(await page.evaluate(() => document.activeElement.id), 'thought', 'the keyboard is let go');
   // and the same from a step field
   await page.tap('#lists .tile-row:nth-child(1) .tile-open'); await page.waitForTimeout(500);
-  assert.equal(await page.isVisible('#back'), true, 'the dock is back');
   await page.focus('#open .row:nth-child(1) button.text'); await page.keyboard.press('s'); await page.waitForTimeout(350);
-  assert.equal(await page.isVisible('#back-top'), true);
-  await page.tap('#back-top'); await page.waitForTimeout(600);
+  assert.equal(await page.isVisible('#back'), true);
+  await page.tap('#back'); await page.waitForTimeout(600);
   assert.equal(await page.getAttribute('#app', 'data-view'), 'home');
 };
 
@@ -2092,14 +2093,301 @@ const existingDataFlow = async page => {
   const after = await stored(page);
   const expected = JSON.parse(before);
   const t = expected.lists[0].tasks[0]; t.done = true; t.rev += 1;
+  const today = await page.evaluate(() => { const x = new Date(); return `${x.getFullYear()}-${String(x.getMonth() + 1).padStart(2, '0')}-${String(x.getDate()).padStart(2, '0')}`; });
+  expected.stats = { ...expected.stats, days: { [today]: 1 } };            // the one tick also counts toward today's streak
   const sorted = doc => ({ ...doc, lists: doc.lists.map(l => ({ ...l, tasks: [...l.tasks].sort((a, b) => a.id.localeCompare(b.id)) })) });
   assert.deepEqual(sorted(after), sorted(expected), 'everything else is exactly as it was');
   await layoutChecks(page);
 };
 
+/* ---------- round 5: top bar, card styles, colours and icons, due dates, streak, edge paging, pull home ---------- */
+const pick = (page, id) => page.evaluate(id => { const n = document.getElementById(id); n.checked = true; n.dispatchEvent(new Event('change', { bubbles: true })); }, id);
+const topBar = async page => {
+  // nothing is drawn over the rows: the header ends where the list starts, and the last row is reachable
+  const wideScreen = page.viewportSize().width >= 900;
+  for (let i = 0; i < 6; i++) { await (wideScreen ? page.click('#thought') : page.tap('#fab')); await page.keyboard.type('Sample filler ' + i); await page.keyboard.press('Enter'); await page.waitForTimeout(200); }
+  await page.evaluate(() => document.activeElement.blur());
+  await page.evaluate(() => { const s = document.getElementById('scroller'); s.scrollTop = s.scrollHeight; }); await page.waitForTimeout(400);
+  const geo = await page.evaluate(() => {
+    const bar = document.getElementById('list-bar').getBoundingClientRect(), scroller = document.getElementById('scroller').getBoundingClientRect();
+    const rows = [...document.querySelectorAll('#open .row, #done-wrap')].filter(n => n.getClientRects().length);
+    const last = rows[rows.length - 1].getBoundingClientRect();
+    const covered = rows.filter(n => { const r = n.getBoundingClientRect(); if (r.bottom < scroller.top || r.top > innerHeight) return false;
+      const y = Math.min(Math.max(r.top + r.height / 2, scroller.top + 2), innerHeight - 2), top = document.elementFromPoint(r.left + r.width / 2, y);
+      return top && !n.contains(top); }).length;
+    return { barBottom: bar.bottom, scrollerTop: scroller.top, lastBottom: last.bottom, height: innerHeight, covered, docks: document.querySelectorAll('.dock').length,
+      inBar: ['back', 'pick', 'focus-open', 'list-more', 'fab'].every(id => document.getElementById('list-bar').contains(document.getElementById(id))) };
+  });
+  assert.ok(geo.barBottom <= geo.scrollerTop + 1, 'the header sits above the rows, not over them');
+  assert.ok(geo.lastBottom <= geo.height, 'the last row scrolls fully into view');
+  assert.equal(geo.covered, 0, 'no visible row has anything drawn over its middle');
+  assert.equal(geo.inBar, true, 'every list action is in the top bar');
+  if (!wideScreen) {
+    // the title has its own line under the actions, so a long name never fights the buttons
+    const t = await page.evaluate(() => { const a = document.getElementById('fab').getBoundingClientRect(), t = document.getElementById('title').getBoundingClientRect(); return { fabBottom: a.bottom, titleTop: t.top }; });
+    assert.ok(t.titleTop >= t.fabBottom - 2);
+    await page.tap('#back'); await page.waitForTimeout(500);
+    const home = await page.evaluate(() => ['home-search', 'open-trophies', 'open-settings', 'home-add'].every(id => document.querySelector('#home .bar').contains(document.getElementById(id))));
+    assert.equal(home, true, 'Home actions are in its top bar');
+  }
+  await layoutChecks(page);
+};
+
+const cardStyles = async page => {
+  const worst = {};
+  const note = (key, list) => { for (const t of list) if (t.worst < (worst[key]?.worst ?? 99)) worst[key] = { worst: t.worst, where: key + ' ' + t.name }; };
+  await page.tap('#open .row:nth-child(1) .check input'); await page.waitForTimeout(700);      // a done row too
+  await page.tap('#done-toggle'); await page.waitForTimeout(300);
+  for (const style of ['candy', 'ocean', 'sunset', 'mint', 'neon', 'paper', 'list']) {
+    for (const theme of ['jewel', 'noir', 'neon', 'aurora', 'sunset', 'light']) {
+      for (const [surface, glass] of [['solid', 0], ['glass', 100]]) {
+        await page.evaluate(([style, theme, surface, glass]) => {
+          const ui = JSON.parse(localStorage.getItem('quiet-list-ui') || '{}');
+          localStorage.setItem('quiet-list-ui', JSON.stringify({ ...ui, cards: style, theme, surface, glass }));
+        }, [style, theme, surface, glass]);
+        await page.evaluate(() => { document.getElementById('cards-choice'); });
+        await setSurface(page, surface, glass || 55, theme);
+        await pick(page, 'cards-' + style);
+        await page.waitForTimeout(80);
+        assert.equal(await page.getAttribute('html', 'data-cards'), style);
+        const key = `${style}/${theme}/${surface}`;
+        note(key, await renderedContrast(page, '#open .row .t, #done .row .t, #open .steps-chip, #open .due-chip'));
+      }
+    }
+  }
+  const failing = Object.values(worst).filter(w => w.worst < 4.5);
+  assert.deepEqual(failing, [], 'every card style keeps 4.5:1 text on every theme and surface');
+  const low = Object.values(worst).sort((a, b) => a.worst - b.worst)[0];
+  results.push(['  ', `card styles, lowest text: ${low.where} ${low.worst.toFixed(2)}`]);
+  // a style paints cards whatever the list colour, and is remembered
+  await pick(page, 'cards-candy');
+  const bg = () => page.evaluate(() => getComputedStyle(document.querySelector('#open .card')).backgroundImage);
+  const first = await bg();
+  assert.match(first, /gradient/);
+  await page.evaluate(() => document.getElementById('settings-dialog')?.close?.());
+  await page.reload(); await page.waitForSelector('#open .row'); await page.waitForTimeout(300);
+  assert.equal(await page.getAttribute('html', 'data-cards'), 'candy');
+  await page.tap('#back'); await page.waitForTimeout(400);
+  await page.tap('#lists .tile-row:nth-child(2) .tile-open'); await page.waitForTimeout(500);
+  assert.equal(await bg(), first, 'another list, another colour: the same card style');
+  await layoutChecks(page);
+};
+
+const coloursAndIcons = async page => {
+  await page.tap('#back'); await page.waitForTimeout(400);
+  await page.tap('#home-add'); await page.waitForTimeout(450);
+  assert.equal(await page.locator('#swatches input').count(), 12);
+  const names = await page.$$eval('#swatches input', n => n.map(x => x.getAttribute('aria-label')));
+  for (const gem of ['Coral', 'Citrine', 'Peridot', 'Jade', 'Tanzanite', 'Tourmaline']) assert.ok(names.includes(gem), gem);
+  const rows = await page.$$eval('#swatches .swatch', n => new Set(n.map(x => Math.round(x.getBoundingClientRect().top))).size);
+  assert.equal(rows, 2, 'two rows of six');
+  await page.keyboard.type('Garden sample');
+  await page.check('#color-plum', { force: true });
+  await page.check('#icons input[value="🌱"]', { force: true });
+  assert.equal(await page.textContent('#colour-name'), 'Tourmaline');
+  assert.equal(await page.textContent('#preview-mark .mark-icon'), '🌱', 'the preview shows the icon');
+  const sideways = await page.$eval('#list-dialog .sheet-body', n => n.scrollWidth - n.clientWidth);
+  assert.ok(sideways <= 1, `the icon row scrolls on its own, the sheet never sideways (${sideways}px)`);
+  await page.tap('#list-save'); await page.waitForTimeout(700);
+  assert.equal(await page.getAttribute('#title', 'data-icon'), '🌱');
+  await page.tap('#back'); await page.waitForTimeout(500);
+  const tile = page.locator('#lists .tile-row', { hasText: 'Garden sample' });
+  assert.equal(await tile.locator('.mark-icon').textContent(), '🌱');
+  // change the icon, then remove it
+  await tile.locator('.tile-open').tap(); await page.waitForTimeout(500);
+  await page.tap('#list-more'); await page.waitForTimeout(400);
+  assert.equal(await page.isChecked('#icons input[value="🌱"]'), true);
+  await page.check('#icons input[value=""]', { force: true });
+  await page.tap('#list-save'); await page.waitForTimeout(500);
+  assert.equal(await page.getAttribute('#title', 'data-icon'), '');
+  const saved = await page.evaluate(() => JSON.parse(localStorage.getItem('quiet-list-v1')).lists.find(l => l.name === 'Garden sample'));
+  assert.equal(saved.color, 'plum'); assert.equal('icon' in saved, false);
+  // tiles: coloured, with a progress ring
+  await page.tap('#back'); await page.waitForTimeout(500);
+  assert.ok(await page.locator('#lists .tile-mark .ring').count() >= 4);
+  assert.match(await page.evaluate(() => getComputedStyle(document.querySelector('#lists .tile')).backgroundImage), /gradient/, 'list cards carry their colour');
+  await layoutChecks(page);
+};
+
+const dueDates = async page => {
+  const wideScreen = page.viewportSize().width >= 900;
+  const tapIt = sel => (wideScreen ? page.click(sel) : page.tap(sel));
+  const home = async () => { if (!wideScreen) { await page.tap('#back'); await page.waitForTimeout(500); } };
+  const row = n => `#open .row:nth-child(${n})`;
+  const setDue = async (n, day) => { await tapIt(row(n) + ' button.text'); await page.waitForTimeout(250); await tapIt(row(n) + ' .tool-due'); await page.waitForTimeout(400); await tapIt(`#due-quick [data-day="${day}"]`); await page.waitForTimeout(500); };
+  await setDue(1, 'tomorrow');
+  assert.equal(await page.textContent(row(1) + ' .due-chip'), 'Tomorrow');
+  assert.equal(await page.getAttribute(row(1) + ' .due-chip', 'data-when'), 'later');
+  await setDue(2, 'today');
+  assert.equal(await page.getAttribute(row(2) + ' .due-chip', 'data-when'), 'today');
+  // a date in the past, with a time: overdue
+  await tapIt(row(3) + ' button.text'); await page.waitForTimeout(250); await tapIt(row(3) + ' .tool-due'); await page.waitForTimeout(400);
+  await page.fill('#due-date', '2020-05-04'); await page.fill('#due-time', '08:15');
+  assert.equal(await page.getAttribute('#due-remind', 'aria-checked'), 'true', 'a time turns "Remind me" on');
+  await tapIt('#due-save'); await page.waitForTimeout(500);
+  assert.equal(await page.getAttribute(row(3) + ' .due-chip', 'data-when'), 'late');
+  const stored = await page.evaluate(() => JSON.parse(localStorage.getItem('quiet-list-v1')).lists[0].tasks.filter(t => t.due).map(t => t.due));
+  assert.equal(stored.length, 3);
+  assert.ok(stored.some(d => d.date === '2020-05-04' && d.time === '08:15' && d.remind === true && typeof d.at === 'number'));
+  // the Lists screen counts them, and opens the agenda
+  await home();
+  assert.equal(await page.textContent('#due-open'), '1 due today · 1 overdue');
+  await tapIt('#due-open'); await page.waitForTimeout(500);
+  assert.deepEqual(await page.$$eval('#agenda-body h3', n => n.map(x => x.textContent)), ['Overdue', 'Today', 'Next 7 days']);
+  await tapIt('#agenda-body .agenda-group[data-when="late"] .agenda-item'); await page.waitForTimeout(800);
+  assert.equal(await page.getAttribute('#app', 'data-view'), 'list');
+  // tapping the chip reopens the sheet; Remove clears the date
+  await tapIt(row(3) + ' .due-chip'); await page.waitForTimeout(400);
+  assert.equal(await page.inputValue('#due-date'), '2020-05-04');
+  await tapIt('#due-clear'); await page.waitForTimeout(500);
+  assert.equal(await page.locator(row(3) + ' .due-chip').count(), 0);
+  // finishing a dated task: it stops counting as due
+  await tapIt(row(2) + ' .check input'); await page.waitForTimeout(900);
+  await home();
+  assert.equal(await page.locator('#due-open').count(), 0, 'nothing due or overdue now');
+  await layoutChecks(page);
+};
+
+const streakAndCombo = async page => {
+  const tick = () => page.locator('#open > .row:not(.row-ghost):not(.completing) .check input').first().tap();
+  await page.tap('#back'); await page.waitForTimeout(400);
+  assert.equal(await page.textContent('#pulse .pulse-chip.done'), '0 done today');
+  assert.equal(await page.locator('#pulse .streak').count(), 0);
+  await page.tap('#lists .tile-row:nth-child(1) .tile-open'); await page.waitForTimeout(500);
+  await tick(); await page.waitForTimeout(250);
+  await tick(); await page.waitForTimeout(250);
+  assert.ok(await page.locator('#open .card.wave').count() > 0, 'a quick second tick sends a wave down the list');
+  await page.waitForTimeout(900);
+  await page.tap('#back'); await page.waitForTimeout(500);
+  assert.equal(await page.textContent('#pulse .pulse-chip.done'), '2 done today');
+  assert.equal(await page.textContent('#pulse .streak'), '1-day streak');
+  // two earlier days make a three-day streak, celebrated on the next tick
+  await page.evaluate(() => {
+    const doc = JSON.parse(localStorage.getItem('quiet-list-v1'));
+    const d = n => { const x = new Date(); x.setDate(x.getDate() - n); return `${x.getFullYear()}-${String(x.getMonth() + 1).padStart(2, '0')}-${String(x.getDate()).padStart(2, '0')}`; };
+    doc.stats = { ...doc.stats, days: { [d(2)]: 1, [d(1)]: 3 } };
+    localStorage.setItem('quiet-list-v1', JSON.stringify(doc));
+  });
+  await page.reload(); await page.waitForSelector('#lists .tile-row'); await page.waitForTimeout(400);
+  if (await page.getAttribute('#app', 'data-view') === 'home') { await page.tap('#lists .tile-row:nth-child(1) .tile-open'); await page.waitForTimeout(500); }
+  await tick(); await page.waitForTimeout(1200);
+  assert.equal(await page.textContent('#banner-title'), '3-day streak');
+  assert.ok((await cues(page)).includes('streak'), 'the milestone has its own cue');
+  await page.tap('#back'); await page.waitForTimeout(400);
+  assert.equal(await page.getAttribute('#pulse .streak', 'data-hot'), '1', 'three days and up: the flame warms');
+};
+
+const edgePaging = async page => {
+  const title = () => page.textContent('#title');
+  const first = await title();
+  const row = await center(page, '#open .row:nth-child(2) .text');
+  const width = page.viewportSize().width;
+  // from the right-hand strip, over a task: the next list
+  await finger(page, [{ x: width - 40, y: row.y }, { x: 60, y: row.y + 6 }]);
+  const second = await title();
+  assert.notEqual(second, first, 'a swipe from the edge strip switches lists even over a task');
+  assert.equal(await page.locator('#open .row[data-swipe]').count(), 0);
+  // from the left-hand strip: back again
+  const row2 = await center(page, '#open .row:nth-child(1) .text');
+  await finger(page, [{ x: 40, y: row2.y }, { x: width - 60, y: row2.y + 6 }]);
+  assert.equal(await title(), first);
+  // the middle still belongs to the task: a swipe right completes it
+  const before = (await openTexts(page)).length;
+  const mid = await center(page, '#open .row:nth-child(1) .text');
+  await finger(page, [{ x: width / 2 - 60, y: mid.y }, { x: width / 2 + 130, y: mid.y + 4 }]);
+  assert.equal(await title(), first, 'still on the same list');
+  assert.equal((await openTexts(page)).length, before - 1, 'the task was completed');
+  // first list: nothing to the left, it springs back
+  const r = await center(page, '#open .row:nth-child(1) .text');
+  await finger(page, [{ x: 40, y: r.y }, { x: width - 60, y: r.y }]);
+  assert.equal(await title(), first);
+  await layoutChecks(page);
+};
+
+const pullHome = async page => {
+  const row = await center(page, '#open .row:nth-child(1) .text');
+  // a short pull still adds
+  await finger(page, [row, { x: row.x, y: row.y + 190 }]);
+  assert.equal(await page.evaluate(() => document.activeElement.id), 'thought');
+  await page.evaluate(() => document.activeElement.blur()); await page.waitForTimeout(300);
+  // pulled further: the hint changes, and letting go goes to all lists
+  const cdp = await page.context().newCDPSession(page);
+  const touch = (type, y) => cdp.send('Input.dispatchTouchEvent', { type, touchPoints: type === 'touchEnd' ? [] : [{ x: row.x, y }] });
+  await touch('touchStart', row.y);
+  for (let y = row.y; y <= row.y + 330; y += 15) { await touch('touchMove', y); await page.waitForTimeout(12); }
+  assert.equal(await page.textContent('#pull-text'), 'Release for all lists');
+  assert.equal(await page.getAttribute('#pull use', 'href'), '#i-lists');
+  // back up a little: adding again
+  for (let y = row.y + 330; y >= row.y + 200; y -= 15) { await touch('touchMove', y); await page.waitForTimeout(12); }
+  assert.equal(await page.textContent('#pull-text'), 'Release to add');
+  for (let y = row.y + 200; y <= row.y + 340; y += 15) { await touch('touchMove', y); await page.waitForTimeout(12); }
+  await touch('touchEnd'); await cdp.detach(); await page.waitForTimeout(900);
+  assert.equal(await page.getAttribute('#app', 'data-view'), 'home');
+  assert.notEqual(await page.evaluate(() => document.activeElement.id), 'thought', 'no keyboard on the way home');
+};
+
+const remindersFlow = async page => {
+  // stands in for the phone: permission granted, a push subscription with real-shaped keys
+  await page.evaluate(async () => {
+    const pair = await crypto.subtle.generateKey({ name: 'ECDH', namedCurve: 'P-256' }, true, ['deriveBits']);
+    const raw = new Uint8Array(await crypto.subtle.exportKey('raw', pair.publicKey));
+    const b64 = b => btoa(String.fromCharCode(...b)).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+    const sub = { endpoint: 'https://push.example.net/e2e-device', toJSON() { return { endpoint: this.endpoint, keys: { p256dh: b64(raw), auth: b64(crypto.getRandomValues(new Uint8Array(16))) } }; }, options: {}, unsubscribe: async () => true };
+    Object.defineProperty(Notification, 'permission', { get: () => window.__perm ?? 'default', configurable: true });
+    Notification.requestPermission = async () => (window.__perm = 'granted');
+    const ready = await navigator.serviceWorker.ready;
+    Object.defineProperty(ready, 'pushManager', { value: { getSubscription: async () => window.__sub ?? null, subscribe: async () => (window.__sub = sub) }, configurable: true });
+  });
+  await page.tap('#back'); await page.waitForTimeout(400);
+  await page.tap('#open-settings'); await page.waitForTimeout(400);
+  assert.match(await page.textContent('#reminders-status'), /Sign in to get reminders/);
+  assert.equal(await page.isVisible('#reminders-on'), false);
+  // signed in: turn reminders on for this device
+  await page.click('#signup-toggle');
+  await page.fill('#login-name', 'reminder-sample'); await page.fill('#login-password', 'correct horse battery staple'); await page.fill('#login-setup', SETUP);
+  await page.click('#login-submit'); await page.waitForSelector('#account-in:not([hidden])'); await page.waitForTimeout(600);
+  await page.evaluate(() => document.getElementById('reminders').scrollIntoView({ block: 'center' }));
+  assert.match(await page.textContent('#reminders-status'), /Off for this device/);
+  await page.tap('#reminders-on'); await page.waitForTimeout(800);
+  assert.match(await page.textContent('#reminders-status'), /On for this device/);
+  const sub = await e2e.db.get("SELECT s.endpoint FROM push_subs s JOIN users u ON u.id = s.user_id WHERE u.username = 'reminder-sample'");
+  assert.equal(sub?.endpoint, 'https://push.example.net/e2e-device', 'the server keeps this device');
+  await page.tap('#reminders-test'); await page.waitForTimeout(600);
+  assert.match(await page.textContent('#settings-status'), /Test sent to 1 device/);
+  assert.equal(e2e.pushed.at(-1)?.url, 'https://push.example.net/e2e-device');
+  await page.evaluate(() => document.getElementById('settings-dialog').close()); await page.waitForTimeout(300);
+  // a task with a time and "Remind me" reaches the server's reminder index, and is sent when it comes due
+  await page.tap('#lists .tile-row:nth-child(1) .tile-open'); await page.waitForTimeout(500);
+  await page.fill('#thought', 'Sample reminder task'); await page.keyboard.press('Enter'); await page.waitForTimeout(300);
+  await page.evaluate(() => document.activeElement.blur());
+  await page.tap('#open .row:nth-child(1) button.text'); await page.waitForTimeout(250);
+  await page.tap('#open .row:nth-child(1) .tool-due'); await page.waitForTimeout(400);
+  const soon = await page.evaluate(() => { const d = new Date(Date.now() + 3 * 3600_000); const p = n => String(n).padStart(2, '0'); return { date: `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}`, time: `${p(d.getHours())}:${p(d.getMinutes())}` }; });
+  await page.fill('#due-date', soon.date); await page.fill('#due-time', soon.time);
+  assert.match(await page.textContent('#due-remind-note'), /notification at that time/);
+  await page.tap('#due-save'); await page.waitForTimeout(400);
+  let row = null;
+  for (let i = 0; i < 30 && !row; i++) { await page.waitForTimeout(300); row = await e2e.db.get("SELECT r.at FROM reminders r JOIN users u ON u.id = r.user_id WHERE u.username = 'reminder-sample' AND r.sent = 0"); }
+  assert.ok(row, 'synced to the server as a reminder');
+  const before = e2e.pushed.length;
+  assert.deepEqual(await e2e.app.runReminders(row.at + 1000), { sent: 1 });
+  assert.equal(e2e.pushed.length, before + 1);
+  assert.equal(e2e.pushed.at(-1).headers['content-encoding'], 'aes128gcm');
+  // signing out forgets this device
+  await page.tap('#back'); await page.waitForTimeout(400);
+  await page.tap('#open-settings'); await page.waitForTimeout(400);
+  await page.click('#logout'); await page.waitForTimeout(800);
+  assert.equal(await e2e.db.get("SELECT 1 AS x FROM push_subs WHERE endpoint = 'https://push.example.net/e2e-device'"), null);
+};
+
 (async () => {
   const { startServer } = await import('../server/node.js');
-  const running = await startServer({ port: 0, setupCode: SETUP, passwordIterations: 1000 });
+  const pair = await crypto.subtle.generateKey({ name: 'ECDSA', namedCurve: 'P-256' }, true, ['sign']);
+  const vapid = { publicKey: Buffer.from(await crypto.subtle.exportKey('raw', pair.publicKey)).toString('base64url'), privateKey: (await crypto.subtle.exportKey('jwk', pair.privateKey)).d, subject: 'https://lists.example' };
+  const pushed = [];
+  const running = await startServer({ port: 0, setupCode: SETUP, passwordIterations: 1000, vapid, remindEvery: 0,
+    pushFetch: async (url, init) => { pushed.push({ url, headers: init.headers }); return new Response(null, { status: 201 }); } });
+  e2e = { db: running.db, app: running.app, pushed };
   base = running.url.replace('127.0.0.1', 'localhost');     // localhost is a secure context, so the offline worker runs
   await new Promise(resolve => previewServer.listen(0, '127.0.0.1', resolve));
   previewBase = `http://127.0.0.1:${previewServer.address().port}/`;
@@ -2145,6 +2433,16 @@ const existingDataFlow = async page => {
   await run('Reward previews: locked, labelled, nothing earned (phone)', devices['Pixel 7'], rewardPreviews());
   await run('Reward previews with Reduce Motion (desktop)', calmDesktop, rewardPreviews(true));
   await run('Home-screen shortcuts: add to Brain dump, open pinned list', devices['Pixel 7'], shortcuts);
+  await run('Top bar: actions top right, nothing over the rows (phone)', devices['iPhone 13'], topBar);
+  await run('Top bar (desktop)', desktop, topBar);
+  await run('Task card styles: seven looks, every theme and surface keeps contrast', { ...devices['iPhone 13'], viewport: { width: 390, height: 700 } }, cardStyles);
+  await run('Twelve colours, list icons, coloured tiles with progress rings', devices['Pixel 7'], coloursAndIcons);
+  await run('Due dates: quick picks, time, overdue, agenda, remove, done', devices['iPhone 13'], dueDates);
+  await run('Due dates (desktop)', desktop, dueDates);
+  await run('Streak: done today, streak chip, milestone banner, combo wave', devices['iPhone 13'], streakAndCombo);
+  await run('Edge strips page lists over tasks; the middle keeps task swipes', devices['iPhone 13'], edgePaging);
+  await run('Pull further to go back to all lists; back up to add', devices['iPhone 13'], pullHome);
+  await run('Reminders: signed-out note, turn on, test, due reminder sent, sign-out forgets the device', devices['Pixel 7'], remindersFlow);
   await run('Existing data: 21 lists, 205 tasks, old shape (phone)', { ...devices['iPhone 13'], fixture: existingData() }, existingDataFlow);
   await run('Existing data: 21 lists, 205 tasks, old shape (desktop)', { ...desktop, fixture: existingData() }, existingDataFlow);
   if (!process.env.ONLY || /account|sync/i.test(process.env.ONLY)) await accountFlows();

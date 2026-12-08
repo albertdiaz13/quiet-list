@@ -554,3 +554,23 @@ test('an account stored before this version loads byte-for-byte, syncs, and keep
   assert.equal(lists.length, 21);
   assert.deepEqual(lists.map(l => l.name), old.lists.map(l => l.name));
 });
+
+test('assistant: due dates in get_list, add_task and edit_task; bad dates refused', async () => {
+  const owner = await account('due-owner');
+  const { tokens } = await connect(owner);
+  const token = tokens.access_token;
+  const list = await firstList(owner);
+  const added = JSON.parse((await tool(token, 'add_task', { list_id: list.id, text: 'Renew the sample pass', due_date: '2031-04-05' })).content[0].text).added;
+  assert.deepEqual(added.due, { date: '2031-04-05' });
+  const bad = await tool(token, 'add_task', { list_id: list.id, text: 'Never added', due_date: '2031-02-30x' });
+  assert.equal(bad.isError, true);
+  const listed = JSON.parse((await tool(token, 'get_list', { list_id: list.id })).content[0].text);
+  assert.equal(listed.tasks.some(t => t.text === 'Never added'), false, 'a refused date adds nothing');
+  assert.deepEqual(listed.tasks.find(t => t.id === added.id).due, { date: '2031-04-05' });
+  const moved = JSON.parse((await tool(token, 'edit_task', { list_id: list.id, task_id: added.id, due_date: '2031-04-06' })).content[0].text).updated;
+  assert.deepEqual(moved.due, { date: '2031-04-06' });
+  assert.equal(moved.text, 'Renew the sample pass');
+  const cleared = JSON.parse((await tool(token, 'edit_task', { list_id: list.id, task_id: added.id, due_date: '' })).content[0].text).updated;
+  assert.equal('due' in cleared, false);
+  assert.equal((await tool(token, 'edit_task', { list_id: list.id, task_id: added.id })).isError, true, 'nothing to change');
+});

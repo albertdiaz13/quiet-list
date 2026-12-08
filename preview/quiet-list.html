@@ -2,8 +2,8 @@
 <meta name="claude:viewport-fit-sides" content="cover">
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,500..800&display=swap">
 <style>
-/* Layout: one screen, two panes. Phones show one pane at a time, with every action in a dock at the
-   bottom, under the thumb; wide screens show the lists as a sidebar.
+/* Layout: one screen, two panes. Phones show one pane at a time, with every action in the top bar,
+   right of the title; wide screens show the lists as a sidebar.
    Look: quiet surfaces, with the words on them carrying the weight. A list's colour appears only as
    small marks: its dot, the tick ring, the one primary button, the focus ring.
    Surfaces are solid, or frosted glass with an adjustable transparency (Settings). Text and controls
@@ -35,6 +35,8 @@
   --lift: inset 0 1px 0 var(--shine), 0 22px 44px -12px oklch(0 0 0 / 0.7);
   --scrim: oklch(0.08 0.015 290 / 0.62);
   --grain: 0.05;
+  --wash-a: 0.5;                    /* how strongly a list's colour fills its card on the Lists screen */
+  --rim-a: 0.5;
 
   /* Surfaces. Solid: every alpha is 1 and nothing is blurred. Frosted glass (below) lowers the
      alphas by the chosen amount, never past a floor that keeps words readable on their own. */
@@ -59,7 +61,6 @@
   --vv-bottom: 0px;                 /* height hidden by the on-screen keyboard, from script */
   --vv-h: 100dvh;                   /* visible height and offset, kept current from script (keyboard aware) */
   --vv-top: 0px;
-  --dock-h: 64px;
   color-scheme: dark;
 }
 :root[data-surface="glass"] {
@@ -92,6 +93,7 @@
   --lift: inset 0 1px 0 var(--shine), 0 22px 40px -14px oklch(0.3 0.06 290 / 0.45);
   --scrim: oklch(0.25 0.03 290 / 0.4);
   --grain: 0.03;
+  --wash-a: 0.2; --rim-a: 0.35; --ambient: 0.7;
   color-scheme: light;
 }
 :root[data-theme="light"][data-surface="glass"] { --glow-strength: 0.9; }
@@ -110,7 +112,7 @@
   --bg-lc: 0.075 0.01; --glow-lc: 0.55 0.24; --surface-lc: 0.15 0.022; --surface-hi-lc: 0.175 0.026; --surface-lo-lc: 0.13 0.02;
   --sunk-lc: 0.11 0.016; --line-lc: 0.6 0.18; --ink-lc: 0.985 0.006; --muted-lc: 0.83 0.04;
   --accent-lc: 0.88 0.2; --on-accent-lc: 0.14 0.04; --tile-lc: 0.46 0.24; --tile2-lc: 0.4 0.22;
-  --edge-lc: 0.82 0.2; --edge-a: 0.42; --glow-strength: 0.42; --grain: 0.03;
+  --edge-lc: 0.82 0.2; --edge-a: 0.42; --glow-strength: 0.42; --grain: 0.03; --wash-a: 0.42; --rim-a: 0.85;
 }
 :root[data-theme="aurora"] {          /* Aurora: night sky with green and violet light */
   --bg-lc: 0.16 0.03; --glow-lc: 0.5 0.14; --surface-lc: 0.255 0.03; --surface-hi-lc: 0.285 0.033; --surface-lo-lc: 0.23 0.028;
@@ -125,6 +127,7 @@
   --shadow: inset 0 1px 0 var(--shine), 0 6px 16px -12px oklch(0.35 0.1 20 / 0.4);
   --lift: inset 0 1px 0 var(--shine), 0 22px 40px -14px oklch(0.35 0.1 20 / 0.5);
   --scrim: oklch(0.28 0.05 20 / 0.42); --grain: 0.035;
+  --wash-a: 0.2; --rim-a: 0.35;
   color-scheme: light;
 }
 /* Colours are composed where the hue is known: the root, and anything with its own hue. */
@@ -197,6 +200,7 @@ input, textarea { caret-color: var(--accent); }
 button, input, textarea { font: inherit; color: inherit; }
 button { cursor: pointer; border: 0; background: none; padding: 0; touch-action: manipulation; }
 h1, h2, h3, p, ol, ul, dl, dd, fieldset { margin: 0; padding: 0; border: 0; }
+fieldset { min-width: 0; }   /* fieldsets default to min-content width; the icon row would widen the sheet */
 ol, ul { list-style: none; }
 [hidden] { display: none !important; }
 svg { width: 24px; height: 24px; flex: none; display: block; }
@@ -235,12 +239,12 @@ kbd { font: 600 0.8em var(--font-body); padding: 1px 6px; border-radius: 6px; ba
 .pane.nav-drag { transition: none !important; }
 .pane.nav-settle { transition: transform 0.32s var(--ease-out), --far 0.32s var(--ease-out) !important; }
 .bar {
-  display: flex; align-items: center; gap: 4px; min-height: calc(60px + var(--sat));
-  padding: calc(12px + var(--sat)) max(16px, env(safe-area-inset-right, 0px)) 2px max(16px, env(safe-area-inset-left, 0px));
+  display: flex; min-height: calc(60px + var(--sat));
+  padding: calc(6px + var(--sat)) max(10px, env(safe-area-inset-right, 0px)) 2px max(16px, env(safe-area-inset-left, 0px));
 }
 .scroll {
   flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior-y: contain; position: relative;
-  padding: 8px max(16px, env(safe-area-inset-right, 0px)) calc(var(--dock-h) + 60px + var(--sab)) max(16px, env(safe-area-inset-left, 0px));
+  padding: 8px max(16px, env(safe-area-inset-right, 0px)) calc(48px + var(--sab)) max(16px, env(safe-area-inset-left, 0px));
   scrollbar-width: thin; scrollbar-color: var(--line) transparent;
 }
 .icon-btn {
@@ -250,44 +254,69 @@ kbd { font: 600 0.8em var(--font-body); padding: 1px 6px; border-radius: 6px; ba
 @media (hover: hover) { .icon-btn:hover { background: oklch(var(--ink-lc) var(--h) / 0.1); } }
 .icon-btn:active { transform: scale(0.88); }
 
-/* ---------- the dock: every action for the screen, where the thumb already is ---------- */
-.dock {
-  position: absolute !important; z-index: 3 !important; left: 50%; bottom: calc(14px + var(--sab)); transform: translateX(-50%);
-  display: flex; align-items: center; gap: 2px; padding: 6px; border-radius: 28px;
-  background: var(--chrome); border: 1px solid var(--edge); box-shadow: var(--lift);
-  -webkit-backdrop-filter: var(--frost); backdrop-filter: var(--frost);
-  transition: transform 0.26s var(--ease-out), opacity 0.18s ease-out, visibility 0s;
-}
+/* ---------- the top bar: every action for the screen, top right, never over the rows ---------- */
+.bar { flex-direction: column; align-items: stretch; gap: 6px; }
+.bar-row { display: flex; align-items: center; gap: 4px; min-height: 48px; }
+.dock { margin-left: auto; display: flex; align-items: center; gap: 2px; }
 .dock-btn {
-  position: relative; width: 52px; height: 52px; border-radius: 22px; display: grid; place-items: center; flex: none; color: var(--ink);
-  transition: background-color 0.2s, transform 0.2s var(--spring);
+  position: relative; width: 44px; height: 44px; border-radius: 50%; display: grid; place-items: center; flex: none; color: var(--ink);
+  transition: background-color 0.2s, transform 0.3s var(--spring), box-shadow 0.3s;
 }
-.dock-btn svg { width: 25px; height: 25px; }
+.dock-btn svg { width: 24px; height: 24px; transition: transform 0.35s var(--spring); }
 @media (hover: hover) { .dock-btn:hover { background: oklch(var(--ink-lc) var(--h) / 0.1); } }
-.dock-btn:active { transform: scale(0.9); }
+.dock-btn:active { transform: scale(0.84); }
+.dock-btn:active svg { transform: rotate(-8deg) scale(1.08); }
+.back-btn { margin-left: -8px; }
 .dock-btn.primary {
-  width: 60px; margin-left: 4px; background: var(--jewel); color: var(--on-tile);
-  box-shadow: inset 0 1px 0 oklch(1 0 0 / 0.3), 0 8px 18px -8px var(--jewel-glow);
+  width: 48px; height: 48px; margin-left: 6px; background: var(--jewel); color: var(--on-tile); overflow: hidden; isolation: isolate;
+  box-shadow: inset 0 1px 0 oklch(1 0 0 / 0.3), 0 8px 20px -8px var(--jewel-glow);
 }
-.dock-btn.primary svg { width: 28px; height: 28px; }
+.dock-btn.primary svg { width: 26px; height: 26px; }
+.dock-btn.primary:active svg { transform: rotate(90deg) scale(0.9); }
+/* a slow shimmer of light across the one primary button */
+.dock-btn.primary::before {
+  content: ""; position: absolute; inset: -20%; z-index: -1; pointer-events: none;
+  background: linear-gradient(110deg, transparent 38%, oklch(1 0 0 / 0.32) 50%, transparent 62%);
+  transform: translateX(-120%); animation: shimmer 6s var(--ease) 1.5s infinite;
+}
+@keyframes shimmer { 0%, 78% { transform: translateX(-120%); } 100% { transform: translateX(120%); } }
 @media (hover: hover) { .dock-btn.primary:hover { background: var(--jewel); filter: brightness(1.08); } }
-.dock-btn[data-on]::after { content: ""; position: absolute; top: 9px; right: 9px; width: 9px; height: 9px; border-radius: 50%; background: var(--accent); box-shadow: 0 0 0 2px var(--surface-hi); }
-/* While a field in the list has the keyboard, the dock steps aside, and the way back to all lists
-   waits in the header instead, so it is never more than one tap away. */
-.back-top { display: none; }
-@media (max-width: 899px) {
-  #list:has(#content input:not([type="checkbox"]):focus, #content textarea:focus) .dock { transform: translate(-50%, 30px); opacity: 0; visibility: hidden; transition-delay: 0s, 0s, 0.2s; }
-  #list-bar { position: relative; }
-  .back-top {
-    display: grid; position: absolute; right: max(10px, env(safe-area-inset-right, 0px)); top: calc(8px + var(--sat));
-    opacity: 0; visibility: hidden; transform: scale(0.8); transition: opacity 0.18s ease-out, transform 0.22s var(--ease-out), visibility 0s 0.3s;
-  }
-  .back-top svg { width: 24px; height: 24px; }
-  #list:has(#content input:not([type="checkbox"]):focus, #content textarea:focus) .back-top { opacity: 1; visibility: visible; transform: none; transition-delay: 0s; }
-  #list:has(#content input:not([type="checkbox"]):focus, #content textarea:focus) .bar-title { padding-right: 50px; }
-}
+.dock-btn[data-on]::after { content: ""; position: absolute; top: 7px; right: 7px; width: 9px; height: 9px; border-radius: 50%; background: var(--accent); box-shadow: 0 0 0 2px var(--room); animation: beat 1.6s ease-in-out infinite; }
+@keyframes beat { 50% { transform: scale(1.3); } }
 
 /* ---------- home ---------- */
+/* the Lists screen's pulse: done today, the streak, what is due */
+.pulse { display: flex; flex-wrap: wrap; gap: 6px; min-height: 0; padding: 0 0 6px; }
+.pulse:empty { display: none; }
+.pulse-chip {
+  display: inline-flex; align-items: center; gap: 6px; min-height: 32px; padding: 0 12px 0 9px; border-radius: 16px;
+  font-size: 0.8125rem; font-weight: 700; font-variant-numeric: tabular-nums; color: var(--ink);
+  background: oklch(var(--ink-lc) var(--h) / 0.08); border: 1px solid oklch(var(--ink-lc) var(--h) / 0.1);
+  animation: chip-in 0.5s var(--spring) both;
+}
+.pulse-chip:nth-child(2) { animation-delay: 70ms; } .pulse-chip:nth-child(3) { animation-delay: 140ms; }
+@keyframes chip-in { from { opacity: 0; transform: translateY(-6px) scale(0.9); } }
+.pulse-chip svg { width: 17px; height: 17px; }
+.pulse-chip.done svg { color: var(--accent); }
+.pulse-chip.streak svg { color: oklch(0.72 0.2 45); transform-origin: 50% 90%; animation: flicker 2.4s ease-in-out infinite; }
+.pulse-chip.streak[data-hot="1"] { background: oklch(0.7 0.18 45 / 0.16); border-color: oklch(0.72 0.18 45 / 0.4); }
+.pulse-chip.streak[data-hot="2"] { background: linear-gradient(100deg, oklch(0.7 0.2 35 / 0.24), oklch(0.75 0.18 75 / 0.24)); border-color: oklch(0.75 0.18 55 / 0.55); box-shadow: 0 0 16px -4px oklch(0.72 0.2 45 / 0.6); }
+@keyframes flicker { 0%, 100% { transform: scale(1) rotate(0); } 30% { transform: scale(1.08, 0.94) rotate(-3deg); } 60% { transform: scale(0.95, 1.07) rotate(2deg); } }
+.pulse-chip.due { color: var(--ink); background: oklch(var(--accent-lc) var(--accent-h, var(--h)) / 0.16); border-color: oklch(var(--accent-lc) var(--accent-h, var(--h)) / 0.45); cursor: pointer; min-height: 36px; }
+.pulse-chip.due svg { color: var(--accent); animation: ring-bell 3s ease-in-out 1s infinite; transform-origin: 50% 15%; }
+.pulse-chip.due[data-late] { background: color-mix(in oklch, var(--danger) 16%, transparent); border-color: color-mix(in oklch, var(--danger) 55%, transparent); }
+.pulse-chip.due[data-late] svg { color: var(--danger); }
+@keyframes ring-bell { 0%, 80%, 100% { transform: none; } 84% { transform: rotate(14deg); } 88% { transform: rotate(-12deg); } 92% { transform: rotate(8deg); } 96% { transform: rotate(-4deg); } }
+/* slow drifting colour behind the lists, from the lists themselves */
+#home::before {
+  content: ""; position: absolute; inset: -25%; z-index: 0; pointer-events: none; opacity: var(--ambient, 0.55);
+  background:
+    radial-gradient(32% 26% at 22% 30%, oklch(var(--glow-lc) var(--a1, 292) / 0.5), transparent 70%),
+    radial-gradient(30% 24% at 78% 52%, oklch(var(--glow-lc) var(--a2, 200) / 0.42), transparent 70%),
+    radial-gradient(34% 26% at 40% 82%, oklch(var(--glow-lc) var(--a3, 12) / 0.38), transparent 70%);
+  animation: drift 26s ease-in-out infinite alternate;
+}
+@keyframes drift { 0% { transform: translate(-4%, -3%) rotate(0deg); } 50% { transform: translate(4%, 2%) rotate(8deg); } 100% { transform: translate(-2%, 5%) rotate(-6deg); } }
 .brand { flex: 1; display: flex; align-items: center; gap: 10px;
   font: 700 1.375rem/1 var(--font-display); letter-spacing: -0.02em; }
 .mark { width: 32px; height: 32px; }
@@ -298,17 +327,23 @@ kbd { font: 600 0.8em var(--font-body); padding: 1px 6px; border-radius: 6px; ba
 .tile {
   --lx: 50%; --ly: 50%; --lit: 0;
   position: relative; display: flex; align-items: stretch; min-height: 68px; border-radius: var(--r-tile); overflow: hidden; isolation: isolate;
-  color: oklch(var(--ink-lc) var(--room-h)); background: oklch(var(--surface-lc) var(--room-h) / var(--sa)); border: 1px solid oklch(var(--edge-lc) var(--edge-h, var(--room-h)) / var(--edge-a)); box-shadow: var(--shadow);
+  color: var(--ink);
+  background:
+    radial-gradient(140% 160% at 0% 0%, oklch(var(--tile-lc) var(--h) / var(--wash-a)), transparent 62%),
+    linear-gradient(115deg, transparent 40%, oklch(var(--tile2-lc) calc(var(--h) + 24) / calc(var(--wash-a) * 0.5))),
+    oklch(var(--surface-lc) var(--h) / var(--sa));
+  border: 1px solid oklch(var(--tile-lc) var(--h) / var(--rim-a));
+  box-shadow: var(--shadow), 0 10px 26px -16px oklch(var(--tile-lc) var(--h) / 0.9);
   touch-action: pan-y; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none;
   transition: transform 0.2s var(--ease-out), --lit 0.5s ease-out;
 }
 /* While a card is being swiped or carried, it is solid, so what is under it never shows through. */
 [data-swipe] > .card, .dragging .card { background: var(--surface-hi); }
-[data-swipe] > .tile, .dragging .tile { background: oklch(var(--surface-hi-lc) var(--room-h)); }
+[data-swipe] > .tile, .dragging .tile { background: radial-gradient(140% 160% at 0% 0%, oklch(var(--tile-lc) var(--h) / var(--wash-a)), transparent 62%), oklch(var(--surface-hi-lc) var(--h)); }
 /* a bloom of the list's colour under the finger while pressed */
 .tile::before {
   content: ""; position: absolute; inset: 0; z-index: -1; pointer-events: none;
-  background: radial-gradient(190px circle at var(--lx) var(--ly), oklch(var(--tile-lc) var(--h) / calc(var(--lit) * 0.34)), transparent 72%);
+  background: radial-gradient(190px circle at var(--lx) var(--ly), oklch(var(--tile-lc) var(--h) / calc(var(--lit) * 0.5)), transparent 72%);
 }
 /* one soft pass of light when the Lists screen appears (see .glint) */
 .tile::after {
@@ -319,15 +354,24 @@ kbd { font: 600 0.8em var(--font-body); padding: 1px 6px; border-radius: 6px; ba
 @keyframes glint { 0% { transform: translateX(-62%); opacity: 0; } 25% { opacity: 1; } 100% { transform: translateX(62%); opacity: 0; } }
 .tile.pressed { --lit: 1; transform: scale(0.985); transition: transform 0.12s var(--ease-out), --lit 0.08s; }
 .tile-open {
-  position: relative; flex: 1; min-width: 0; text-align: left; padding: 12px 4px 12px 44px; display: grid; gap: 2px; align-content: center; color: inherit;
+  position: relative; flex: 1; min-width: 0; text-align: left; padding: 12px 4px 12px 62px; display: grid; gap: 2px; align-content: center; color: inherit;
 }
-/* the list's colour, once: a small stone beside its name */
-.tile-open::before {
-  content: ""; position: absolute; left: 18px; top: 50%; width: 12px; height: 12px; margin-top: -6px; border-radius: 50%;
-  background: var(--jewel); box-shadow: inset 0 1px 0 oklch(1 0 0 / 0.35), 0 3px 8px -2px var(--jewel-glow);
-}
+/* beside the name: a ring that fills as the list gets done, around its icon or a small stone */
+.tile-mark { position: absolute; left: 12px; top: 50%; width: 38px; height: 38px; margin-top: -19px; display: grid; place-items: center; }
+.tile-mark .ring { position: absolute; inset: 0; width: 100%; height: 100%; transform: rotate(-90deg); overflow: visible; }
+.ring circle { fill: none; stroke-width: 3; }
+.ring-track { stroke: oklch(var(--ink-lc) var(--h) / 0.14); }
+.ring-arc { stroke: oklch(var(--accent-lc) var(--h)); stroke-linecap: round; stroke-dasharray: var(--p) 100; transition: stroke-dasharray 0.7s var(--ease-out); filter: drop-shadow(0 0 3px oklch(var(--accent-lc) var(--h) / 0.6)); }
+.ring-arc[style*="--p: 0;"] { opacity: 0; }
+.glint .ring-arc { animation: ring-fill 1.1s var(--ease-out) both; animation-delay: calc(min(var(--i, 0), 6) * 60ms + 150ms); }
+@keyframes ring-fill { from { stroke-dasharray: 0 100; } }
+.mark-dot { width: 13px; height: 13px; border-radius: 50%; background: var(--jewel); box-shadow: inset 0 1px 0 oklch(1 0 0 / 0.35), 0 3px 8px -2px var(--jewel-glow); }
+.mark-icon { font-size: 1.125rem; line-height: 1; }
+.tile-mark[data-full] .mark-dot { background: oklch(var(--accent-lc) var(--h)); box-shadow: 0 0 10px oklch(var(--accent-lc) var(--h) / 0.8); }
+.glint .tile-row:not([aria-current]) { animation: tile-in 0.55s var(--ease-out) both; animation-delay: calc(min(var(--i, 0), 8) * 45ms); }
+@keyframes tile-in { from { opacity: 0; transform: translateY(14px) scale(0.97); } }
 .tile-name { font: 700 1.1875rem/1.2 var(--font-display); letter-spacing: -0.015em; overflow-wrap: anywhere; }
-.tile-count { display: flex; align-items: center; gap: 6px; font-size: 0.875rem; font-weight: 500; color: oklch(var(--muted-lc) var(--room-h)); font-variant-numeric: tabular-nums; }
+.tile-count { display: flex; align-items: center; gap: 6px; font-size: 0.875rem; font-weight: 500; color: var(--muted); font-variant-numeric: tabular-nums; }
 .tile-count svg { width: 16px; height: 16px; }
 .tile :focus-visible { outline-offset: -5px; border-radius: 16px; }
 .handle {
@@ -360,13 +404,16 @@ kbd { font: 600 0.8em var(--font-body); padding: 1px 6px; border-radius: 6px; ba
 .bar-title { flex: 1; min-width: 0; padding: 0 4px; }
 .title {
   position: relative; padding-left: 22px;
-  font: 700 1.5rem/1.12 var(--font-display); letter-spacing: -0.025em;
+  font: 750 1.875rem/1.1 var(--font-display); letter-spacing: -0.03em;
   overflow-wrap: anywhere; text-wrap: balance; outline: none;
 }
 .title::before {
   content: ""; position: absolute; left: 0; top: 0.56em; width: 12px; height: 12px; margin-top: -6px; border-radius: 50%;
   background: var(--jewel); box-shadow: inset 0 1px 0 oklch(1 0 0 / 0.35), 0 3px 8px -2px var(--jewel-glow);
 }
+.title.has-icon { padding-left: 1.45em; }
+.title.has-icon::before { content: attr(data-icon); width: auto; height: auto; top: 0; margin: 0; background: none; box-shadow: none; font-size: 0.92em; line-height: 1.2; animation: icon-pop 0.5s var(--spring); }
+@keyframes icon-pop { from { transform: scale(0.3) rotate(-25deg); } }
 .count { display: flex; align-items: center; gap: 6px; padding-left: 22px; font-size: 0.875rem; font-weight: 500; color: var(--muted); margin-top: 3px; font-variant-numeric: tabular-nums; }
 .count svg { width: 16px; height: 16px; }
 .pager { display: flex; justify-content: center; flex-wrap: wrap; min-height: 12px; padding: 0 16px; }
@@ -385,6 +432,12 @@ kbd { font: 600 0.8em var(--font-body); padding: 1px 6px; border-radius: 6px; ba
 .pull svg { transition: transform 0.25s var(--spring); }
 .pull.armed { color: var(--accent); }
 .pull.armed svg { transform: rotate(90deg) scale(1.25); }
+.pull span { transition: transform 0.25s var(--spring); }
+.pull.deep { color: var(--on-tile); }
+.pull.deep span, .pull.deep svg { position: relative; }
+.pull.deep::before { content: ""; position: absolute; left: 50%; top: 8px; width: 232px; height: 42px; margin-left: -116px; border-radius: 21px; background: var(--jewel); box-shadow: 0 10px 24px -10px var(--jewel-glow); animation: deep-in 0.3s var(--spring); }
+.pull.deep svg { transform: scale(1.15); }
+@keyframes deep-in { from { transform: scale(0.6); opacity: 0; } }
 #content.settle, #home-content.settle { transition: transform 0.3s var(--ease); }
 .capture {
   display: flex; align-items: center; gap: 4px; min-height: 56px; padding: 0 6px 0 14px; margin-bottom: 12px;
@@ -495,7 +548,7 @@ kbd { font: 600 0.8em var(--font-body); padding: 1px 6px; border-radius: 6px; ba
 
 /* steps: two or three small things under one task */
 .steps-chip {
-  grid-column: 2 / -1; justify-self: start; display: flex; align-items: center; gap: 6px; min-height: 44px; margin: -12px 0 2px -8px; padding: 0 12px 0 8px;
+  display: flex; align-items: center; gap: 6px; min-height: 44px; padding: 0 12px 0 8px;
   border-radius: 12px; font-size: 0.8125rem; font-weight: 700; color: var(--muted); font-variant-numeric: tabular-nums;
 }
 .steps-chip svg { width: 18px; height: 18px; }
@@ -562,7 +615,7 @@ kbd { font: 600 0.8em var(--font-body); padding: 1px 6px; border-radius: 6px; ba
 
 /* ---------- toast, and the "release" hint for the swipe to the top edge ---------- */
 #toast {
-  position: absolute; left: 50%; bottom: calc(var(--dock-h) + 24px + var(--sab)); z-index: 20; transform: translateX(-50%);
+  position: absolute; left: 50%; bottom: calc(24px + var(--sab)); z-index: 20; transform: translateX(-50%);
   display: flex; align-items: center; gap: 4px; max-width: min(440px, calc(100% - 32px)); width: max-content;
   padding: 4px 4px 4px 18px; min-height: 54px; border-radius: 20px;
   background: oklch(var(--ink-lc) var(--h) / 0.95); color: var(--bg); box-shadow: 0 18px 40px -10px oklch(0 0 0 / 0.6); font-size: 0.9375rem; font-weight: 600;
@@ -639,12 +692,23 @@ dialog.sheet::backdrop { background: var(--scrim); animation: scrim-in 0.3s ease
 .preview .tile-name.is-empty { opacity: 0.62; }
 .preview .fade { position: absolute; inset: 0; }
 legend b { color: var(--ink); font-weight: 800; }
-.swatches { display: flex; flex-wrap: wrap; gap: 6px; }
-.swatch { position: relative; width: 50px; height: 50px; display: grid; place-items: center; cursor: pointer; }
+.swatches { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 4px; max-width: 330px; }
+.swatch { position: relative; aspect-ratio: 1; min-height: 44px; display: grid; place-items: center; cursor: pointer; }
 .swatch input { appearance: none; -webkit-appearance: none; margin: 0; width: 38px; height: 38px; border-radius: 50%; background: var(--jewel); cursor: pointer; border: 1px solid oklch(1 0 0 / 0.2); box-shadow: inset 0 1px 0 oklch(1 0 0 / 0.35); transition: transform 0.2s var(--spring); }
 .swatch input:checked { transform: scale(0.8); box-shadow: 0 0 0 3px var(--surface), 0 0 0 6px var(--tile); }
 .swatch input:focus-visible { outline: 3px solid var(--ink); outline-offset: 8px; }
 .swatch input:disabled { opacity: 0.4; cursor: default; }
+.icon-picks { display: flex; gap: 4px; overflow-x: auto; padding: 4px 2px 8px; margin: 0 -2px; scrollbar-width: none; scroll-snap-type: x proximity; }
+.icon-pick { position: relative; flex: none; scroll-snap-align: start; }
+.icon-pick input { position: absolute; inset: 0; opacity: 0; margin: 0; cursor: pointer; }
+.icon-pick span {
+  width: 46px; height: 46px; display: grid; place-items: center; border-radius: 14px; font-size: 1.375rem; line-height: 1;
+  background: var(--well); border: 1.5px solid transparent; transition: transform 0.25s var(--spring), border-color 0.2s, background-color 0.2s;
+}
+.icon-pick span:empty::before { content: ""; width: 18px; height: 2px; border-radius: 1px; background: var(--muted); transform: rotate(-45deg); }
+.icon-pick input:checked + span { border-color: var(--accent); background: oklch(var(--accent-lc) var(--h) / 0.16); transform: scale(1.08); }
+.icon-pick input:focus-visible + span { outline: 3px solid var(--accent); outline-offset: 2px; }
+.icon-pick input:disabled + span { opacity: 0.4; }
 .error { color: var(--danger); font-size: 0.875rem; min-height: 1.3em; margin-top: 4px; }
 .dialog-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; margin-top: 12px; }
 .spacer { flex: 1; }
@@ -783,20 +847,15 @@ dialog.stage::backdrop { background: var(--bg); }
   #home { border-right: 1px solid var(--edge); }
   #list { align-items: center; }
   #list > * { width: min(100%, 720px); }
-  #list-bar { padding-top: calc(30px + var(--sat)); padding-right: 176px; }
-  /* with a pointer there is no thumb to stay near: the same actions sit beside the title */
-  .dock { left: auto; bottom: auto; top: calc(14px + var(--sat)); right: 10px; transform: none; width: auto !important; padding: 0; background: none; border: 0; box-shadow: none; -webkit-backdrop-filter: none; backdrop-filter: none; }
-  #list-dock { top: calc(30px + var(--sat)); right: max(12px, calc(50% - 360px)); }
-  .dock-btn { width: 48px; height: 48px; border-radius: 50%; }
+  #list-bar { padding-top: calc(18px + var(--sat)); }
   #back, #fab, #home-add, #home-search, .pane.ghost { display: none; }
   .title { font-size: 2rem; padding-left: 26px; }
   .title::before { width: 14px; height: 14px; margin-top: -7px; }
   .count { padding-left: 26px; }
-  .bar-title { padding-left: 16px; }
   .pager { display: none; }
   .scroll { padding-top: 12px; padding-bottom: 60px; }
   #toast { bottom: 26px; }
-  dialog.sheet, .sheet-ghost { inset: max(12px, 9vh) 0 auto 0; width: min(460px, calc(100vw - 24px)); border-bottom: 1px solid var(--edge); border-radius: 26px; box-shadow: var(--lift); }
+  dialog.sheet, .sheet-ghost { inset: max(12px, 9vh) 0 auto 0; width: min(460px, calc(100vw - 24px)); max-height: calc(100vh - 2 * max(12px, 9vh)); border-bottom: 1px solid var(--edge); border-radius: 26px; box-shadow: var(--lift); }
   dialog.sheet[open] { animation: sheet-in 0.3s var(--ease-out); }
   dialog.sheet.tall, .sheet-ghost.tall { height: auto; max-height: min(760px, calc(100vh - 18vh)); }
   .sheet-grab { display: none; }
@@ -928,6 +987,101 @@ dialog.stage::backdrop { background: var(--bg); }
 }
 
 .card.editing .steps-chip { margin-top: 0; }
+
+/* ---------- task card styles (Settings → Task cards): one look for every card, whatever the list's colour ---------- */
+/* Each style brings its own hue, ink and accent, so its words keep their contrast on any theme or surface. */
+:root[data-cards="candy"]  :is(#list, .pane.ghost) .card, .card-chip[data-cs="candy"] {
+  --h: 330; --accent-h: 345; --ink-lc: 0.27 0.07; --muted-lc: 0.42 0.08; --accent-lc: 0.53 0.2; --tile-lc: 0.62 0.2; --tile2-lc: 0.54 0.2; --on-tile-lc: 0.99 0.01; --sunk-lc: 0.9 0.04;
+  --card-bg: linear-gradient(118deg, oklch(0.94 0.055 350), oklch(0.93 0.06 305) 55%, oklch(0.94 0.05 235));
+  --card-rim: oklch(1 0 0 / 0.65); --card-glow: 0 10px 22px -14px oklch(0.55 0.2 340 / 0.7);
+}
+:root[data-cards="ocean"]  :is(#list, .pane.ghost) .card, .card-chip[data-cs="ocean"] {
+  --h: 225; --accent-h: 190; --ink-lc: 0.975 0.015; --muted-lc: 0.87 0.045; --accent-lc: 0.86 0.13; --tile-lc: 0.8 0.13; --tile2-lc: 0.72 0.14; --on-tile-lc: 0.2 0.05; --sunk-lc: 0.3 0.08;
+  --card-bg: radial-gradient(120% 90% at 0% 0%, oklch(0.6 0.12 195 / 0.55), transparent 60%), linear-gradient(135deg, oklch(0.42 0.1 220), oklch(0.31 0.1 252));
+  --card-rim: oklch(0.88 0.1 200 / 0.42); --card-glow: inset 0 1px 0 oklch(1 0 0 / 0.25), 0 12px 26px -14px oklch(0.45 0.14 230 / 0.9);
+}
+:root[data-cards="sunset"] :is(#list, .pane.ghost) .card, .card-chip[data-cs="sunset"] {
+  --h: 30; --accent-h: 15; --ink-lc: 0.21 0.06; --muted-lc: 0.31 0.07; --accent-lc: 0.38 0.15; --tile-lc: 0.42 0.17; --tile2-lc: 0.36 0.15; --on-tile-lc: 0.99 0.01; --sunk-lc: 0.8 0.1;
+  --card-bg: linear-gradient(118deg, oklch(0.87 0.1 80), oklch(0.79 0.13 45) 55%, oklch(0.76 0.13 12));
+  --card-rim: oklch(1 0.03 60 / 0.5); --card-glow: inset 0 1px 0 oklch(1 0 0 / 0.45), 0 12px 24px -14px oklch(0.6 0.18 30 / 0.8);
+}
+:root[data-cards="mint"]   :is(#list, .pane.ghost) .card, .card-chip[data-cs="mint"] {
+  --h: 170; --accent-h: 165; --ink-lc: 0.25 0.05; --muted-lc: 0.4 0.06; --accent-lc: 0.47 0.12; --tile-lc: 0.55 0.13; --tile2-lc: 0.48 0.12; --on-tile-lc: 0.99 0.01; --sunk-lc: 0.88 0.05;
+  --card-bg: linear-gradient(118deg, oklch(0.955 0.05 145), oklch(0.92 0.07 180) 60%, oklch(0.93 0.05 205));
+  --card-rim: oklch(1 0 0 / 0.6); --card-glow: 0 10px 22px -14px oklch(0.55 0.13 170 / 0.7);
+}
+:root[data-cards="neon"]   :is(#list, .pane.ghost) .card, .card-chip[data-cs="neon"] {
+  --h: 300; --accent-h: 195; --ink-lc: 0.975 0.015; --muted-lc: 0.85 0.05; --accent-lc: 0.87 0.16; --tile-lc: 0.82 0.16; --tile2-lc: 0.72 0.2; --on-tile-lc: 0.16 0.04; --sunk-lc: 0.13 0.03;
+  --card-bg: linear-gradient(160deg, oklch(0.17 0.05 300), oklch(0.12 0.04 280));
+  --card-rim: oklch(0.72 0.27 335);
+  --card-glow: 0 0 0 1px oklch(0.72 0.27 335 / 0.35), 0 0 18px -3px oklch(0.68 0.28 335 / 0.75), inset 0 0 22px -10px oklch(0.82 0.17 195 / 0.7);
+}
+:root[data-cards="paper"]  :is(#list, .pane.ghost) .card, .card-chip[data-cs="paper"] {
+  --h: 80; --accent-h: 55; --ink-lc: 0.24 0.02; --muted-lc: 0.42 0.03; --accent-lc: 0.45 0.09; --tile-lc: 0.42 0.08; --tile2-lc: 0.36 0.07; --on-tile-lc: 0.98 0.01; --sunk-lc: 0.92 0.02;
+  --card-bg: linear-gradient(180deg, oklch(0.978 0.014 92), oklch(0.955 0.022 82));
+  --card-rim: oklch(0.4 0.04 70 / 0.2); --card-glow: inset 0 1px 0 oklch(1 0 0 / 0.9), 0 8px 18px -12px oklch(0.3 0.05 60 / 0.55);
+}
+:root:not([data-cards="list"]) :is(#list, .pane.ghost) .card, .card-chip:not([data-cs="list"]) {
+  --ink: oklch(var(--ink-lc) var(--h)); --muted: oklch(var(--muted-lc) var(--h)); --accent: oklch(var(--accent-lc) var(--accent-h));
+  --tile: oklch(var(--tile-lc) var(--accent-h)); --tile2: oklch(var(--tile2-lc) calc(var(--accent-h) + 18)); --on-tile: oklch(var(--on-tile-lc) var(--h));
+  --jewel: linear-gradient(160deg, var(--tile), var(--tile2)); --danger: oklch(0.55 0.2 25);
+  background: var(--card-bg); color: var(--ink); border-color: var(--card-rim); box-shadow: var(--card-glow);
+}
+:root:not([data-cards="list"]) :is(#list, .pane.ghost) .row[data-done] .card { background: var(--card-bg); box-shadow: none; filter: saturate(0.45); }
+:root[data-cards="ocean"] #list .card { -webkit-backdrop-filter: blur(8px); backdrop-filter: blur(8px); }
+:root[data-cards="neon"] #list .row.completing .card { animation: neon-flash 0.5s ease-out; }
+@keyframes neon-flash { 30% { box-shadow: 0 0 0 2px oklch(0.85 0.17 195), 0 0 30px oklch(0.8 0.2 195 / 0.9); } }
+/* the picker: a little card in each style */
+.card-grid { clear: both; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+.card-grid label { position: relative; margin: 0; cursor: pointer; }
+.card-grid input { position: absolute; inset: 0; opacity: 0; margin: 0; cursor: pointer; }
+.card-grid input:checked + .theme-card { border-color: var(--accent); }
+.card-grid input:focus-visible + .theme-card { outline: 3px solid var(--accent); outline-offset: 2px; }
+.card-chip { display: flex; align-items: center; gap: 8px; height: 46px; padding: 0 10px; border-radius: 12px; border: 1px solid var(--card-rim, var(--edge)); background: var(--card-bg, var(--card)); box-shadow: var(--card-glow, none); }
+.card-chip i { width: 16px; height: 16px; border-radius: 50%; border: 2px solid var(--accent); flex: none; }
+.card-chip b { flex: 1; height: 7px; border-radius: 4px; background: var(--ink); opacity: 0.8; }
+/* a run of quick ticks: a wave of light travels down the rest of the list */
+.card.wave { animation: wave 0.6s ease-out both; animation-delay: calc(var(--w, 0) * 55ms); }
+@keyframes wave { 35% { box-shadow: 0 0 0 2px var(--accent), 0 0 24px -4px var(--accent); filter: brightness(1.12); } }
+
+/* ---------- due dates ---------- */
+.chips { grid-column: 2 / -1; display: flex; flex-wrap: wrap; align-items: center; gap: 2px 6px; margin: -12px 0 4px -8px; }
+.chips .steps-chip { margin: 0; }
+.due-chip {
+  display: inline-flex; align-items: center; gap: 5px; min-height: 36px; padding: 0 11px 0 8px; margin: 4px 0; border-radius: 12px;
+  font-size: 0.8125rem; font-weight: 700; font-variant-numeric: tabular-nums; color: var(--muted);
+  background: oklch(var(--ink-lc) var(--h) / 0.07);
+}
+.due-chip svg { width: 16px; height: 16px; }
+.due-chip[data-when="today"] { color: var(--ink); background: oklch(var(--accent-lc) var(--accent-h, var(--h)) / 0.28); box-shadow: inset 0 0 0 1px oklch(var(--accent-lc) var(--accent-h, var(--h)) / 0.5); }
+.due-chip[data-when="today"] svg { color: var(--accent); }
+.due-chip[data-when="late"] { color: var(--ink); background: color-mix(in oklch, var(--danger) 22%, transparent); box-shadow: inset 0 0 0 1px color-mix(in oklch, var(--danger) 55%, transparent); }
+.due-chip[data-when="late"] svg { color: var(--danger); animation: ring-bell 3s ease-in-out 0.6s infinite; transform-origin: 50% 15%; }
+.row[data-done] .due-chip { background: none; }
+.due-quick { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; margin: 12px 0 16px; }
+.due-quick button {
+  display: grid; gap: 2px; justify-items: start; min-height: 60px; padding: 10px 14px; border-radius: 16px; text-align: left;
+  background: var(--well); border: 1.5px solid transparent; transition: transform 0.2s var(--spring), border-color 0.2s, background-color 0.2s;
+}
+.due-quick button small { color: var(--muted); font-size: 0.8125rem; font-weight: 500; }
+.due-quick button[aria-pressed="true"] { border-color: var(--accent); background: oklch(var(--accent-lc) var(--h) / 0.15); }
+.due-quick button:active { transform: scale(0.96); }
+.due-fields { display: grid; grid-template-columns: minmax(0, 1.3fr) minmax(0, 1fr); gap: 10px; margin-bottom: 8px; }
+.due-fields label { display: grid; gap: 6px; font-weight: 700; font-size: 0.875rem; }
+.due-fields label small { font-weight: 500; color: var(--muted); }
+.due-fields .field { min-width: 0; width: 100%; }
+.switch:disabled { opacity: 0.4; cursor: default; }
+.agenda-group { margin-bottom: 18px; }
+.agenda-group > h3 { display: flex; align-items: center; gap: 8px; margin: 0 0 8px; font-size: 0.875rem; text-transform: uppercase; letter-spacing: 0.06em; color: var(--muted); }
+.agenda-group[data-when="late"] > h3 { color: var(--danger); }
+.agenda-item {
+  width: 100%; display: grid; gap: 3px; padding: 12px 16px 12px 18px; min-height: 60px; text-align: left; border-radius: var(--r-row); position: relative; overflow: hidden;
+  background: radial-gradient(120% 140% at 0% 0%, oklch(var(--tile-lc) var(--h) / calc(var(--wash-a) * 0.7)), transparent 60%), var(--card);
+  border: 1px solid oklch(var(--tile-lc) var(--h) / var(--rim-a)); box-shadow: var(--shadow);
+}
+.agenda-item::before { content: ""; position: absolute; left: 0; top: 10px; bottom: 10px; width: 4px; border-radius: 0 3px 3px 0; background: var(--jewel); }
+.agenda-text { font-weight: 650; overflow-wrap: anywhere; }
+.agenda-item small { color: var(--muted); font-size: 0.8125rem; font-weight: 500; }
 </style>
 <svg class="sprite" aria-hidden="true" focusable="false">
   <defs>
@@ -957,19 +1111,25 @@ dialog.stage::backdrop { background: var(--bg); }
   <symbol id="i-wand" viewBox="0 0 24 24"><path d="M5 19L15.5 8.5M14 4.5v3M12.5 6h3M19 10.5v3M17.5 12h3M8 4.5v2M7 5.5h2" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"/></symbol>
   <symbol id="i-join" viewBox="0 0 24 24"><path d="M7 5v5a4 4 0 004 4h6M13.5 10.5L17 14l-3.5 3.5" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round"/></symbol>
   <symbol id="i-gear" viewBox="0 0 24 24"><path d="M4 7h10M18 7h2M4 17h2M10 17h10" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"/><circle cx="16" cy="7" r="2.3" fill="none" stroke="currentColor" stroke-width="2.4"/><circle cx="8" cy="17" r="2.3" fill="none" stroke="currentColor" stroke-width="2.4"/></symbol>
+  <symbol id="i-bell" viewBox="0 0 24 24"><path d="M6.5 16.5V11a5.5 5.5 0 0111 0v5.5l1.5 1.5H5zM10 20.5a2.2 2.2 0 004 0" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+  <symbol id="i-flame" viewBox="0 0 24 24"><path d="M12 21.5c-3.9 0-6.6-2.7-6.6-6.3 0-3.1 2-5 3.4-6.8.9 1.6 1.9 2.4 2.7 2.6-.3-3 .8-5.6 3.4-7.5.2 2.6 1.6 4.2 2.8 5.9 1.1 1.5 1.9 3.3 1.9 5.6 0 3.8-3.2 6.5-7.6 6.5z" fill="currentColor"/><path d="M12 21.5c-1.9 0-3.2-1.3-3.2-3.1 0-1.7 1.3-2.8 2.4-4.2.4 1 1 1.6 1.7 1.8.1-1.3.5-2.2 1.1-2.9.9 1.4 1.9 2.8 1.9 4.6 0 2.2-1.6 3.8-3.9 3.8z" fill="oklch(0.97 0.08 95)"/></symbol>
+  <symbol id="i-calendar" viewBox="0 0 24 24"><rect x="4" y="5.5" width="16" height="14.5" rx="3.2" fill="none" stroke="currentColor" stroke-width="2.1"/><path d="M8 3.5v4M16 3.5v4M4.5 10.5h15" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round"/></symbol>
 </svg>
 
 <div id="app" data-view="list">
   <section id="home" class="pane hue" aria-label="All lists">
     <header class="bar">
-      <div class="brand"><svg class="mark"><use href="#i-mark"/></svg><span>Quiet List</span></div>
+      <div class="bar-row">
+        <div class="brand"><svg class="mark"><use href="#i-mark"/></svg><span>Quiet List</span></div>
+        <nav id="home-dock" class="dock" aria-label="App">
+          <button id="home-search" class="dock-btn" type="button" aria-label="Search all lists"><svg><use href="#i-search"/></svg></button>
+          <button id="open-trophies" class="dock-btn" type="button" aria-label="Trophies"><svg><use href="#i-trophy"/></svg></button>
+          <button id="open-settings" class="dock-btn" type="button" aria-label="Settings"><svg><use href="#i-gear"/></svg></button>
+          <button id="home-add" class="dock-btn primary" type="button" aria-label="New list"><svg><use href="#i-plus"/></svg></button>
+        </nav>
+      </div>
+      <p id="pulse" class="pulse" aria-live="polite"></p>
     </header>
-    <nav id="home-dock" class="dock" aria-label="App">
-      <button id="open-settings" class="dock-btn" type="button" aria-label="Settings"><svg><use href="#i-gear"/></svg></button>
-      <button id="open-trophies" class="dock-btn" type="button" aria-label="Trophies"><svg><use href="#i-trophy"/></svg></button>
-      <button id="home-search" class="dock-btn" type="button" aria-label="Search all lists"><svg><use href="#i-search"/></svg></button>
-      <button id="home-add" class="dock-btn primary" type="button" aria-label="New list"><svg><use href="#i-plus"/></svg></button>
-    </nav>
     <div id="home-scroll" class="scroll">
       <div id="home-pull" class="pull" aria-hidden="true"><svg><use href="#i-plus"/></svg><span id="home-pull-text">Pull for a new list</span></div>
       <div id="home-content">
@@ -991,19 +1151,20 @@ dialog.stage::backdrop { background: var(--bg); }
 
   <section id="list" class="pane" aria-labelledby="title">
     <header class="bar" id="list-bar">
+      <div class="bar-row">
+        <button id="back" class="dock-btn back-btn" type="button" aria-label="All lists"><svg><use href="#i-back"/></svg></button>
+        <nav id="list-dock" class="dock" aria-label="List">
+          <button id="pick" class="dock-btn" type="button" aria-label="Pick one task for me"><svg><use href="#i-dice"/></svg></button>
+          <button id="focus-open" class="dock-btn" type="button" aria-label="Focus on three tasks"><svg><use href="#i-focus"/></svg></button>
+          <button id="list-more" class="dock-btn" type="button" aria-label="List options"><svg><use href="#i-more"/></svg></button>
+          <button id="fab" class="dock-btn primary" type="button" aria-label="Add a thought"><svg><use href="#i-plus"/></svg></button>
+        </nav>
+      </div>
       <div class="bar-title">
         <h1 id="title" class="title" tabindex="-1"></h1>
         <p id="count" class="count"></p>
       </div>
-      <button id="back-top" class="icon-btn back-top" type="button" aria-label="All lists"><svg><use href="#i-lists"/></svg></button>
     </header>
-    <nav id="list-dock" class="dock" aria-label="List">
-      <button id="back" class="dock-btn" type="button" aria-label="All lists"><svg><use href="#i-back"/></svg></button>
-      <button id="pick" class="dock-btn" type="button" aria-label="Pick one task for me"><svg><use href="#i-dice"/></svg></button>
-      <button id="focus-open" class="dock-btn" type="button" aria-label="Focus on three tasks"><svg><use href="#i-focus"/></svg></button>
-      <button id="list-more" class="dock-btn" type="button" aria-label="List options"><svg><use href="#i-more"/></svg></button>
-      <button id="fab" class="dock-btn primary" type="button" aria-label="Add a thought"><svg><use href="#i-plus"/></svg></button>
-    </nav>
     <nav id="pager" class="pager" aria-label="Switch list"></nav>
     <div id="scroller" class="scroll">
       <div id="pull" class="pull" aria-hidden="true"><svg><use href="#i-plus"/></svg><span id="pull-text">Pull to add</span></div>
@@ -1049,13 +1210,17 @@ dialog.stage::backdrop { background: var(--bg); }
     </header>
     <div class="sheet-body">
       <div id="list-preview" class="tile-row hue preview" aria-hidden="true">
-        <div class="tile"><div class="tile-open"><span id="preview-name" class="tile-name"></span><span id="preview-count" class="tile-count"></span></div></div>
+        <div class="tile"><div class="tile-open"><span id="preview-mark" class="tile-mark"></span><span id="preview-name" class="tile-name"></span><span id="preview-count" class="tile-count"></span></div></div>
       </div>
       <label for="list-name">Name</label>
       <input id="list-name" class="field" type="text" maxlength="80" autocomplete="off" enterkeyhint="done">
       <fieldset>
         <legend>Colour: <b id="colour-name" aria-live="polite"></b></legend>
         <div id="swatches" class="swatches"></div>
+      </fieldset>
+      <fieldset>
+        <legend>Icon</legend>
+        <div id="icons" class="icon-picks"></div>
       </fieldset>
       <p id="list-error" class="error" role="alert"></p>
       <div id="list-extras">
@@ -1142,6 +1307,52 @@ dialog.stage::backdrop { background: var(--bg); }
     <footer class="sheet-foot">
       <span class="spacer"></span>
       <button type="button" class="quiet-btn" data-close>Cancel</button>
+    </footer>
+  </div>
+</dialog>
+
+<dialog id="due-dialog" class="sheet hue" aria-labelledby="due-title">
+  <div class="sheet-frame">
+    <header class="sheet-head">
+      <h2 id="due-title">Due date</h2>
+      <button type="button" class="icon-btn" data-close aria-label="Close"><svg><use href="#i-close"/></svg></button>
+    </header>
+    <div class="sheet-body">
+      <p id="due-task" class="note"></p>
+      <div id="due-quick" class="due-quick">
+        <button type="button" data-day="today"><b>Today</b><small id="due-q-today"></small></button>
+        <button type="button" data-day="tomorrow"><b>Tomorrow</b><small id="due-q-tomorrow"></small></button>
+        <button type="button" data-day="weekend"><b>This weekend</b><small id="due-q-weekend"></small></button>
+        <button type="button" data-day="week"><b>Next week</b><small id="due-q-week"></small></button>
+      </div>
+      <div class="due-fields">
+        <label><span>Date</span><input id="due-date" class="field" type="date"></label>
+        <label><span>Time <small>(optional)</small></span><input id="due-time" class="field" type="time"></label>
+      </div>
+      <div class="setting">
+        <span id="due-remind-label">Remind me<small id="due-remind-note">A notification at that time.</small></span>
+        <button type="button" id="due-remind" class="switch" role="switch" aria-checked="false" aria-labelledby="due-remind-label"></button>
+      </div>
+    </div>
+    <footer class="sheet-foot">
+      <button type="button" id="due-clear" class="danger-text">Remove</button>
+      <span class="spacer"></span>
+      <button type="button" class="quiet-btn" data-close>Cancel</button>
+      <button type="button" id="due-save" class="solid-btn">Save</button>
+    </footer>
+  </div>
+</dialog>
+
+<dialog id="agenda-dialog" class="sheet tall" aria-labelledby="agenda-title">
+  <div class="sheet-frame">
+    <header class="sheet-head">
+      <h2 id="agenda-title">Due soon</h2>
+      <button type="button" class="icon-btn" data-close aria-label="Close"><svg><use href="#i-close"/></svg></button>
+    </header>
+    <div class="sheet-body" id="agenda-body"></div>
+    <footer class="sheet-foot">
+      <span class="spacer"></span>
+      <button type="button" class="quiet-btn" data-close>Done</button>
     </footer>
   </div>
 </dialog>
@@ -1344,6 +1555,11 @@ dialog.stage::backdrop { background: var(--bg); }
           <div class="theme-grid" id="theme-choice"></div>
         </fieldset>
         <fieldset class="setting stacked">
+          <legend>Task cards</legend>
+          <div class="card-grid" id="cards-choice"></div>
+          <p class="note">Paints every task card in one style, whatever each list’s colour.</p>
+        </fieldset>
+        <fieldset class="setting stacked">
           <legend>Surfaces</legend>
           <div class="segmented two" id="surface-choice">
             <label><input type="radio" name="surface" value="solid" id="surface-solid"><span>Solid</span></label>
@@ -1365,6 +1581,15 @@ dialog.stage::backdrop { background: var(--bg); }
             <label><input type="radio" name="size" value="xl" id="size-xl"><span>Largest</span></label>
           </div>
         </fieldset>
+      </section>
+
+      <section id="reminders" aria-labelledby="reminders-title">
+        <h3 id="reminders-title">Reminders</h3>
+        <p id="reminders-status" class="note" aria-live="polite"></p>
+        <div class="stack">
+          <button type="button" id="reminders-on" class="row-btn">Turn on reminders on this device</button>
+          <button type="button" id="reminders-test" class="row-btn">Send a test notification</button>
+        </div>
       </section>
 
       <section id="account" aria-labelledby="account-title">
@@ -1464,11 +1689,12 @@ dialog.stage::backdrop { background: var(--bg); }
 // would make (add_item, update_item, move_item, …). Ids are client-generated UUIDs so
 // retries are idempotent, ordering is expressed relative to a neighbour ("before X")
 // rather than by index, and every record carries a `rev` counter for optimistic
-// concurrency. Nothing here stores or shows a date.
+// concurrency. Dates appear only where the owner asks for them: an optional due date on a task,
+// and a per-day count of finished tasks for the streak.
 
 const STORAGE_KEY = 'quiet-list-v1'; // storage slot name; schema version lives in the document
 const SCHEMA_VERSION = 2;
-const COLORS = ['lavender', 'sage', 'peach', 'sky', 'rose', 'teal'];
+const COLORS = ['lavender', 'sage', 'peach', 'sky', 'rose', 'teal', 'coral', 'gold', 'lime', 'mint', 'cobalt', 'plum'];
 const LIMITS = { lists: 100, tasks: 10000, name: 80, text: 2000 };
 
 const id = () => crypto.randomUUID();
@@ -1549,6 +1775,7 @@ function validate(data) {
     ids.add(list.id);
     if (!COLORS.includes(list.color)) list.color = COLORS[0];
     if (!isRev(list.rev)) list.rev = 1;
+    if ('icon' in list && !okIcon(list.icon)) delete list.icon;
     for (const task of list.tasks) {
       if (!task || typeof task.id !== 'string' || !task.id || ids.has(task.id) || typeof task.text !== 'string'
         || !task.text.trim() || task.text.length > LIMITS.text || typeof task.done !== 'boolean') {
@@ -1557,6 +1784,7 @@ function validate(data) {
       ids.add(task.id);
       if (!isRev(task.rev)) task.rev = 1;
       if ('steps' in task) { task.steps = cleanSteps(task.steps); if (!task.steps.length) delete task.steps; }
+      if ('due' in task) { const due = cleanDue(task.due); if (due) task.due = due; else delete task.due; }
     }
   }
   // Optional extras. Anything malformed in them is dropped rather than refusing the whole document.
@@ -1564,7 +1792,7 @@ function validate(data) {
   for (const list of data.lists) { if ('link' in list && (typeof list.link !== 'string' || !list.link)) delete list.link; }
   if ('trash' in data) data.trash = cleanTrash(data.trash);
   if ('proposals' in data) { data.proposals = cleanProposals(data.proposals); if (!data.proposals.length) delete data.proposals; }
-  if ('stats' in data) data.stats = { cleared: clearedOf(data) };
+  if ('stats' in data) data.stats = cleanStats(data);
   data.version = SCHEMA_VERSION;
   return data;
 }
@@ -1587,6 +1815,54 @@ function cleanStepText(text) {
   text = String(text ?? '').trim();
   if (!text || text.length > STEP_TEXT) throw Error(`Write a step, up to ${STEP_TEXT} characters.`);
   return text;
+}
+
+// ---- a list's emoji: one picture beside its name, optional ----
+const PICTURE = /\p{Extended_Pictographic}|\p{Regional_Indicator}/u;
+function okIcon(value) {
+  if (typeof value !== 'string' || !value || value.length > 16 || /\s/.test(value) || !PICTURE.test(value)) return false;
+  if (typeof Intl !== 'undefined' && Intl.Segmenter) return [...new Intl.Segmenter('en', { granularity: 'grapheme' }).segment(value)].length === 1;
+  return true;
+}
+
+// ---- due dates: a day, an optional time, and whether to be reminded ----
+// `date` and `time` are the owner's own wall clock (what is shown). `at` is the same moment as a timestamp,
+// worked out on the device that set it, so a server can send the reminder without knowing anyone's time zone.
+const DATE = /^\d{4}-(0[1-9]|1[0-2])-(0[1-9]|[12]\d|3[01])$/, TIME = /^([01]\d|2[0-3]):[0-5]\d$/;
+function cleanDue(due) {
+  if (!due || typeof due !== 'object' || typeof due.date !== 'string' || !DATE.test(due.date)) return null;
+  const out = { date: due.date };
+  if (due.time != null) { if (typeof due.time !== 'string' || !TIME.test(due.time)) return null; out.time = due.time; }
+  if (due.at != null) { if (!Number.isInteger(due.at) || due.at < 0 || due.at > 8.64e15) return null; out.at = due.at; }
+  if (due.remind === true && out.time && out.at != null) out.remind = true;
+  return out;
+}
+const dueOf = task => (task && task.due && typeof task.due.date === 'string' ? task.due : null);
+
+// ---- the streak: how many tasks were finished on each recent day (the owner's local dates) ----
+const DAYS_KEPT = 21;
+function cleanDays(days) {
+  if (!days || typeof days !== 'object' || Array.isArray(days)) return {};
+  const keys = Object.keys(days).filter(k => DATE.test(k) && Number.isInteger(days[k]) && days[k] > 0 && days[k] <= 100000).sort().slice(-DAYS_KEPT);
+  return Object.fromEntries(keys.map(k => [k, days[k]]));
+}
+function cleanStats(doc) {
+  const out = { cleared: clearedOf(doc) };
+  const days = cleanDays(doc.stats?.days);
+  if (Object.keys(days).length) out.days = days;
+  return out;
+}
+const daysOf = state => cleanDays(state.stats?.days);
+const dayKey = date => `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`;
+const localDay = (when = new Date()) => dayKey(when);
+// Consecutive days with at least one finished task, ending today (or yesterday, so the streak is not lost before you start).
+function streakOf(state, today = localDay()) {
+  const days = daysOf(state);
+  const cursor = new Date(today + 'T12:00:00');
+  if (!days[today]) cursor.setDate(cursor.getDate() - 1);
+  let n = 0;
+  while (days[dayKey(cursor)]) { n += 1; cursor.setDate(cursor.getDate() - 1); }
+  return n;
 }
 
 // ---- suggestions from a connected assistant ----
@@ -1660,10 +1936,10 @@ function toTrash(state, entry, now) {
 }
 // A task coming back from the bin or a backup: fresh id if its old one is taken, steps kept if they are sound.
 function revive(state, task) {
-  const steps = cleanSteps(task.steps);
-  return { id: hasId(state, task.id) ? id() : task.id, text: task.text.trim(), done: task.done, rev: 1, ...(steps.length ? { steps } : {}) };
+  const steps = cleanSteps(task.steps), due = cleanDue(task.due);
+  return { id: hasId(state, task.id) ? id() : task.id, text: task.text.trim(), done: task.done, rev: 1, ...(steps.length ? { steps } : {}), ...(due ? { due } : {}) };
 }
-const plainTask = task => ({ id: task.id, text: task.text, done: task.done, ...(stepsOf(task).length ? { steps: stepsOf(task).map(s => ({ ...s })) } : {}) });
+const plainTask = task => ({ id: task.id, text: task.text, done: task.done, ...(stepsOf(task).length ? { steps: stepsOf(task).map(s => ({ ...s })) } : {}), ...(dueOf(task) ? { due: { ...task.due } } : {}) });
 
 function cleanName(name) {
   name = String(name ?? '').trim();
@@ -1698,10 +1974,11 @@ function placeBefore(array, item, beforeId, missing) {
   array.splice(at, 0, item);
 }
 
-function createList(state, name, color = COLORS[0], listId = null) {
+function createList(state, name, color = COLORS[0], listId = null, icon = null) {
   name = cleanName(name);
   if (state.lists.length >= LIMITS.lists) throw Error(`This prototype supports ${LIMITS.lists} lists.`);
   const list = newList(name, COLORS.includes(color) ? color : COLORS[0], freshId(state, listId));
+  if (icon != null && okIcon(icon)) list.icon = icon;
   state.lists.push(list);
   return list;
 }
@@ -1710,8 +1987,10 @@ function updateList(state, listId, patch) {
   const list = findList(state, listId);
   const name = 'name' in patch ? cleanName(patch.name) : list.name;
   if ('color' in patch && !COLORS.includes(patch.color)) throw Error('Pick one of the list colours.');
+  if ('icon' in patch && patch.icon !== '' && !okIcon(patch.icon)) throw Error('Pick one emoji for the list.');
   list.name = name;
   if ('color' in patch) list.color = patch.color;
+  if ('icon' in patch) { if (patch.icon) list.icon = patch.icon; else delete list.icon; }
   list.rev += 1;
   return list;
 }
@@ -1787,15 +2066,15 @@ function applyOp(state, op, now = Date.now()) {
   switch (op.type) {
     case 'add_list': {
       if (typeof op.id === 'string' && state.lists.some(l => l.id === op.id)) return state;   // already applied
-      const made = createList(state, op.name, op.color, op.id);
+      const made = createList(state, op.name, op.color, op.id, typeof op.icon === 'string' ? op.icon : null);
       // Optional position. If the neighbour has gone meanwhile, the new list simply stays last.
       if (op.beforeId != null && state.lists.some(l => l.id === op.beforeId)) placeBefore(state.lists, made, op.beforeId, 'List not found.');
       return state;
     }
-    case 'update_list': updateList(state, op.listId, patchOf(op, { name: 'string', color: 'string' })); return state;
+    case 'update_list': updateList(state, op.listId, patchOf(op, { name: 'string', color: 'string', icon: 'string' })); return state;
     case 'delete_list': {
       const gone = deleteList(state, op.listId);
-      toTrash(state, { id: `l-${gone.id}`.slice(0, 64), kind: 'list', list: { id: gone.id, name: gone.name, color: gone.color, tasks: gone.tasks.map(plainTask) } }, now);
+      toTrash(state, { id: `l-${gone.id}`.slice(0, 64), kind: 'list', list: { id: gone.id, name: gone.name, color: gone.color, ...(gone.icon ? { icon: gone.icon } : {}), tasks: gone.tasks.map(plainTask) } }, now);
       return state;
     }
     case 'move_list': moveList(state, op.listId, before()); return state;
@@ -1845,6 +2124,7 @@ function applyOp(state, op, now = Date.now()) {
       } else {
         if (state.lists.length >= LIMITS.lists) throw Error(`This prototype supports ${LIMITS.lists} lists.`);
         const back = newList(entry.list.name.trim(), COLORS.includes(entry.list.color) ? entry.list.color : COLORS[0], hasId(state, entry.list.id) ? id() : entry.list.id);
+        if (okIcon(entry.list.icon)) back.icon = entry.list.icon;
         state.lists.push(back);
         for (const task of entry.list.tasks) back.tasks.push(revive(state, task));
       }
@@ -1858,6 +2138,23 @@ function applyOp(state, op, now = Date.now()) {
       if (!okId(op.id) || typeof op.owner !== 'string' || !op.owner) throw Error('Invalid change.');
       if (state.lists.length >= LIMITS.lists) throw Error(`This prototype supports ${LIMITS.lists} lists.`);
       state.lists.push({ id: op.id, name: cleanName(op.name), color: COLORS.includes(op.color) ? op.color : COLORS[0], rev: 1, tasks: [], link: op.owner });
+      return state;
+    }
+    // A due date (and, with a time, a reminder) on one task. null removes it.
+    case 'set_due': {
+      const task = findTask(list(), op.itemId);
+      if (op.due == null) { if (!task.due) return state; delete task.due; }
+      else { const due = cleanDue(op.due); if (!due) throw Error('That date is not valid.'); task.due = due; }
+      task.rev += 1;
+      return state;
+    }
+    // One more (or, after an undo, one fewer) task finished on a given local day. Kept for DAYS_KEPT days.
+    case 'count_done': {
+      if (typeof op.day !== 'string' || !DATE.test(op.day)) throw Error('Invalid change.');
+      const days = daysOf(state);
+      days[op.day] = Math.max(0, (days[op.day] ?? 0) + (op.undo === true ? -1 : 1));
+      const kept = cleanDays(days);
+      state.stats = { cleared: clearedOf(state), ...(Object.keys(kept).length ? { days: kept } : {}) };
       return state;
     }
     case 'unlink_list': state.lists = state.lists.filter(l => !(l.id === op.listId && l.link)); return state;
@@ -1929,7 +2226,7 @@ function applyOp(state, op, now = Date.now()) {
     case 'award_clear': {
       const target = list();
       if (target.fresh === false || !target.tasks.length || target.tasks.some(t => !t.done)) return state;
-      state.stats = { cleared: clearedOf(state) + 1 };
+      state.stats = { ...cleanStats(state), cleared: clearedOf(state) + 1 };
       target.fresh = false;
       return state;
     }
@@ -1940,6 +2237,7 @@ function applyOp(state, op, now = Date.now()) {
         if (state.lists.length >= LIMITS.lists) throw Error(`This prototype supports ${LIMITS.lists} lists.`);
         if (state.lists.some(l => l.id === item.id)) continue;                                  // already applied
         const copy = newList(item.name.trim(), item.color, hasId(state, item.id) ? id() : item.id);
+        if (item.icon) copy.icon = item.icon;
         state.lists.push(copy);
         for (const task of item.tasks) {
           copy.tasks.push(revive(state, task));
@@ -2246,6 +2544,10 @@ function createSound({ enabled = true } = {}) {
     step: () => chime([15], { length: 0.1, level: 0.09 }),
     // Three for three: three even, unhurried notes (one per task), then a held open fifth. Deliberately not the list-clear run.
     focus: () => { chime([0, 7, 12], { gap: 0.2, length: 0.42, level: 0.15 }); chime([19, 24], { at: 0.66, gap: 0.001, length: 1.1, level: 0.11 }); air({ at: 0.6, length: 0.9, from: 1800, to: 6000, level: 0.022 }); },
+    // A streak milestone: a warm rising fanfare, smaller than a trophy.
+    streak: () => { chime([0, 4, 7, 12], { gap: 0.08, length: 0.3, level: 0.15 }); chime([16, 19], { at: 0.36, gap: 0.08, length: 0.5, level: 0.12 }); },
+    // A due date is set: a soft two-note bell.
+    due: () => { chime([12, 19], { gap: 0.09, length: 0.3, level: 0.12 }); },
     pick: () => chime([15, 10, 12, 19], { gap: 0.06, length: 0.14, level: 0.11 }),
     trophy: () => { chime([3, 7, 10, 15, 19], { gap: 0.09, length: 0.34, level: 0.17 }); chime([22, 27], { at: 0.5, gap: 0.12, length: 0.7, level: 0.14 }); air({ at: 0.45, length: 0.7, from: 2500, to: 8000, level: 0.03 }); },
     clear: () => { chime([3, 7, 10, 15, 19, 22], { gap: 0.065, length: 0.3 }); chime([27], { at: 0.42, length: 0.6, level: 0.12 }); air({ at: 0.36, length: 0.5, from: 3000, to: 7000, level: 0.03 }); },
@@ -2287,8 +2589,12 @@ function createSound({ enabled = true } = {}) {
 
 const $ = id => document.getElementById(id);
 // Stored colour keys are unchanged; each now shows as a gemstone.
-const HUES = { lavender: 292, sage: 158, peach: 62, sky: 258, rose: 12, teal: 200 };
-const GEMS = { lavender: 'Amethyst', sage: 'Emerald', peach: 'Amber', sky: 'Sapphire', rose: 'Ruby', teal: 'Lagoon' };
+const HUES = { lavender: 292, sage: 158, peach: 62, sky: 258, rose: 12, teal: 200, coral: 38, gold: 92, lime: 128, mint: 178, cobalt: 274, plum: 334 };
+const GEMS = { lavender: 'Amethyst', sage: 'Emerald', peach: 'Amber', sky: 'Sapphire', rose: 'Ruby', teal: 'Lagoon',
+  coral: 'Coral', gold: 'Citrine', lime: 'Peridot', mint: 'Jade', cobalt: 'Tanzanite', plum: 'Tourmaline' };
+// The picker shows them as a colour wheel, in two rows of six.
+const WHEEL = Object.keys(HUES).sort((a, b) => HUES[a] - HUES[b]);
+const ICONS = ['✨', '🏠', '🛒', '💼', '🎁', '📚', '🎯', '💡', '🌱', '🏃', '🍳', '✈️', '🎨', '🎵', '💰', '🧹', '🐾', '❤️', '🎉', '🧠', '📌', '🔧', '🌙', '☀️'];
 const hueOf = list => HUES[list.color] ?? HUES.lavender;
 const UI_KEY = 'quiet-list-ui';
 const SVG = 'http://www.w3.org/2000/svg';
@@ -2313,6 +2619,8 @@ const sound = createSound({ enabled: prefs.sound !== false });
 const phoneIsLight = matchMedia('(prefers-color-scheme: light)');
 const THEMES = [['jewel', 'Jewel'], ['noir', 'Velvet Noir'], ['neon', 'Neon Arcade'], ['aurora', 'Aurora'], ['sunset', 'Sunset Lacquer'], ['light', 'Light'], ['auto', 'Match phone']];
 const SIZES = ['s', 'm', 'l', 'xl'];
+const CARD_STYLES = [['list', 'List colour'], ['candy', 'Candy'], ['ocean', 'Ocean glass'], ['sunset', 'Sunset'], ['mint', 'Mint'], ['neon', 'Midnight neon'], ['paper', 'Paper']];
+const cardChoice = () => (CARD_STYLES.some(([id]) => id === prefs.cards) ? prefs.cards : 'list');
 const themeChoice = () => (prefs.theme === 'dark' ? 'jewel' : THEMES.some(([id]) => id === prefs.theme) ? prefs.theme : 'jewel');
 // Surfaces: solid, or frosted glass at a chosen transparency (10 to 100).
 const glassLevel = () => Math.max(10, Math.min(100, Number.isFinite(prefs.glass) ? prefs.glass : 55));
@@ -2320,6 +2628,7 @@ function applyTheme() {
   const choice = themeChoice(), root = document.documentElement;
   root.dataset.theme = choice === 'auto' ? (phoneIsLight.matches ? 'light' : 'jewel') : choice;
   root.dataset.size = SIZES.includes(prefs.size) ? prefs.size : 'm';
+  root.dataset.cards = cardChoice();
   const glass = prefs.surface === 'glass';
   root.dataset.surface = glass ? 'glass' : 'solid';
   root.style.setProperty('--glass', glass ? String(glassLevel() / 100) : '0');
@@ -2409,6 +2718,39 @@ function fillMeta(node, list, text) {
   node.textContent = text;
   const words = sharedWords(list);
   if (words) node.append(icon('i-people'), el('span', 'shared-words', words));
+}
+/* ---------- due dates ---------- */
+// A due date is a local calendar day, with an optional time. It is late once the day (or the time) has passed.
+function dueAt(due) {
+  if (due.at) return due.at;
+  const [y, m, d] = due.date.split('-').map(Number);
+  const [hh, mm] = (due.time ?? '23:59').split(':').map(Number);
+  return new Date(y, m - 1, d, hh, mm).getTime();
+}
+function dueState(due, now = new Date()) {
+  const today = localDay(now);
+  if (due.date < today) return 'late';
+  if (due.date === today) return due.time && dueAt(due) <= now.getTime() ? 'late' : 'today';
+  return 'later';
+}
+const addDays = (day, n) => { const [y, m, d] = day.split('-').map(Number); return localDay(new Date(y, m - 1, d + n)); };
+function dueLabel(due, now = new Date()) {
+  const today = localDay(now);
+  const [y, m, d] = due.date.split('-').map(Number), date = new Date(y, m - 1, d);
+  let day = due.date === today ? 'Today' : due.date === addDays(today, 1) ? 'Tomorrow' : due.date === addDays(today, -1) ? 'Yesterday'
+    : due.date > today && due.date <= addDays(today, 6) ? date.toLocaleDateString(undefined, { weekday: 'short' })
+    : date.toLocaleDateString(undefined, { day: 'numeric', month: 'short', ...(y !== now.getFullYear() ? { year: 'numeric' } : {}) });
+  if (due.time) day += ' ' + new Date(dueAt(due)).toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' });
+  return day;
+}
+function dueSummary(now = new Date()) {
+  let today = 0, overdue = 0;
+  for (const list of state.lists) for (const task of list.tasks) {
+    if (task.done || !task.due) continue;
+    const when = dueState(task.due, now);
+    if (when === 'late') overdue += 1; else if (when === 'today') today += 1;
+  }
+  return { today, overdue };
 }
 function summary(list) {
   const open = list.tasks.filter(t => !t.done).length;
@@ -2512,6 +2854,15 @@ function stepsChip(task, open) {
   }
   return chip;
 }
+function dueChip(task) {
+  const due = task.due, when = task.done ? 'later' : dueState(due);
+  const chip = el(task.done ? 'span' : 'button', 'due-chip');
+  chip.dataset.when = when;
+  if (due.remind && !task.done) chip.dataset.remind = '';
+  chip.append(icon(due.remind ? 'i-bell' : 'i-calendar'), el('span', '', dueLabel(due)));
+  if (!task.done) { chip.type = 'button'; chip.dataset.fk = 'dd:' + task.id; chip.setAttribute('aria-label', `Due ${dueLabel(due)}${when === 'late' ? ', overdue' : ''}. Change the date for: ${task.text}`); }
+  return chip;
+}
 function stepsEl(task) {
   const steps = stepsOf(task);
   const box = el('div', 'steps');
@@ -2560,13 +2911,15 @@ function rowEl(task, index, openTasks) {
   card.append(label);
 
   // Steps sit under the words: a count when closed, the steps themselves when open.
-  const extras = [];
-  if (task.done) { if (stepsOf(task).length) extras.push(stepsChip(task, null)); }
+  const extras = [], chips = el('div', 'chips');
+  if (task.due) chips.append(dueChip(task));
+  if (task.done) { if (stepsOf(task).length) chips.append(stepsChip(task, null)); }
   else {
     const open = expandedId === task.id;
-    if (open || stepsOf(task).length) extras.push(stepsChip(task, open));
+    if (open || stepsOf(task).length) chips.append(stepsChip(task, open));
     if (open) extras.push(stepsEl(task));
   }
+  if (chips.children.length) extras.unshift(chips);
 
   if (task.done) {
     const text = el('div', 'text'); text.append(el('span', 't', task.text));
@@ -2588,6 +2941,7 @@ function rowEl(task, index, openTasks) {
       tool('tool-down icon-only', 'i-down', 'Move down', 'd', index === openTasks.length - 1),
       tool('tool-insert icon-only', 'i-insert', 'Insert a task below', 'i'),
       tool('tool-steps icon-only', 'i-steps', 'Steps', 's'),
+      tool('tool-due icon-only', 'i-calendar', 'Due date', 'du'),
       tool('tool-move icon-only', 'i-move', 'Move to another list', 'm', state.lists.filter(l => !isGuest(l)).length < 2 || isGuest(current())),
       tool('tool-delete icon-only', 'i-trash', 'Delete', 'r'),
     );
@@ -2664,6 +3018,8 @@ function renderList() {
   if (expandedId && !openTasks.some(t => t.id === expandedId)) expandedId = null;
 
   $('title').textContent = list.name;
+  $('title').dataset.icon = list.icon ?? '';
+  $('title').classList.toggle('has-icon', !!list.icon);
   fillMeta($('count'), list, countText(list));
   $('focus-open').toggleAttribute('data-on', !!focusSession());
   $('focus-open').setAttribute('aria-label', focusSession() ? 'Back to your three tasks' : 'Focus on three tasks');
@@ -2705,9 +3061,41 @@ function renderList() {
   for (const area of content.querySelectorAll('.edit-text')) autosize(area);
 }
 
+// The mark beside a list's name: a ring that fills as its tasks get done, around its icon (or a small stone).
+function paintMark(node, list, glyph) {
+  const total = list?.tasks.length ?? 0, done = list ? list.tasks.filter(t => t.done).length : 0;
+  const ring = document.createElementNS(SVG, 'svg'); ring.setAttribute('viewBox', '0 0 36 36'); ring.setAttribute('class', 'ring');
+  const track = document.createElementNS(SVG, 'circle'), arc = document.createElementNS(SVG, 'circle');
+  for (const c of [track, arc]) { c.setAttribute('cx', '18'); c.setAttribute('cy', '18'); c.setAttribute('r', '15.5'); c.setAttribute('pathLength', '100'); }
+  track.setAttribute('class', 'ring-track'); arc.setAttribute('class', 'ring-arc');
+  const share = total ? Math.round(done / total * 100) : 0;
+  arc.style.setProperty('--p', String(share));
+  if (share === 100) node.dataset.full = ''; else delete node.dataset.full;
+  ring.append(track, arc);
+  node.replaceChildren(ring, glyph ? el('span', 'mark-icon', glyph) : el('span', 'mark-dot'));
+}
+// "4 done today · 3-day streak · 2 due": the Lists screen's pulse.
+function renderPulse() {
+  const today = localDay(), doneToday = daysOf(state)[today] ?? 0, streak = streakOf(state, today);
+  const due = dueSummary();
+  const bits = [];
+  const chip = (cls, iconName, text, label) => { const b = el('span', 'pulse-chip ' + cls); if (iconName) b.append(icon(iconName)); b.append(el('span', '', text)); if (label) b.setAttribute('aria-label', label); return b; };
+  bits.push(chip('done', 'i-check', `${doneToday} done today`));
+  if (streak > 0) { const flame = chip('streak', 'i-flame', `${streak}-day streak`); flame.dataset.hot = streak >= 7 ? '2' : streak >= 3 ? '1' : '0'; bits.push(flame); }
+  if (due.today + due.overdue) {
+    const b = el('button', 'pulse-chip due'); b.type = 'button'; b.id = 'due-open'; b.append(icon('i-bell'));
+    b.append(el('span', '', [due.today ? `${due.today} due today` : '', due.overdue ? `${due.overdue} overdue` : ''].filter(Boolean).join(' · ')));
+    if (due.overdue) b.dataset.late = '';
+    bits.push(b);
+  }
+  $('pulse').replaceChildren(...bits);
+}
 function renderHome() {
   renderSearch();
   renderTidyNotice();
+  renderPulse();
+  // The room's slow drifting light takes its colours from the first few lists.
+  state.lists.slice(0, 3).forEach((list, i) => home.style.setProperty('--a' + (i + 1), hueOf(list)));
   listsEl.replaceChildren(...state.lists.map(list => {
     const li = el('li', 'tile-row hue');
     li.dataset.id = list.id;
@@ -2719,7 +3107,8 @@ function renderHome() {
     const tile = el('div', 'tile');
     const open = el('button', 'tile-open'); open.type = 'button'; open.dataset.fk = 'l:' + list.id;
     const meta = el('span', 'tile-count'); fillMeta(meta, list, summary(list));
-    open.append(el('span', 'tile-name', list.name), meta);
+    const mark = el('span', 'tile-mark'); paintMark(mark, list, list.icon);
+    open.append(mark, el('span', 'tile-name', list.name), meta);
     const handle = el('button', 'handle'); handle.type = 'button'; handle.dataset.fk = 'lh:' + list.id;
     handle.setAttribute('aria-label', `Reorder list: ${list.name}. Use the up and down arrow keys.`);
     handle.append(icon('i-grip'));
@@ -2921,6 +3310,8 @@ async function setDone(taskId, done, li, { swiped = false, listId = null, staged
   const list = listId ? state.lists.find(l => l.id === listId) : current();
   const task = list?.tasks.find(t => t.id === taskId);
   if (!task || !act({ type: 'update_item', listId: list.id, itemId: taskId, done })) { render(); return; }
+  const streakBefore = streakOf(state);
+  act({ type: 'count_done', day: localDay(), ...(done ? {} : { undo: true }) });       // today's tally, for the streak
   announce((done ? 'Done: ' : 'Reopened: ') + task.text);
   const cleared = done && !list.tasks.some(t => !t.done);
   if (done) { const t = performance.now(); run = t - lastDoneAt < RUN_WINDOW ? run + 1 : 1; lastDoneAt = t; } else run = 0;
@@ -2935,11 +3326,28 @@ async function setDone(taskId, done, li, { swiped = false, listId = null, staged
     buzz(12);
     if (!staged) showRun();
     if (li) { sparks(li); sendOff(li, 'done'); }
+    if (run >= 2 && !staged) setTimeout(comboWave, 120);
+    const streak = streakOf(state);
+    if (streak > streakBefore && STREAK_MARKS.includes(streak) && !cleared) setTimeout(() => { sound.play('streak'); showBanner(`${streak}-day streak`, STREAK_WORDS[STREAK_MARKS.indexOf(streak)]); }, 500);
   }
   render({ focus: staged ? 'none' : done ? null : 'c:' + taskId });
   if (cleared && staged) pendingCheers.push({ list, reward });
   else if (cleared) celebrate(list, reward);
   if (done && !staged) thoughtOrNext();
+}
+const STREAK_MARKS = [3, 7, 14, 30, 50, 100];
+const STREAK_WORDS = ['Three days running. It is becoming a habit.', 'A whole week. Look at you go.', 'Two weeks without a gap.',
+  'A month of showing up.', 'Fifty days. Quietly unstoppable.', 'One hundred days. Legendary.'];
+// A run of quick ticks sends a wave of light down the rest of the list.
+function comboWave() {
+  if (calm.matches || view !== 'list') return;
+  const rows = [...openEl.querySelectorAll(':scope > .row:not(.completing)')].slice(0, 12);
+  rows.forEach((row, i) => {
+    const card = row.querySelector('.card'); if (!card) return;
+    card.classList.remove('wave'); void card.offsetWidth;
+    card.style.setProperty('--w', String(i)); card.classList.add('wave');
+    card.addEventListener('animationend', () => card.classList.remove('wave'), { once: true });
+  });
 }
 let runTimer = 0;
 function showRun() {
@@ -3124,8 +3532,14 @@ function startDrag(li, pointer, { scrollBox, onDrop }) {
   update();
 }
 
+// Edge strips: a sideways swipe that starts near either side of the screen switches lists, even on a task.
+// The outermost 24px stay with the phone's own back gesture; the middle keeps the task swipes.
+const inEdgeStrip = (x, width = listPane.offsetWidth) => {
+  const strip = Math.max(56, width * 0.15);
+  return (x >= 24 && x < strip) || (x <= width - 24 && x > width - strip);
+};
 const STEPS_AT = 40;              // px to the left where letting go opens a task's steps; further on, it deletes as before
-function watchItems(container, { scrollBox, itemSelector, onDrop, swipe, onSteps = null, cardSelector = '.card', fling = true }) {
+function watchItems(container, { scrollBox, itemSelector, onDrop, swipe, onSteps = null, cardSelector = '.card', fling = true, edges = false }) {
   container.addEventListener('pointerdown', event => {
     if (event.button || gesture) return;
     const li = event.target.closest(itemSelector);
@@ -3133,6 +3547,20 @@ function watchItems(container, { scrollBox, itemSelector, onDrop, swipe, onSteps
     const canStep = !!onSteps && li.hasAttribute('data-can-step');
     const isDone = 'done' in li.dataset;
     const handle = event.target.closest('.handle');
+    if (handle && edges && event.pointerType === 'touch' && !wide.matches && inEdgeStrip(event.clientX)) {
+      // The grip sits in the right-hand edge strip: up or down carries the task, sideways switches list.
+      const y0 = event.clientY, x0 = event.clientX;
+      const stop = () => { removeEventListener('pointermove', decide); removeEventListener('pointerup', stop); removeEventListener('pointercancel', stop); };
+      const decide = ev => {
+        if (ev.pointerId !== event.pointerId) return;
+        const dx = ev.clientX - x0, dy = ev.clientY - y0;
+        if (Math.hypot(dx, dy) < 8) return;
+        stop();
+        if (Math.abs(dy) >= Math.abs(dx) && !gesture) { handle.focus({ preventScroll: true }); startDrag(li, { pointerId: event.pointerId, clientY: ev.clientY }, { scrollBox, onDrop }); }
+      };
+      addEventListener('pointermove', decide, { passive: false }); addEventListener('pointerup', stop); addEventListener('pointercancel', stop);
+      return;
+    }
     if (handle) {
       event.preventDefault();
       handle.focus({ preventScroll: true });
@@ -3162,6 +3590,7 @@ function watchItems(container, { scrollBox, itemSelector, onDrop, swipe, onSteps
         if (Math.hypot(dx, dy) < 8) return;
         clearTimeout(hold);
         if (swipe && card && !gesture && Math.abs(dx) > Math.abs(dy) * 1.3) {
+          if (edges && event.pointerType === 'touch' && !wide.matches && inEdgeStrip(x0)) { detach(); return; }   // the list switcher takes it
           mode = 'swipe'; gesture = 'swipe';
           card.classList.remove('spring');
           try { card.setPointerCapture(event.pointerId); } catch { /* pointer already gone */ }
@@ -3220,6 +3649,7 @@ watchItems(content, {
     else setDone(taskId, !('done' in li.dataset), li, { swiped: true });
   },
   onSteps: (li, dx) => toggleSteps(li.dataset.id, { open: true, from: dx }),
+  edges: true,
 });
 watchItems(listsEl, {
   scrollBox: $('home-scroll'),
@@ -3237,7 +3667,8 @@ content.addEventListener('contextmenu', event => { if (event.target.closest('.ca
 
 /* ---------- touch: pull down to add ---------- */
 const PULL_AT = 58;
-function watchPull({ box, moved, hint, label, idle, ready, allowed, onRelease }) {
+const PULL_FAR = 150;            // a second stop, further down: let go there to go back to all lists
+function watchPull({ box, moved, hint, label, idle, ready, allowed, onRelease, far = null }) {
   let pull = null;
   box.addEventListener('touchstart', event => {
     pull = event.touches.length === 1 && box.scrollTop <= 0 && !editingId && !draft && !gesture && allowed()
@@ -3255,29 +3686,36 @@ function watchPull({ box, moved, hint, label, idle, ready, allowed, onRelease })
     if (event.cancelable) event.preventDefault();
     pull.distance = Math.max(0, (dy - 10) * 0.55);
     moved.style.transform = `translateY(${pull.distance}px)`;
-    const armed = pull.distance >= PULL_AT;
+    const armed = pull.distance >= PULL_AT, deep = !!far && far.allowed() && pull.distance >= PULL_FAR;
     hint.style.opacity = String(Math.min(1, pull.distance / PULL_AT));
-    if (armed !== hint.classList.contains('armed')) {
+    if (armed !== hint.classList.contains('armed') || deep !== hint.classList.contains('deep')) {
       hint.classList.toggle('armed', armed);
-      label.textContent = armed ? ready : idle;
-      if (armed) { buzz(6); sound.play('tick'); }
+      hint.classList.toggle('deep', deep);
+      label.textContent = deep ? far.ready : armed ? ready : idle;
+      hint.querySelector('use')?.setAttribute('href', deep ? '#' + far.icon : '#i-plus');
+      if (armed || deep) { buzz(deep ? 12 : 6); sound.play(deep ? 'lift' : 'tick'); }
+      if (deep) announce(far.ready + '.');
     }
   }, { passive: false });
   const end = event => {
     if (!pull?.active) { pull = null; return; }
     const armed = event.type === 'touchend' && pull.distance >= PULL_AT;
+    const deep = armed && !!far && far.allowed() && pull.distance >= PULL_FAR;
     pull = null; gesture = null;
     moved.classList.add('settle');
     moved.style.transform = '';
     hint.style.opacity = '0';
-    hint.classList.remove('armed');
+    hint.classList.remove('armed', 'deep');
     label.textContent = idle;
-    if (armed) { sound.play('pop'); onRelease(); }
+    hint.querySelector('use')?.setAttribute('href', '#i-plus');
+    if (deep) { suppressClick(box); far.onRelease(); }
+    else if (armed) { sound.play('pop'); onRelease(); }
   };
   box.addEventListener('touchend', end);
   box.addEventListener('touchcancel', end);
 }
-watchPull({ box: scroller, moved: content, hint: $('pull'), label: $('pull-text'), idle: 'Pull to add', ready: 'Release to add', allowed: () => true, onRelease: focusCapture });
+watchPull({ box: scroller, moved: content, hint: $('pull'), label: $('pull-text'), idle: 'Pull to add', ready: 'Release to add', allowed: () => true, onRelease: focusCapture,
+  far: { ready: 'Release for all lists', icon: 'i-lists', allowed: () => !wide.matches, onRelease: () => { sound.play('back'); showHome({ fold: true }); } } });
 watchPull({ box: $('home-scroll'), moved: $('home-content'), hint: $('home-pull'), label: $('home-pull-text'), idle: 'Pull for a new list', ready: 'Release for a new list',
   allowed: () => !searching(), onRelease: () => openListDialog('new', { at: 'top' }) });
 
@@ -3364,10 +3802,13 @@ function ghostPane(list) {
   const open = list.tasks.filter(t => !t.done), doneCount = list.tasks.length - open.length;
   const bar = el('header', 'bar');
   const count = el('p', 'count'); fillMeta(count, list, countText(list));
-  const titles = el('div', 'bar-title'); titles.append(el('div', 'title', list.name), count);
-  bar.append(titles);
+  const row = el('div', 'bar-row'); const back = el('span', 'dock-btn back-btn'); back.append(icon('i-back'));
   const dock = el('nav', 'dock');
-  for (const name of ['i-back', 'i-dice', 'i-focus', 'i-more', 'i-plus']) { const b = el('span', 'dock-btn' + (name === 'i-plus' ? ' primary' : '')); b.append(icon(name)); dock.append(b); }
+  for (const name of ['i-dice', 'i-focus', 'i-more', 'i-plus']) { const b = el('span', 'dock-btn' + (name === 'i-plus' ? ' primary' : '')); b.append(icon(name)); dock.append(b); }
+  row.append(back, dock);
+  const name = el('div', 'title' + (list.icon ? ' has-icon' : ''), list.name); name.dataset.icon = list.icon ?? '';
+  const titles = el('div', 'bar-title'); titles.append(name, count);
+  bar.append(row, titles);
   const dots = el('nav', 'pager');
   if (state.lists.length > 1 && state.lists.length <= 8) {
     for (const other of state.lists) { const dot = el('span'); if (other.id === list.id) dot.setAttribute('aria-current', 'true'); dots.append(dot); }
@@ -3384,7 +3825,7 @@ function ghostPane(list) {
     scroll.append(empty);
   }
   if (doneCount) { const head = el('div', 'done-head'); head.append(el('span', 'done-mock', `${doneCount} done`)); scroll.append(head); }
-  pane.append(bar, dock, dots, scroll);
+  pane.append(bar, dots, scroll);
   return pane;
 }
 function landOnList(target, direction, ghost) {
@@ -3442,10 +3883,11 @@ function slideToList(target, direction) {
 
 listPane.addEventListener('pointerdown', event => {
   if (event.button || event.pointerType === 'mouse' || wide.matches || view !== 'list' || gesture || navBusy) return;
-  if (event.target.closest('.row')) return;                                   // tasks keep their own swipes
-  if (event.target === document.activeElement && event.target.matches('input, textarea')) return;   // moving the text cursor
   const x0 = event.clientX, y0 = event.clientY, width = listPane.offsetWidth;
   if (x0 < 24 || x0 > width - 24) return;                                     // the phone's own edge gestures
+  const fromEdge = event.pointerType === 'touch' && inEdgeStrip(x0, width);
+  if (event.target.closest('.row') && (!fromEdge || event.target.closest('.editing, .steps, .draft'))) return;   // tasks keep their own swipes
+  if (event.target === document.activeElement && event.target.matches('input, textarea')) return;   // moving the text cursor
   let mode = null, dx = 0, ghost = null, ghostDirection = 0, lastX = x0, lastTime = event.timeStamp, speed = 0;
   const neighbour = direction => state.lists[state.lists.findIndex(l => l.id === activeId) + direction];
   const detach = () => { removeEventListener('pointermove', move); removeEventListener('pointerup', up); removeEventListener('pointercancel', up); };
@@ -3540,6 +3982,8 @@ content.addEventListener('click', event => {
   const taskId = li.dataset.id;
   if (event.target.closest('button.steps-chip')) toggleSteps(taskId);
   else if (event.target.closest('.step-x')) removeStep(event.target.closest('.step'));
+  else if (event.target.closest('.tool-due')) { if (commitEditText()) { editingId = null; render({ flip: false }); openDue(taskId); } }
+  else if (event.target.closest('.due-chip')) openDue(taskId);
   else if (event.target.closest('.tool-steps')) { if (commitEditText()) { editingId = null; toggleSteps(taskId, { open: true, focusNew: true }); } }
   else if (event.target.closest('.draft-add')) commitDraft();
   else if (event.target.closest('.draft-cancel')) cancelDraft();
@@ -3624,10 +4068,8 @@ $('clear-done').addEventListener('click', () => {
   const count = list.tasks.filter(t => t.done).length;
   if (act({ type: 'clear_done', listId: list.id }, { toast: `Cleared ${count} done`, undo: true })) { sound.play('delete'); render(); thought.focus({ preventScroll: true }); }
 });
-for (const id of ['back', 'back-top']) $(id).addEventListener('click', () => { if (document.activeElement?.matches?.('input, textarea')) document.activeElement.blur(); sound.play('back'); showHome({ fold: true }); });
-// The header button only shows while a field has the keyboard. Pressing it must not take the focus away first,
-// or it would hide under the finger before the tap lands.
-$('back-top').addEventListener('mousedown', event => event.preventDefault());
+$('back').addEventListener('click', () => { if (document.activeElement?.matches?.('input, textarea')) document.activeElement.blur(); sound.play('back'); showHome({ fold: true }); });
+$('back').addEventListener('mousedown', event => event.preventDefault());   // keeps the keyboard from bouncing before the pane leaves
 $('pager').addEventListener('click', event => {
   const dot = event.target.closest('button');
   if (!dot || dot.dataset.id === activeId) return;
@@ -3835,7 +4277,7 @@ $('quick-close-x').addEventListener('click', () => quickDialog.close());
 /* ---------- list dialog (new, rename, recolour, delete) ---------- */
 const listDialog = $('list-dialog');
 let listDialogMode = 'new';
-$('swatches').replaceChildren(...COLORS.map(color => {
+$('swatches').replaceChildren(...WHEEL.map(color => {
   const label = el('label', 'swatch hue');
   label.style.setProperty('--h', HUES[color]);
   const radio = el('input'); radio.type = 'radio'; radio.name = 'color'; radio.value = color; radio.id = 'color-' + color;
@@ -3843,6 +4285,14 @@ $('swatches').replaceChildren(...COLORS.map(color => {
   label.append(radio);
   return label;
 }));
+$('icons').replaceChildren(...['', ...ICONS].map((glyph, i) => {
+  const label = el('label', 'icon-pick');
+  const radio = el('input'); radio.type = 'radio'; radio.name = 'icon'; radio.value = glyph; radio.id = 'icon-' + i;
+  radio.setAttribute('aria-label', glyph || 'No icon');
+  label.append(radio, el('span', '', glyph));
+  return label;
+}));
+const pickedIcon = () => listDialog.querySelector('input[name="icon"]:checked')?.value ?? '';
 let newListBefore = null;        // where a new list goes: before this list's id, or null for the end
 // The card at the top of the sheet is the real card component, repainted as you type and pick.
 function paintListPreview({ fade = false } = {}) {
@@ -3864,8 +4314,10 @@ function paintListPreview({ fade = false } = {}) {
   $('preview-name').classList.toggle('is-empty', !typed);
   $('preview-count').textContent = listDialogMode === 'new' ? 'Empty' : summary(current());
   $('colour-name').textContent = GEMS[color];
+  paintMark($('preview-mark'), null, pickedIcon());
 }
 $('swatches').addEventListener('change', () => { sound.play('tick'); paintListPreview({ fade: true }); });
+$('icons').addEventListener('change', () => { sound.play('tick'); paintListPreview(); const mark = $('preview-mark'); if (!calm.matches) mark.animate([{ transform: 'scale(0.4) rotate(-20deg)' }, { transform: 'scale(1.15)' }, { transform: 'none' }], { duration: 380, easing: 'ease-out' }); });
 $('list-name').addEventListener('input', () => paintListPreview());
 function openListDialog(mode, { at = 'end', beforeId = null } = {}) {
   listDialogMode = mode;
@@ -3875,6 +4327,8 @@ function openListDialog(mode, { at = 'end', beforeId = null } = {}) {
   $('list-name').value = mode === 'new' ? '' : list.name;
   const color = mode === 'new' ? COLORS.find(c => !state.lists.some(l => l.color === c)) ?? COLORS[state.lists.length % COLORS.length] : list.color;
   $('color-' + color).checked = true;
+  const glyph = mode === 'new' ? '' : list.icon ?? '';
+  for (const radio of $('icons').querySelectorAll('input')) { radio.checked = radio.value === glyph; radio.disabled = mode !== 'new' && isGuest(list); }
   $('list-error').textContent = '';
   $('list-confirm').hidden = true;
   const guest = mode !== 'new' && isGuest(list);
@@ -3911,16 +4365,17 @@ $('list-form').addEventListener('submit', event => {
   event.preventDefault();
   const name = $('list-name').value;
   const color = listDialog.querySelector('input[name="color"]:checked')?.value ?? COLORS[0];
+  const icon = pickedIcon();
   try {
     if (listDialogMode === 'new') {
       const id = crypto.randomUUID();
-      act({ type: 'add_list', id, name, color, ...(newListBefore ? { beforeId: newListBefore } : {}) }, { throws: true });
+      act({ type: 'add_list', id, name, color, ...(icon ? { icon } : {}), ...(newListBefore ? { beforeId: newListBefore } : {}) }, { throws: true });
       listDialog.close();
       sound.play('add');
       openList(id, { focus: true });
       focusCapture();
     } else {
-      act({ type: 'update_list', listId: activeId, name, color }, { throws: true });
+      act({ type: 'update_list', listId: activeId, name, color, ...((current().icon ?? '') !== icon ? { icon } : {}) }, { throws: true });
       listDialog.close();
       render({ flip: false });
     }
@@ -3949,10 +4404,12 @@ $('open-settings').addEventListener('click', () => {
   $('settings-confirm').hidden = true;
   $('sound-toggle').setAttribute('aria-checked', String(sound.enabled));
   $('theme-' + themeChoice()).checked = true;
+  $('cards-' + cardChoice()).checked = true;
   $('size-' + (SIZES.includes(prefs.size) ? prefs.size : 'm')).checked = true;
   syncSurfaceControls();
   $('open-trash').textContent = `Recently deleted (${trashOf(state).length})`;
   renderAccount();
+  renderReminders();
   // Ask the server again each time this screen opens, so a setting changed on the server
   // (such as sign-up being switched on) shows without reloading the app.
   if (!STANDALONE) refreshServerInfo().then(changed => { if (changed && settingsDialog.open) renderAccount(); });
@@ -3978,6 +4435,18 @@ $('theme-choice').replaceChildren(...THEMES.map(([id, name]) => {
   label.append(radio, card);
   return label;
 }));
+$('cards-choice').replaceChildren(...CARD_STYLES.map(([id, name]) => {
+  const label = el('label');
+  const radio = el('input'); radio.type = 'radio'; radio.name = 'cards'; radio.value = id; radio.id = 'cards-' + id;
+  const chip = el('span', 'card-chip'); chip.dataset.cs = id; chip.append(el('i'), el('b'));
+  const card = el('span', 'theme-card'); card.append(chip, el('span', '', name));
+  label.append(radio, card);
+  return label;
+}));
+$('cards-choice').addEventListener('change', event => {
+  prefs.cards = event.target.value; savePrefs(); applyTheme(); sound.play('tick');
+  settingsStatus(`Task cards: ${CARD_STYLES.find(([id]) => id === prefs.cards)[1]}.`);
+});
 function syncSurfaceControls() {
   const glass = prefs.surface === 'glass';
   $(glass ? 'surface-glass' : 'surface-solid').checked = true;
@@ -4198,6 +4667,8 @@ $('login-form').addEventListener('submit', async event => {
     signingUp = false;
     if (!(await enterAccount(result.data.user.username))) { error.textContent = 'Signed in, but your lists could not be loaded. Check the connection and try again.'; return; }
     renderAccount();
+    renderReminders();
+    if (prefs.pushOn && pushReady() && Notification.permission === 'granted') ensureReminders();     // this device already allowed them: keep them going for this account
     settingsStatus('Signed in. Your lists now sync.');
     sound.play('done');
   } catch {
@@ -4207,9 +4678,16 @@ $('login-form').addEventListener('submit', async event => {
 $('logout').addEventListener('click', async () => {
   await sync.flush();
   if (sync.pending()) { settingsStatus(`${plural(sync.pending(), 'change')} have not reached your account yet. Reconnect, then sign out, or they would be lost.`); return; }
+  // This device stops getting the account's reminders.
+  try {
+    const subscription = pushReady() ? await navigator.serviceWorker.ready.then(r => r.pushManager.getSubscription()) : null;
+    if (subscription) { await api('POST', '/api/push/unsubscribe', { endpoint: subscription.endpoint }); await subscription.unsubscribe(); }
+  } catch { /* best effort: the server also drops devices the push service reports gone */ }
+  prefs.pushOn = false; savePrefs();
   try { await api('POST', '/api/logout'); } catch { /* offline: the device copy is still removed below */ }
   leaveAccount();
   renderAccount();
+  renderReminders();
   settingsStatus('Signed out. This device no longer holds your account lists.');
 });
 $('copy-mcp').addEventListener('click', async () => {
@@ -4312,6 +4790,174 @@ function openMove(taskId) {
   openSheet(moveDialog);
   $('move-targets').querySelector('button')?.focus();
 }
+
+/* ---------- due dates and reminders ---------- */
+const dueDialog = $('due-dialog');
+let dueFor = null;                // { listId, taskId } while the sheet is open
+function quickDay(kind, now = new Date()) {
+  const today = localDay(now), weekday = now.getDay();
+  if (kind === 'today') return today;
+  if (kind === 'tomorrow') return addDays(today, 1);
+  if (kind === 'weekend') return addDays(today, weekday === 6 ? 0 : weekday === 0 ? 0 : 6 - weekday);
+  return addDays(today, ((8 - weekday) % 7) || 7);                   // next Monday
+}
+const dayName = day => { const [y, m, d] = day.split('-').map(Number); return new Date(y, m - 1, d).toLocaleDateString(undefined, { weekday: 'short', day: 'numeric', month: 'short' }); };
+function syncDueRemind() {
+  const hasTime = !!$('due-time').value;
+  const on = $('due-remind').getAttribute('aria-checked') === 'true';
+  $('due-remind').disabled = !hasTime;
+  $('due-remind-note').textContent = !hasTime ? 'Pick a time to get a reminder.' : reminderNote(on);
+}
+function openDue(taskId, listId = current().id) {
+  const list = state.lists.find(l => l.id === listId), task = list?.tasks.find(t => t.id === taskId);
+  if (!task) return;
+  dueFor = { listId, taskId };
+  dueDialog.style.setProperty('--h', hueOf(list));
+  $('due-task').textContent = `“${task.text.length > 80 ? task.text.slice(0, 80) + '…' : task.text}”`;
+  for (const kind of ['today', 'tomorrow', 'weekend', 'week']) $('due-q-' + kind).textContent = dayName(quickDay(kind));
+  $('due-date').value = task.due?.date ?? '';
+  $('due-time').value = task.due?.time ?? '';
+  $('due-remind').setAttribute('aria-checked', String(!!task.due?.remind));
+  $('due-clear').hidden = !task.due;
+  remindTouched = !!task.due?.time;
+  for (const b of $('due-quick').children) b.setAttribute('aria-pressed', String(task.due?.date === quickDay(b.dataset.day)));
+  syncDueRemind();
+  openSheet(dueDialog);
+  $('due-quick').querySelector('button').focus();
+}
+function saveDue(date) {
+  if (!dueFor) return;
+  const time = $('due-time').value, remind = !!time && $('due-remind').getAttribute('aria-checked') === 'true';
+  let due = null;
+  if (date) {
+    const [y, m, d] = date.split('-').map(Number), [hh, mm] = (time || '00:00').split(':').map(Number);
+    due = { date, ...(time ? { time, at: new Date(y, m - 1, d, hh, mm).getTime() } : {}), ...(remind ? { remind: true } : {}) };
+  }
+  const { listId, taskId } = dueFor;
+  dueDialog.close();
+  if (!act({ type: 'set_due', listId, itemId: taskId, due }, { toast: due ? `Due ${dueLabel(due)}` : 'Date removed', undo: true })) return;
+  sound.play(due ? 'due' : 'tick'); buzz(8);
+  render({ flip: false, focus: due ? 'dd:' + taskId : 't:' + taskId });
+  const chip = openEl.querySelector(`.row[data-id="${CSS.escape(taskId)}"] .due-chip`);
+  if (chip && !calm.matches) chip.animate([{ transform: 'scale(0.4)', opacity: 0 }, { transform: 'scale(1.12)', opacity: 1, offset: 0.6 }, { transform: 'none' }], { duration: 420, easing: 'ease-out' });
+  if (remind) ensureReminders();
+}
+$('due-quick').addEventListener('click', event => { const b = event.target.closest('button'); if (b) saveDue(quickDay(b.dataset.day)); });
+$('due-save').addEventListener('click', () => { if (!$('due-date').value && $('due-time').value) $('due-date').value = localDay(); saveDue($('due-date').value); });
+$('due-clear').addEventListener('click', () => saveDue(null));
+let remindTouched = false;
+$('due-time').addEventListener('input', () => {
+  if ($('due-time').value && !remindTouched) $('due-remind').setAttribute('aria-checked', 'true');      // a time usually means "remind me"
+  syncDueRemind();
+});
+$('due-remind').addEventListener('click', () => {
+  remindTouched = true;
+  const next = $('due-remind').getAttribute('aria-checked') !== 'true';
+  $('due-remind').setAttribute('aria-checked', String(next)); sound.play('tick'); syncDueRemind();
+});
+
+// Everything due today or overdue, across lists, soonest first. Tapping one opens it in its list.
+const agendaDialog = $('agenda-dialog');
+function renderAgenda() {
+  const now = new Date(), groups = { late: [], today: [], later: [] };
+  for (const list of state.lists) for (const task of list.tasks) if (!task.done && task.due) groups[dueState(task.due, now)].push({ list, task });
+  const body = $('agenda-body'); body.replaceChildren();
+  const soon = addDays(localDay(now), 7);
+  groups.later = groups.later.filter(({ task }) => task.due.date <= soon);
+  for (const [key, title] of [['late', 'Overdue'], ['today', 'Today'], ['later', 'Next 7 days']]) {
+    const items = groups[key].sort((a, b) => dueAt(a.task.due) - dueAt(b.task.due));
+    if (!items.length) continue;
+    const section = el('section', 'agenda-group'); section.dataset.when = key;
+    section.append(el('h3', '', title));
+    const stack = el('div', 'stack');
+    for (const { list, task } of items) {
+      const b = el('button', 'agenda-item hue'); b.type = 'button'; b.style.setProperty('--h', hueOf(list));
+      b.dataset.list = list.id; b.dataset.task = task.id;
+      b.append(el('span', 'agenda-text', task.text), el('small', '', `${list.icon ? list.icon + ' ' : ''}${list.name} · ${dueLabel(task.due, now)}`));
+      stack.append(b);
+    }
+    section.append(stack);
+    body.append(section);
+  }
+  if (!body.children.length) body.append(el('p', 'note', 'Nothing due this week. Add a date from a task’s edit bar.'));
+}
+function openAgenda() { renderAgenda(); sound.play('pop'); openSheet(agendaDialog); agendaDialog.querySelector('.agenda-item, [data-close]')?.focus(); }
+$('pulse').addEventListener('click', event => { if (event.target.closest('#due-open')) openAgenda(); });
+$('agenda-body').addEventListener('click', event => {
+  const b = event.target.closest('.agenda-item'); if (!b) return;
+  agendaDialog.close();
+  openList(b.dataset.list);
+  requestAnimationFrame(() => revealTask(b.dataset.task));
+});
+function revealTask(taskId) {
+  const row = openEl.querySelector(`.row[data-id="${CSS.escape(taskId)}"]`);
+  if (!row) return;
+  row.scrollIntoView({ block: 'center', behavior: calm.matches ? 'auto' : 'smooth' });
+  row.classList.remove('found'); void row.offsetWidth; row.classList.add('found');
+}
+
+// Reminders arrive as real notifications (Web Push), sent by the server at the chosen time, so they come
+// even when the app is closed. That needs an account, a service worker and the phone's permission.
+// On iPhone, web notifications only exist for the home-screen app.
+const pushReady = () => !STANDALONE && 'serviceWorker' in navigator && 'PushManager' in window && 'Notification' in window;
+const iosBrowser = () => /iP(hone|ad|od)/.test(navigator.userAgent) && !navigator.standalone && !matchMedia('(display-mode: standalone)').matches;
+function reminderBlock() {
+  if (STANDALONE) return 'Reminders need the real app with an account; this preview only shows the dates.';
+  if (iosBrowser()) return 'On iPhone, add Quiet List to your Home Screen (Share → Add to Home Screen) to get reminders.';
+  if (!pushReady()) return 'This browser cannot show reminders. The date still shows on the task.';
+  if (!account) return 'Sign in to get reminders. The date still shows on the task.';
+  if (Notification.permission === 'denied') return 'Notifications are blocked for this site in your phone or browser settings.';
+  return '';
+}
+function reminderNote(on) {
+  const blocked = reminderBlock();
+  if (blocked) return blocked;
+  return on ? (prefs.pushOn ? 'You will get a notification at that time.' : 'You will be asked to allow notifications.') : 'A notification at that time.';
+}
+const b64url = bytes => btoa(String.fromCharCode(...new Uint8Array(bytes))).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+const unb64url = text => Uint8Array.from(atob(text.replace(/-/g, '+').replace(/_/g, '/') + '==='.slice((text.length + 3) % 4)), c => c.charCodeAt(0));
+async function ensureReminders({ quiet = true } = {}) {
+  if (reminderBlock()) { if (!quiet) renderReminders(); return false; }
+  try {
+    const permission = Notification.permission === 'granted' ? 'granted' : await Notification.requestPermission();
+    if (permission !== 'granted') { renderReminders(); if (!quiet) settingsStatus('Notifications were not allowed.'); return false; }
+    const key = await api('GET', '/api/push/key');
+    if (!key.ok || !key.data?.key) throw new Error('Reminders are not set up on the server yet.');
+    const registration = await navigator.serviceWorker.ready;
+    let subscription = await registration.pushManager.getSubscription();
+    const wanted = unb64url(key.data.key);
+    if (subscription && subscription.options?.applicationServerKey && b64url(subscription.options.applicationServerKey) !== key.data.key) { await subscription.unsubscribe(); subscription = null; }
+    subscription ??= await registration.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: wanted });
+    const saved = await api('POST', '/api/push/subscribe', subscription.toJSON());
+    if (!saved.ok) throw new Error(saved.data?.error || 'Could not turn reminders on.');
+    prefs.pushOn = true; savePrefs(); renderReminders();
+    return true;
+  } catch (error) {
+    if (!quiet) settingsStatus(error.message || 'Could not turn reminders on.');
+    else showToast(error.message || 'Could not turn reminders on.');
+    renderReminders();
+    return false;
+  }
+}
+function renderReminders() {
+  const blocked = reminderBlock(), on = !blocked && prefs.pushOn && Notification.permission === 'granted';
+  $('reminders-status').textContent = blocked || (on ? 'On for this device. Tasks with a time and “Remind me” send a notification.' : 'Off for this device.');
+  $('reminders-on').hidden = !!blocked || on;
+  $('reminders-test').hidden = !on;
+}
+$('reminders-on').addEventListener('click', () => ensureReminders({ quiet: false }));
+$('reminders-test').addEventListener('click', async () => {
+  const sent = await api('POST', '/api/push/test').catch(() => null);
+  settingsStatus(sent?.ok ? `Test sent to ${sent.data.sent} device${sent.data.sent === 1 ? '' : 's'}. It should arrive in a few seconds.` : sent?.data?.error || 'Could not send a test.');
+});
+// A tapped notification opens the task it was about.
+function openFromReminder(listId, taskId) {
+  if (!state.lists.some(l => l.id === listId)) return;
+  for (const dialog of document.querySelectorAll('dialog[open]')) dialog.close();
+  openList(listId);
+  requestAnimationFrame(() => revealTask(taskId));
+}
+navigator.serviceWorker?.addEventListener('message', event => { if (event.data?.type === 'open-task') openFromReminder(event.data.listId, event.data.taskId); });
 
 /* ---------- pick one for me ---------- */
 const pickDialog = $('pick-dialog');
@@ -4859,7 +5505,7 @@ function renderStage() {
     box.setAttribute('aria-label', (task.done ? 'Reopen: ' : 'Done: ') + task.text);
     label.append(box);
     const words = el('div'); const steps = stepsOf(task);
-    words.append(el('b', '', task.text), el('small', '', list.name + (steps.length ? ` · ${steps.filter(s => s.done).length}/${steps.length} steps` : '')));
+    words.append(el('b', '', task.text), el('small', '', (list.icon ? list.icon + ' ' : '') + list.name + (steps.length ? ` · ${steps.filter(s => s.done).length}/${steps.length} steps` : '')));
     li.append(label, words);
     return li;
   }));
@@ -5193,6 +5839,11 @@ if (!STANDALONE && 'serviceWorker' in navigator && (location.protocol === 'https
 }
 if (location.hash) route(); else setHash('list-' + activeId, true);
 // Opened from a home-screen shortcut: do what it says, then drop the marker from the address.
+const fromReminder = new URLSearchParams(location.search);
+if (fromReminder.get('task')) {
+  try { history.replaceState(null, '', location.pathname + location.hash); } catch { /* harmless */ }
+  sessionReady.then(() => openFromReminder(fromReminder.get('list'), fromReminder.get('task')));
+}
 const shortcut = new URLSearchParams(location.search).get('shortcut');
 if (shortcut) {
   try { history.replaceState(null, '', location.pathname + location.hash); } catch { /* some hosts refuse; harmless */ }

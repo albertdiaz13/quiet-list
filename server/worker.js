@@ -8,14 +8,22 @@ const d1 = database => ({
   run: async (sql, ...params) => ({ changes: (await database.prepare(sql).bind(...params).run()).meta.changes }),
 });
 
+// Reminders: VAPID_PUBLIC (in wrangler.toml) and VAPID_PRIVATE (a secret) identify this server to push services.
 let app;
+const appFor = env => (app ??= createApp({
+  db: d1(env.DB),
+  assets: req => env.ASSETS.fetch(req),
+  config: {
+    setupCode: env.SETUP_CODE, passwordIterations: env.PW_ITERATIONS, origin: env.PUBLIC_ORIGIN,
+    vapid: { publicKey: env.VAPID_PUBLIC, privateKey: env.VAPID_PRIVATE, subject: env.PUSH_SUBJECT || env.PUBLIC_ORIGIN },
+  },
+}));
 export default {
   async fetch(request, env) {
-    app ??= createApp({
-      db: d1(env.DB),
-      assets: req => env.ASSETS.fetch(req),
-      config: { setupCode: env.SETUP_CODE, passwordIterations: env.PW_ITERATIONS, origin: env.PUBLIC_ORIGIN },
-    });
-    return app(request, { ip: request.headers.get('cf-connecting-ip') || 'unknown' });
+    return appFor(env)(request, { ip: request.headers.get('cf-connecting-ip') || 'unknown' });
+  },
+  // A Cron Trigger runs this every minute and sends the reminders that have come due.
+  async scheduled(event, env, ctx) {
+    ctx.waitUntil(appFor(env).runReminders(event.scheduledTime || Date.now()).catch(error => console.error('reminders failed:', error?.constructor?.name)));
   },
 };

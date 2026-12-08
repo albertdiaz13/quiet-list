@@ -1,12 +1,16 @@
-import { COLORS, STORAGE_KEY, TRASH_DAYS, STEP_MAX, applyOp, validate, sample, trashOf, clearedOf, stepsOf, proposalsOf, proposalFits } from './model.js';
+import { COLORS, STORAGE_KEY, TRASH_DAYS, STEP_MAX, applyOp, validate, sample, trashOf, clearedOf, stepsOf, proposalsOf, proposalFits, okIcon, dueOf, daysOf, localDay, streakOf } from './model.js';
 import { createLocalStore, safeStorage } from './store.js';
 import { createAccountSync, api } from './sync.js';
 import { createSound } from './sound.js';
 
 const $ = id => document.getElementById(id);
 // Stored colour keys are unchanged; each now shows as a gemstone.
-const HUES = { lavender: 292, sage: 158, peach: 62, sky: 258, rose: 12, teal: 200 };
-const GEMS = { lavender: 'Amethyst', sage: 'Emerald', peach: 'Amber', sky: 'Sapphire', rose: 'Ruby', teal: 'Lagoon' };
+const HUES = { lavender: 292, sage: 158, peach: 62, sky: 258, rose: 12, teal: 200, coral: 38, gold: 92, lime: 128, mint: 178, cobalt: 274, plum: 334 };
+const GEMS = { lavender: 'Amethyst', sage: 'Emerald', peach: 'Amber', sky: 'Sapphire', rose: 'Ruby', teal: 'Lagoon',
+  coral: 'Coral', gold: 'Citrine', lime: 'Peridot', mint: 'Jade', cobalt: 'Tanzanite', plum: 'Tourmaline' };
+// The picker shows them as a colour wheel, in two rows of six.
+const WHEEL = Object.keys(HUES).sort((a, b) => HUES[a] - HUES[b]);
+const ICONS = ['✨', '🏠', '🛒', '💼', '🎁', '📚', '🎯', '💡', '🌱', '🏃', '🍳', '✈️', '🎨', '🎵', '💰', '🧹', '🐾', '❤️', '🎉', '🧠', '📌', '🔧', '🌙', '☀️'];
 const hueOf = list => HUES[list.color] ?? HUES.lavender;
 const UI_KEY = 'quiet-list-ui';
 const SVG = 'http://www.w3.org/2000/svg';
@@ -31,6 +35,8 @@ const sound = createSound({ enabled: prefs.sound !== false });
 const phoneIsLight = matchMedia('(prefers-color-scheme: light)');
 const THEMES = [['jewel', 'Jewel'], ['noir', 'Velvet Noir'], ['neon', 'Neon Arcade'], ['aurora', 'Aurora'], ['sunset', 'Sunset Lacquer'], ['light', 'Light'], ['auto', 'Match phone']];
 const SIZES = ['s', 'm', 'l', 'xl'];
+const CARD_STYLES = [['list', 'List colour'], ['candy', 'Candy'], ['ocean', 'Ocean glass'], ['sunset', 'Sunset'], ['mint', 'Mint'], ['neon', 'Midnight neon'], ['paper', 'Paper']];
+const cardChoice = () => (CARD_STYLES.some(([id]) => id === prefs.cards) ? prefs.cards : 'list');
 const themeChoice = () => (prefs.theme === 'dark' ? 'jewel' : THEMES.some(([id]) => id === prefs.theme) ? prefs.theme : 'jewel');
 // Surfaces: solid, or frosted glass at a chosen transparency (10 to 100).
 const glassLevel = () => Math.max(10, Math.min(100, Number.isFinite(prefs.glass) ? prefs.glass : 55));
@@ -38,6 +44,7 @@ function applyTheme() {
   const choice = themeChoice(), root = document.documentElement;
   root.dataset.theme = choice === 'auto' ? (phoneIsLight.matches ? 'light' : 'jewel') : choice;
   root.dataset.size = SIZES.includes(prefs.size) ? prefs.size : 'm';
+  root.dataset.cards = cardChoice();
   const glass = prefs.surface === 'glass';
   root.dataset.surface = glass ? 'glass' : 'solid';
   root.style.setProperty('--glass', glass ? String(glassLevel() / 100) : '0');
@@ -127,6 +134,39 @@ function fillMeta(node, list, text) {
   node.textContent = text;
   const words = sharedWords(list);
   if (words) node.append(icon('i-people'), el('span', 'shared-words', words));
+}
+/* ---------- due dates ---------- */
+// A due date is a local calendar day, with an optional time. It is late once the day (or the time) has passed.
+function dueAt(due) {
+  if (due.at) return due.at;
+  const [y, m, d] = due.date.split('-').map(Number);
+  const [hh, mm] = (due.time ?? '23:59').split(':').map(Number);
+  return new Date(y, m - 1, d, hh, mm).getTime();
+}
+function dueState(due, now = new Date()) {
+  const today = localDay(now);
+  if (due.date < today) return 'late';
+  if (due.date === today) return due.time && dueAt(due) <= now.getTime() ? 'late' : 'today';
+  return 'later';
+}
+const addDays = (day, n) => { const [y, m, d] = day.split('-').map(Number); return localDay(new Date(y, m - 1, d + n)); };
+function dueLabel(due, now = new Date()) {
+  const today = localDay(now);
+  const [y, m, d] = due.date.split('-').map(Number), date = new Date(y, m - 1, d);
+  let day = due.date === today ? 'Today' : due.date === addDays(today, 1) ? 'Tomorrow' : due.date === addDays(today, -1) ? 'Yesterday'
+    : due.date > today && due.date <= addDays(today, 6) ? date.toLocaleDateString(undefined, { weekday: 'short' })
+    : date.toLocaleDateString(undefined, { day: 'numeric', month: 'short', ...(y !== now.getFullYear() ? { year: 'numeric' } : {}) });
+  if (due.time) day += ' ' + new Date(dueAt(due)).toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' });
+  return day;
+}
+function dueSummary(now = new Date()) {
+  let today = 0, overdue = 0;
+  for (const list of state.lists) for (const task of list.tasks) {
+    if (task.done || !task.due) continue;
+    const when = dueState(task.due, now);
+    if (when === 'late') overdue += 1; else if (when === 'today') today += 1;
+  }
+  return { today, overdue };
 }
 function summary(list) {
   const open = list.tasks.filter(t => !t.done).length;
@@ -230,6 +270,15 @@ function stepsChip(task, open) {
   }
   return chip;
 }
+function dueChip(task) {
+  const due = task.due, when = task.done ? 'later' : dueState(due);
+  const chip = el(task.done ? 'span' : 'button', 'due-chip');
+  chip.dataset.when = when;
+  if (due.remind && !task.done) chip.dataset.remind = '';
+  chip.append(icon(due.remind ? 'i-bell' : 'i-calendar'), el('span', '', dueLabel(due)));
+  if (!task.done) { chip.type = 'button'; chip.dataset.fk = 'dd:' + task.id; chip.setAttribute('aria-label', `Due ${dueLabel(due)}${when === 'late' ? ', overdue' : ''}. Change the date for: ${task.text}`); }
+  return chip;
+}
 function stepsEl(task) {
   const steps = stepsOf(task);
   const box = el('div', 'steps');
@@ -278,13 +327,15 @@ function rowEl(task, index, openTasks) {
   card.append(label);
 
   // Steps sit under the words: a count when closed, the steps themselves when open.
-  const extras = [];
-  if (task.done) { if (stepsOf(task).length) extras.push(stepsChip(task, null)); }
+  const extras = [], chips = el('div', 'chips');
+  if (task.due) chips.append(dueChip(task));
+  if (task.done) { if (stepsOf(task).length) chips.append(stepsChip(task, null)); }
   else {
     const open = expandedId === task.id;
-    if (open || stepsOf(task).length) extras.push(stepsChip(task, open));
+    if (open || stepsOf(task).length) chips.append(stepsChip(task, open));
     if (open) extras.push(stepsEl(task));
   }
+  if (chips.children.length) extras.unshift(chips);
 
   if (task.done) {
     const text = el('div', 'text'); text.append(el('span', 't', task.text));
@@ -306,6 +357,7 @@ function rowEl(task, index, openTasks) {
       tool('tool-down icon-only', 'i-down', 'Move down', 'd', index === openTasks.length - 1),
       tool('tool-insert icon-only', 'i-insert', 'Insert a task below', 'i'),
       tool('tool-steps icon-only', 'i-steps', 'Steps', 's'),
+      tool('tool-due icon-only', 'i-calendar', 'Due date', 'du'),
       tool('tool-move icon-only', 'i-move', 'Move to another list', 'm', state.lists.filter(l => !isGuest(l)).length < 2 || isGuest(current())),
       tool('tool-delete icon-only', 'i-trash', 'Delete', 'r'),
     );
@@ -382,6 +434,8 @@ function renderList() {
   if (expandedId && !openTasks.some(t => t.id === expandedId)) expandedId = null;
 
   $('title').textContent = list.name;
+  $('title').dataset.icon = list.icon ?? '';
+  $('title').classList.toggle('has-icon', !!list.icon);
   fillMeta($('count'), list, countText(list));
   $('focus-open').toggleAttribute('data-on', !!focusSession());
   $('focus-open').setAttribute('aria-label', focusSession() ? 'Back to your three tasks' : 'Focus on three tasks');
@@ -423,9 +477,41 @@ function renderList() {
   for (const area of content.querySelectorAll('.edit-text')) autosize(area);
 }
 
+// The mark beside a list's name: a ring that fills as its tasks get done, around its icon (or a small stone).
+function paintMark(node, list, glyph) {
+  const total = list?.tasks.length ?? 0, done = list ? list.tasks.filter(t => t.done).length : 0;
+  const ring = document.createElementNS(SVG, 'svg'); ring.setAttribute('viewBox', '0 0 36 36'); ring.setAttribute('class', 'ring');
+  const track = document.createElementNS(SVG, 'circle'), arc = document.createElementNS(SVG, 'circle');
+  for (const c of [track, arc]) { c.setAttribute('cx', '18'); c.setAttribute('cy', '18'); c.setAttribute('r', '15.5'); c.setAttribute('pathLength', '100'); }
+  track.setAttribute('class', 'ring-track'); arc.setAttribute('class', 'ring-arc');
+  const share = total ? Math.round(done / total * 100) : 0;
+  arc.style.setProperty('--p', String(share));
+  if (share === 100) node.dataset.full = ''; else delete node.dataset.full;
+  ring.append(track, arc);
+  node.replaceChildren(ring, glyph ? el('span', 'mark-icon', glyph) : el('span', 'mark-dot'));
+}
+// "4 done today · 3-day streak · 2 due": the Lists screen's pulse.
+function renderPulse() {
+  const today = localDay(), doneToday = daysOf(state)[today] ?? 0, streak = streakOf(state, today);
+  const due = dueSummary();
+  const bits = [];
+  const chip = (cls, iconName, text, label) => { const b = el('span', 'pulse-chip ' + cls); if (iconName) b.append(icon(iconName)); b.append(el('span', '', text)); if (label) b.setAttribute('aria-label', label); return b; };
+  bits.push(chip('done', 'i-check', `${doneToday} done today`));
+  if (streak > 0) { const flame = chip('streak', 'i-flame', `${streak}-day streak`); flame.dataset.hot = streak >= 7 ? '2' : streak >= 3 ? '1' : '0'; bits.push(flame); }
+  if (due.today + due.overdue) {
+    const b = el('button', 'pulse-chip due'); b.type = 'button'; b.id = 'due-open'; b.append(icon('i-bell'));
+    b.append(el('span', '', [due.today ? `${due.today} due today` : '', due.overdue ? `${due.overdue} overdue` : ''].filter(Boolean).join(' · ')));
+    if (due.overdue) b.dataset.late = '';
+    bits.push(b);
+  }
+  $('pulse').replaceChildren(...bits);
+}
 function renderHome() {
   renderSearch();
   renderTidyNotice();
+  renderPulse();
+  // The room's slow drifting light takes its colours from the first few lists.
+  state.lists.slice(0, 3).forEach((list, i) => home.style.setProperty('--a' + (i + 1), hueOf(list)));
   listsEl.replaceChildren(...state.lists.map(list => {
     const li = el('li', 'tile-row hue');
     li.dataset.id = list.id;
@@ -437,7 +523,8 @@ function renderHome() {
     const tile = el('div', 'tile');
     const open = el('button', 'tile-open'); open.type = 'button'; open.dataset.fk = 'l:' + list.id;
     const meta = el('span', 'tile-count'); fillMeta(meta, list, summary(list));
-    open.append(el('span', 'tile-name', list.name), meta);
+    const mark = el('span', 'tile-mark'); paintMark(mark, list, list.icon);
+    open.append(mark, el('span', 'tile-name', list.name), meta);
     const handle = el('button', 'handle'); handle.type = 'button'; handle.dataset.fk = 'lh:' + list.id;
     handle.setAttribute('aria-label', `Reorder list: ${list.name}. Use the up and down arrow keys.`);
     handle.append(icon('i-grip'));
@@ -639,6 +726,8 @@ async function setDone(taskId, done, li, { swiped = false, listId = null, staged
   const list = listId ? state.lists.find(l => l.id === listId) : current();
   const task = list?.tasks.find(t => t.id === taskId);
   if (!task || !act({ type: 'update_item', listId: list.id, itemId: taskId, done })) { render(); return; }
+  const streakBefore = streakOf(state);
+  act({ type: 'count_done', day: localDay(), ...(done ? {} : { undo: true }) });       // today's tally, for the streak
   announce((done ? 'Done: ' : 'Reopened: ') + task.text);
   const cleared = done && !list.tasks.some(t => !t.done);
   if (done) { const t = performance.now(); run = t - lastDoneAt < RUN_WINDOW ? run + 1 : 1; lastDoneAt = t; } else run = 0;
@@ -653,11 +742,28 @@ async function setDone(taskId, done, li, { swiped = false, listId = null, staged
     buzz(12);
     if (!staged) showRun();
     if (li) { sparks(li); sendOff(li, 'done'); }
+    if (run >= 2 && !staged) setTimeout(comboWave, 120);
+    const streak = streakOf(state);
+    if (streak > streakBefore && STREAK_MARKS.includes(streak) && !cleared) setTimeout(() => { sound.play('streak'); showBanner(`${streak}-day streak`, STREAK_WORDS[STREAK_MARKS.indexOf(streak)]); }, 500);
   }
   render({ focus: staged ? 'none' : done ? null : 'c:' + taskId });
   if (cleared && staged) pendingCheers.push({ list, reward });
   else if (cleared) celebrate(list, reward);
   if (done && !staged) thoughtOrNext();
+}
+const STREAK_MARKS = [3, 7, 14, 30, 50, 100];
+const STREAK_WORDS = ['Three days running. It is becoming a habit.', 'A whole week. Look at you go.', 'Two weeks without a gap.',
+  'A month of showing up.', 'Fifty days. Quietly unstoppable.', 'One hundred days. Legendary.'];
+// A run of quick ticks sends a wave of light down the rest of the list.
+function comboWave() {
+  if (calm.matches || view !== 'list') return;
+  const rows = [...openEl.querySelectorAll(':scope > .row:not(.completing)')].slice(0, 12);
+  rows.forEach((row, i) => {
+    const card = row.querySelector('.card'); if (!card) return;
+    card.classList.remove('wave'); void card.offsetWidth;
+    card.style.setProperty('--w', String(i)); card.classList.add('wave');
+    card.addEventListener('animationend', () => card.classList.remove('wave'), { once: true });
+  });
 }
 let runTimer = 0;
 function showRun() {
@@ -842,8 +948,14 @@ function startDrag(li, pointer, { scrollBox, onDrop }) {
   update();
 }
 
+// Edge strips: a sideways swipe that starts near either side of the screen switches lists, even on a task.
+// The outermost 24px stay with the phone's own back gesture; the middle keeps the task swipes.
+const inEdgeStrip = (x, width = listPane.offsetWidth) => {
+  const strip = Math.max(56, width * 0.15);
+  return (x >= 24 && x < strip) || (x <= width - 24 && x > width - strip);
+};
 const STEPS_AT = 40;              // px to the left where letting go opens a task's steps; further on, it deletes as before
-function watchItems(container, { scrollBox, itemSelector, onDrop, swipe, onSteps = null, cardSelector = '.card', fling = true }) {
+function watchItems(container, { scrollBox, itemSelector, onDrop, swipe, onSteps = null, cardSelector = '.card', fling = true, edges = false }) {
   container.addEventListener('pointerdown', event => {
     if (event.button || gesture) return;
     const li = event.target.closest(itemSelector);
@@ -851,6 +963,20 @@ function watchItems(container, { scrollBox, itemSelector, onDrop, swipe, onSteps
     const canStep = !!onSteps && li.hasAttribute('data-can-step');
     const isDone = 'done' in li.dataset;
     const handle = event.target.closest('.handle');
+    if (handle && edges && event.pointerType === 'touch' && !wide.matches && inEdgeStrip(event.clientX)) {
+      // The grip sits in the right-hand edge strip: up or down carries the task, sideways switches list.
+      const y0 = event.clientY, x0 = event.clientX;
+      const stop = () => { removeEventListener('pointermove', decide); removeEventListener('pointerup', stop); removeEventListener('pointercancel', stop); };
+      const decide = ev => {
+        if (ev.pointerId !== event.pointerId) return;
+        const dx = ev.clientX - x0, dy = ev.clientY - y0;
+        if (Math.hypot(dx, dy) < 8) return;
+        stop();
+        if (Math.abs(dy) >= Math.abs(dx) && !gesture) { handle.focus({ preventScroll: true }); startDrag(li, { pointerId: event.pointerId, clientY: ev.clientY }, { scrollBox, onDrop }); }
+      };
+      addEventListener('pointermove', decide, { passive: false }); addEventListener('pointerup', stop); addEventListener('pointercancel', stop);
+      return;
+    }
     if (handle) {
       event.preventDefault();
       handle.focus({ preventScroll: true });
@@ -880,6 +1006,7 @@ function watchItems(container, { scrollBox, itemSelector, onDrop, swipe, onSteps
         if (Math.hypot(dx, dy) < 8) return;
         clearTimeout(hold);
         if (swipe && card && !gesture && Math.abs(dx) > Math.abs(dy) * 1.3) {
+          if (edges && event.pointerType === 'touch' && !wide.matches && inEdgeStrip(x0)) { detach(); return; }   // the list switcher takes it
           mode = 'swipe'; gesture = 'swipe';
           card.classList.remove('spring');
           try { card.setPointerCapture(event.pointerId); } catch { /* pointer already gone */ }
@@ -938,6 +1065,7 @@ watchItems(content, {
     else setDone(taskId, !('done' in li.dataset), li, { swiped: true });
   },
   onSteps: (li, dx) => toggleSteps(li.dataset.id, { open: true, from: dx }),
+  edges: true,
 });
 watchItems(listsEl, {
   scrollBox: $('home-scroll'),
@@ -955,7 +1083,8 @@ content.addEventListener('contextmenu', event => { if (event.target.closest('.ca
 
 /* ---------- touch: pull down to add ---------- */
 const PULL_AT = 58;
-function watchPull({ box, moved, hint, label, idle, ready, allowed, onRelease }) {
+const PULL_FAR = 150;            // a second stop, further down: let go there to go back to all lists
+function watchPull({ box, moved, hint, label, idle, ready, allowed, onRelease, far = null }) {
   let pull = null;
   box.addEventListener('touchstart', event => {
     pull = event.touches.length === 1 && box.scrollTop <= 0 && !editingId && !draft && !gesture && allowed()
@@ -973,29 +1102,36 @@ function watchPull({ box, moved, hint, label, idle, ready, allowed, onRelease })
     if (event.cancelable) event.preventDefault();
     pull.distance = Math.max(0, (dy - 10) * 0.55);
     moved.style.transform = `translateY(${pull.distance}px)`;
-    const armed = pull.distance >= PULL_AT;
+    const armed = pull.distance >= PULL_AT, deep = !!far && far.allowed() && pull.distance >= PULL_FAR;
     hint.style.opacity = String(Math.min(1, pull.distance / PULL_AT));
-    if (armed !== hint.classList.contains('armed')) {
+    if (armed !== hint.classList.contains('armed') || deep !== hint.classList.contains('deep')) {
       hint.classList.toggle('armed', armed);
-      label.textContent = armed ? ready : idle;
-      if (armed) { buzz(6); sound.play('tick'); }
+      hint.classList.toggle('deep', deep);
+      label.textContent = deep ? far.ready : armed ? ready : idle;
+      hint.querySelector('use')?.setAttribute('href', deep ? '#' + far.icon : '#i-plus');
+      if (armed || deep) { buzz(deep ? 12 : 6); sound.play(deep ? 'lift' : 'tick'); }
+      if (deep) announce(far.ready + '.');
     }
   }, { passive: false });
   const end = event => {
     if (!pull?.active) { pull = null; return; }
     const armed = event.type === 'touchend' && pull.distance >= PULL_AT;
+    const deep = armed && !!far && far.allowed() && pull.distance >= PULL_FAR;
     pull = null; gesture = null;
     moved.classList.add('settle');
     moved.style.transform = '';
     hint.style.opacity = '0';
-    hint.classList.remove('armed');
+    hint.classList.remove('armed', 'deep');
     label.textContent = idle;
-    if (armed) { sound.play('pop'); onRelease(); }
+    hint.querySelector('use')?.setAttribute('href', '#i-plus');
+    if (deep) { suppressClick(box); far.onRelease(); }
+    else if (armed) { sound.play('pop'); onRelease(); }
   };
   box.addEventListener('touchend', end);
   box.addEventListener('touchcancel', end);
 }
-watchPull({ box: scroller, moved: content, hint: $('pull'), label: $('pull-text'), idle: 'Pull to add', ready: 'Release to add', allowed: () => true, onRelease: focusCapture });
+watchPull({ box: scroller, moved: content, hint: $('pull'), label: $('pull-text'), idle: 'Pull to add', ready: 'Release to add', allowed: () => true, onRelease: focusCapture,
+  far: { ready: 'Release for all lists', icon: 'i-lists', allowed: () => !wide.matches, onRelease: () => { sound.play('back'); showHome({ fold: true }); } } });
 watchPull({ box: $('home-scroll'), moved: $('home-content'), hint: $('home-pull'), label: $('home-pull-text'), idle: 'Pull for a new list', ready: 'Release for a new list',
   allowed: () => !searching(), onRelease: () => openListDialog('new', { at: 'top' }) });
 
@@ -1082,10 +1218,13 @@ function ghostPane(list) {
   const open = list.tasks.filter(t => !t.done), doneCount = list.tasks.length - open.length;
   const bar = el('header', 'bar');
   const count = el('p', 'count'); fillMeta(count, list, countText(list));
-  const titles = el('div', 'bar-title'); titles.append(el('div', 'title', list.name), count);
-  bar.append(titles);
+  const row = el('div', 'bar-row'); const back = el('span', 'dock-btn back-btn'); back.append(icon('i-back'));
   const dock = el('nav', 'dock');
-  for (const name of ['i-back', 'i-dice', 'i-focus', 'i-more', 'i-plus']) { const b = el('span', 'dock-btn' + (name === 'i-plus' ? ' primary' : '')); b.append(icon(name)); dock.append(b); }
+  for (const name of ['i-dice', 'i-focus', 'i-more', 'i-plus']) { const b = el('span', 'dock-btn' + (name === 'i-plus' ? ' primary' : '')); b.append(icon(name)); dock.append(b); }
+  row.append(back, dock);
+  const name = el('div', 'title' + (list.icon ? ' has-icon' : ''), list.name); name.dataset.icon = list.icon ?? '';
+  const titles = el('div', 'bar-title'); titles.append(name, count);
+  bar.append(row, titles);
   const dots = el('nav', 'pager');
   if (state.lists.length > 1 && state.lists.length <= 8) {
     for (const other of state.lists) { const dot = el('span'); if (other.id === list.id) dot.setAttribute('aria-current', 'true'); dots.append(dot); }
@@ -1102,7 +1241,7 @@ function ghostPane(list) {
     scroll.append(empty);
   }
   if (doneCount) { const head = el('div', 'done-head'); head.append(el('span', 'done-mock', `${doneCount} done`)); scroll.append(head); }
-  pane.append(bar, dock, dots, scroll);
+  pane.append(bar, dots, scroll);
   return pane;
 }
 function landOnList(target, direction, ghost) {
@@ -1160,10 +1299,11 @@ function slideToList(target, direction) {
 
 listPane.addEventListener('pointerdown', event => {
   if (event.button || event.pointerType === 'mouse' || wide.matches || view !== 'list' || gesture || navBusy) return;
-  if (event.target.closest('.row')) return;                                   // tasks keep their own swipes
-  if (event.target === document.activeElement && event.target.matches('input, textarea')) return;   // moving the text cursor
   const x0 = event.clientX, y0 = event.clientY, width = listPane.offsetWidth;
   if (x0 < 24 || x0 > width - 24) return;                                     // the phone's own edge gestures
+  const fromEdge = event.pointerType === 'touch' && inEdgeStrip(x0, width);
+  if (event.target.closest('.row') && (!fromEdge || event.target.closest('.editing, .steps, .draft'))) return;   // tasks keep their own swipes
+  if (event.target === document.activeElement && event.target.matches('input, textarea')) return;   // moving the text cursor
   let mode = null, dx = 0, ghost = null, ghostDirection = 0, lastX = x0, lastTime = event.timeStamp, speed = 0;
   const neighbour = direction => state.lists[state.lists.findIndex(l => l.id === activeId) + direction];
   const detach = () => { removeEventListener('pointermove', move); removeEventListener('pointerup', up); removeEventListener('pointercancel', up); };
@@ -1258,6 +1398,8 @@ content.addEventListener('click', event => {
   const taskId = li.dataset.id;
   if (event.target.closest('button.steps-chip')) toggleSteps(taskId);
   else if (event.target.closest('.step-x')) removeStep(event.target.closest('.step'));
+  else if (event.target.closest('.tool-due')) { if (commitEditText()) { editingId = null; render({ flip: false }); openDue(taskId); } }
+  else if (event.target.closest('.due-chip')) openDue(taskId);
   else if (event.target.closest('.tool-steps')) { if (commitEditText()) { editingId = null; toggleSteps(taskId, { open: true, focusNew: true }); } }
   else if (event.target.closest('.draft-add')) commitDraft();
   else if (event.target.closest('.draft-cancel')) cancelDraft();
@@ -1342,10 +1484,8 @@ $('clear-done').addEventListener('click', () => {
   const count = list.tasks.filter(t => t.done).length;
   if (act({ type: 'clear_done', listId: list.id }, { toast: `Cleared ${count} done`, undo: true })) { sound.play('delete'); render(); thought.focus({ preventScroll: true }); }
 });
-for (const id of ['back', 'back-top']) $(id).addEventListener('click', () => { if (document.activeElement?.matches?.('input, textarea')) document.activeElement.blur(); sound.play('back'); showHome({ fold: true }); });
-// The header button only shows while a field has the keyboard. Pressing it must not take the focus away first,
-// or it would hide under the finger before the tap lands.
-$('back-top').addEventListener('mousedown', event => event.preventDefault());
+$('back').addEventListener('click', () => { if (document.activeElement?.matches?.('input, textarea')) document.activeElement.blur(); sound.play('back'); showHome({ fold: true }); });
+$('back').addEventListener('mousedown', event => event.preventDefault());   // keeps the keyboard from bouncing before the pane leaves
 $('pager').addEventListener('click', event => {
   const dot = event.target.closest('button');
   if (!dot || dot.dataset.id === activeId) return;
@@ -1553,7 +1693,7 @@ $('quick-close-x').addEventListener('click', () => quickDialog.close());
 /* ---------- list dialog (new, rename, recolour, delete) ---------- */
 const listDialog = $('list-dialog');
 let listDialogMode = 'new';
-$('swatches').replaceChildren(...COLORS.map(color => {
+$('swatches').replaceChildren(...WHEEL.map(color => {
   const label = el('label', 'swatch hue');
   label.style.setProperty('--h', HUES[color]);
   const radio = el('input'); radio.type = 'radio'; radio.name = 'color'; radio.value = color; radio.id = 'color-' + color;
@@ -1561,6 +1701,14 @@ $('swatches').replaceChildren(...COLORS.map(color => {
   label.append(radio);
   return label;
 }));
+$('icons').replaceChildren(...['', ...ICONS].map((glyph, i) => {
+  const label = el('label', 'icon-pick');
+  const radio = el('input'); radio.type = 'radio'; radio.name = 'icon'; radio.value = glyph; radio.id = 'icon-' + i;
+  radio.setAttribute('aria-label', glyph || 'No icon');
+  label.append(radio, el('span', '', glyph));
+  return label;
+}));
+const pickedIcon = () => listDialog.querySelector('input[name="icon"]:checked')?.value ?? '';
 let newListBefore = null;        // where a new list goes: before this list's id, or null for the end
 // The card at the top of the sheet is the real card component, repainted as you type and pick.
 function paintListPreview({ fade = false } = {}) {
@@ -1582,8 +1730,10 @@ function paintListPreview({ fade = false } = {}) {
   $('preview-name').classList.toggle('is-empty', !typed);
   $('preview-count').textContent = listDialogMode === 'new' ? 'Empty' : summary(current());
   $('colour-name').textContent = GEMS[color];
+  paintMark($('preview-mark'), null, pickedIcon());
 }
 $('swatches').addEventListener('change', () => { sound.play('tick'); paintListPreview({ fade: true }); });
+$('icons').addEventListener('change', () => { sound.play('tick'); paintListPreview(); const mark = $('preview-mark'); if (!calm.matches) mark.animate([{ transform: 'scale(0.4) rotate(-20deg)' }, { transform: 'scale(1.15)' }, { transform: 'none' }], { duration: 380, easing: 'ease-out' }); });
 $('list-name').addEventListener('input', () => paintListPreview());
 function openListDialog(mode, { at = 'end', beforeId = null } = {}) {
   listDialogMode = mode;
@@ -1593,6 +1743,8 @@ function openListDialog(mode, { at = 'end', beforeId = null } = {}) {
   $('list-name').value = mode === 'new' ? '' : list.name;
   const color = mode === 'new' ? COLORS.find(c => !state.lists.some(l => l.color === c)) ?? COLORS[state.lists.length % COLORS.length] : list.color;
   $('color-' + color).checked = true;
+  const glyph = mode === 'new' ? '' : list.icon ?? '';
+  for (const radio of $('icons').querySelectorAll('input')) { radio.checked = radio.value === glyph; radio.disabled = mode !== 'new' && isGuest(list); }
   $('list-error').textContent = '';
   $('list-confirm').hidden = true;
   const guest = mode !== 'new' && isGuest(list);
@@ -1629,16 +1781,17 @@ $('list-form').addEventListener('submit', event => {
   event.preventDefault();
   const name = $('list-name').value;
   const color = listDialog.querySelector('input[name="color"]:checked')?.value ?? COLORS[0];
+  const icon = pickedIcon();
   try {
     if (listDialogMode === 'new') {
       const id = crypto.randomUUID();
-      act({ type: 'add_list', id, name, color, ...(newListBefore ? { beforeId: newListBefore } : {}) }, { throws: true });
+      act({ type: 'add_list', id, name, color, ...(icon ? { icon } : {}), ...(newListBefore ? { beforeId: newListBefore } : {}) }, { throws: true });
       listDialog.close();
       sound.play('add');
       openList(id, { focus: true });
       focusCapture();
     } else {
-      act({ type: 'update_list', listId: activeId, name, color }, { throws: true });
+      act({ type: 'update_list', listId: activeId, name, color, ...((current().icon ?? '') !== icon ? { icon } : {}) }, { throws: true });
       listDialog.close();
       render({ flip: false });
     }
@@ -1667,10 +1820,12 @@ $('open-settings').addEventListener('click', () => {
   $('settings-confirm').hidden = true;
   $('sound-toggle').setAttribute('aria-checked', String(sound.enabled));
   $('theme-' + themeChoice()).checked = true;
+  $('cards-' + cardChoice()).checked = true;
   $('size-' + (SIZES.includes(prefs.size) ? prefs.size : 'm')).checked = true;
   syncSurfaceControls();
   $('open-trash').textContent = `Recently deleted (${trashOf(state).length})`;
   renderAccount();
+  renderReminders();
   // Ask the server again each time this screen opens, so a setting changed on the server
   // (such as sign-up being switched on) shows without reloading the app.
   if (!STANDALONE) refreshServerInfo().then(changed => { if (changed && settingsDialog.open) renderAccount(); });
@@ -1696,6 +1851,18 @@ $('theme-choice').replaceChildren(...THEMES.map(([id, name]) => {
   label.append(radio, card);
   return label;
 }));
+$('cards-choice').replaceChildren(...CARD_STYLES.map(([id, name]) => {
+  const label = el('label');
+  const radio = el('input'); radio.type = 'radio'; radio.name = 'cards'; radio.value = id; radio.id = 'cards-' + id;
+  const chip = el('span', 'card-chip'); chip.dataset.cs = id; chip.append(el('i'), el('b'));
+  const card = el('span', 'theme-card'); card.append(chip, el('span', '', name));
+  label.append(radio, card);
+  return label;
+}));
+$('cards-choice').addEventListener('change', event => {
+  prefs.cards = event.target.value; savePrefs(); applyTheme(); sound.play('tick');
+  settingsStatus(`Task cards: ${CARD_STYLES.find(([id]) => id === prefs.cards)[1]}.`);
+});
 function syncSurfaceControls() {
   const glass = prefs.surface === 'glass';
   $(glass ? 'surface-glass' : 'surface-solid').checked = true;
@@ -1916,6 +2083,8 @@ $('login-form').addEventListener('submit', async event => {
     signingUp = false;
     if (!(await enterAccount(result.data.user.username))) { error.textContent = 'Signed in, but your lists could not be loaded. Check the connection and try again.'; return; }
     renderAccount();
+    renderReminders();
+    if (prefs.pushOn && pushReady() && Notification.permission === 'granted') ensureReminders();     // this device already allowed them: keep them going for this account
     settingsStatus('Signed in. Your lists now sync.');
     sound.play('done');
   } catch {
@@ -1925,9 +2094,16 @@ $('login-form').addEventListener('submit', async event => {
 $('logout').addEventListener('click', async () => {
   await sync.flush();
   if (sync.pending()) { settingsStatus(`${plural(sync.pending(), 'change')} have not reached your account yet. Reconnect, then sign out, or they would be lost.`); return; }
+  // This device stops getting the account's reminders.
+  try {
+    const subscription = pushReady() ? await navigator.serviceWorker.ready.then(r => r.pushManager.getSubscription()) : null;
+    if (subscription) { await api('POST', '/api/push/unsubscribe', { endpoint: subscription.endpoint }); await subscription.unsubscribe(); }
+  } catch { /* best effort: the server also drops devices the push service reports gone */ }
+  prefs.pushOn = false; savePrefs();
   try { await api('POST', '/api/logout'); } catch { /* offline: the device copy is still removed below */ }
   leaveAccount();
   renderAccount();
+  renderReminders();
   settingsStatus('Signed out. This device no longer holds your account lists.');
 });
 $('copy-mcp').addEventListener('click', async () => {
@@ -2030,6 +2206,174 @@ function openMove(taskId) {
   openSheet(moveDialog);
   $('move-targets').querySelector('button')?.focus();
 }
+
+/* ---------- due dates and reminders ---------- */
+const dueDialog = $('due-dialog');
+let dueFor = null;                // { listId, taskId } while the sheet is open
+function quickDay(kind, now = new Date()) {
+  const today = localDay(now), weekday = now.getDay();
+  if (kind === 'today') return today;
+  if (kind === 'tomorrow') return addDays(today, 1);
+  if (kind === 'weekend') return addDays(today, weekday === 6 ? 0 : weekday === 0 ? 0 : 6 - weekday);
+  return addDays(today, ((8 - weekday) % 7) || 7);                   // next Monday
+}
+const dayName = day => { const [y, m, d] = day.split('-').map(Number); return new Date(y, m - 1, d).toLocaleDateString(undefined, { weekday: 'short', day: 'numeric', month: 'short' }); };
+function syncDueRemind() {
+  const hasTime = !!$('due-time').value;
+  const on = $('due-remind').getAttribute('aria-checked') === 'true';
+  $('due-remind').disabled = !hasTime;
+  $('due-remind-note').textContent = !hasTime ? 'Pick a time to get a reminder.' : reminderNote(on);
+}
+function openDue(taskId, listId = current().id) {
+  const list = state.lists.find(l => l.id === listId), task = list?.tasks.find(t => t.id === taskId);
+  if (!task) return;
+  dueFor = { listId, taskId };
+  dueDialog.style.setProperty('--h', hueOf(list));
+  $('due-task').textContent = `“${task.text.length > 80 ? task.text.slice(0, 80) + '…' : task.text}”`;
+  for (const kind of ['today', 'tomorrow', 'weekend', 'week']) $('due-q-' + kind).textContent = dayName(quickDay(kind));
+  $('due-date').value = task.due?.date ?? '';
+  $('due-time').value = task.due?.time ?? '';
+  $('due-remind').setAttribute('aria-checked', String(!!task.due?.remind));
+  $('due-clear').hidden = !task.due;
+  remindTouched = !!task.due?.time;
+  for (const b of $('due-quick').children) b.setAttribute('aria-pressed', String(task.due?.date === quickDay(b.dataset.day)));
+  syncDueRemind();
+  openSheet(dueDialog);
+  $('due-quick').querySelector('button').focus();
+}
+function saveDue(date) {
+  if (!dueFor) return;
+  const time = $('due-time').value, remind = !!time && $('due-remind').getAttribute('aria-checked') === 'true';
+  let due = null;
+  if (date) {
+    const [y, m, d] = date.split('-').map(Number), [hh, mm] = (time || '00:00').split(':').map(Number);
+    due = { date, ...(time ? { time, at: new Date(y, m - 1, d, hh, mm).getTime() } : {}), ...(remind ? { remind: true } : {}) };
+  }
+  const { listId, taskId } = dueFor;
+  dueDialog.close();
+  if (!act({ type: 'set_due', listId, itemId: taskId, due }, { toast: due ? `Due ${dueLabel(due)}` : 'Date removed', undo: true })) return;
+  sound.play(due ? 'due' : 'tick'); buzz(8);
+  render({ flip: false, focus: due ? 'dd:' + taskId : 't:' + taskId });
+  const chip = openEl.querySelector(`.row[data-id="${CSS.escape(taskId)}"] .due-chip`);
+  if (chip && !calm.matches) chip.animate([{ transform: 'scale(0.4)', opacity: 0 }, { transform: 'scale(1.12)', opacity: 1, offset: 0.6 }, { transform: 'none' }], { duration: 420, easing: 'ease-out' });
+  if (remind) ensureReminders();
+}
+$('due-quick').addEventListener('click', event => { const b = event.target.closest('button'); if (b) saveDue(quickDay(b.dataset.day)); });
+$('due-save').addEventListener('click', () => { if (!$('due-date').value && $('due-time').value) $('due-date').value = localDay(); saveDue($('due-date').value); });
+$('due-clear').addEventListener('click', () => saveDue(null));
+let remindTouched = false;
+$('due-time').addEventListener('input', () => {
+  if ($('due-time').value && !remindTouched) $('due-remind').setAttribute('aria-checked', 'true');      // a time usually means "remind me"
+  syncDueRemind();
+});
+$('due-remind').addEventListener('click', () => {
+  remindTouched = true;
+  const next = $('due-remind').getAttribute('aria-checked') !== 'true';
+  $('due-remind').setAttribute('aria-checked', String(next)); sound.play('tick'); syncDueRemind();
+});
+
+// Everything due today or overdue, across lists, soonest first. Tapping one opens it in its list.
+const agendaDialog = $('agenda-dialog');
+function renderAgenda() {
+  const now = new Date(), groups = { late: [], today: [], later: [] };
+  for (const list of state.lists) for (const task of list.tasks) if (!task.done && task.due) groups[dueState(task.due, now)].push({ list, task });
+  const body = $('agenda-body'); body.replaceChildren();
+  const soon = addDays(localDay(now), 7);
+  groups.later = groups.later.filter(({ task }) => task.due.date <= soon);
+  for (const [key, title] of [['late', 'Overdue'], ['today', 'Today'], ['later', 'Next 7 days']]) {
+    const items = groups[key].sort((a, b) => dueAt(a.task.due) - dueAt(b.task.due));
+    if (!items.length) continue;
+    const section = el('section', 'agenda-group'); section.dataset.when = key;
+    section.append(el('h3', '', title));
+    const stack = el('div', 'stack');
+    for (const { list, task } of items) {
+      const b = el('button', 'agenda-item hue'); b.type = 'button'; b.style.setProperty('--h', hueOf(list));
+      b.dataset.list = list.id; b.dataset.task = task.id;
+      b.append(el('span', 'agenda-text', task.text), el('small', '', `${list.icon ? list.icon + ' ' : ''}${list.name} · ${dueLabel(task.due, now)}`));
+      stack.append(b);
+    }
+    section.append(stack);
+    body.append(section);
+  }
+  if (!body.children.length) body.append(el('p', 'note', 'Nothing due this week. Add a date from a task’s edit bar.'));
+}
+function openAgenda() { renderAgenda(); sound.play('pop'); openSheet(agendaDialog); agendaDialog.querySelector('.agenda-item, [data-close]')?.focus(); }
+$('pulse').addEventListener('click', event => { if (event.target.closest('#due-open')) openAgenda(); });
+$('agenda-body').addEventListener('click', event => {
+  const b = event.target.closest('.agenda-item'); if (!b) return;
+  agendaDialog.close();
+  openList(b.dataset.list);
+  requestAnimationFrame(() => revealTask(b.dataset.task));
+});
+function revealTask(taskId) {
+  const row = openEl.querySelector(`.row[data-id="${CSS.escape(taskId)}"]`);
+  if (!row) return;
+  row.scrollIntoView({ block: 'center', behavior: calm.matches ? 'auto' : 'smooth' });
+  row.classList.remove('found'); void row.offsetWidth; row.classList.add('found');
+}
+
+// Reminders arrive as real notifications (Web Push), sent by the server at the chosen time, so they come
+// even when the app is closed. That needs an account, a service worker and the phone's permission.
+// On iPhone, web notifications only exist for the home-screen app.
+const pushReady = () => !STANDALONE && 'serviceWorker' in navigator && 'PushManager' in window && 'Notification' in window;
+const iosBrowser = () => /iP(hone|ad|od)/.test(navigator.userAgent) && !navigator.standalone && !matchMedia('(display-mode: standalone)').matches;
+function reminderBlock() {
+  if (STANDALONE) return 'Reminders need the real app with an account; this preview only shows the dates.';
+  if (iosBrowser()) return 'On iPhone, add Quiet List to your Home Screen (Share → Add to Home Screen) to get reminders.';
+  if (!pushReady()) return 'This browser cannot show reminders. The date still shows on the task.';
+  if (!account) return 'Sign in to get reminders. The date still shows on the task.';
+  if (Notification.permission === 'denied') return 'Notifications are blocked for this site in your phone or browser settings.';
+  return '';
+}
+function reminderNote(on) {
+  const blocked = reminderBlock();
+  if (blocked) return blocked;
+  return on ? (prefs.pushOn ? 'You will get a notification at that time.' : 'You will be asked to allow notifications.') : 'A notification at that time.';
+}
+const b64url = bytes => btoa(String.fromCharCode(...new Uint8Array(bytes))).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+const unb64url = text => Uint8Array.from(atob(text.replace(/-/g, '+').replace(/_/g, '/') + '==='.slice((text.length + 3) % 4)), c => c.charCodeAt(0));
+async function ensureReminders({ quiet = true } = {}) {
+  if (reminderBlock()) { if (!quiet) renderReminders(); return false; }
+  try {
+    const permission = Notification.permission === 'granted' ? 'granted' : await Notification.requestPermission();
+    if (permission !== 'granted') { renderReminders(); if (!quiet) settingsStatus('Notifications were not allowed.'); return false; }
+    const key = await api('GET', '/api/push/key');
+    if (!key.ok || !key.data?.key) throw new Error('Reminders are not set up on the server yet.');
+    const registration = await navigator.serviceWorker.ready;
+    let subscription = await registration.pushManager.getSubscription();
+    const wanted = unb64url(key.data.key);
+    if (subscription && subscription.options?.applicationServerKey && b64url(subscription.options.applicationServerKey) !== key.data.key) { await subscription.unsubscribe(); subscription = null; }
+    subscription ??= await registration.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: wanted });
+    const saved = await api('POST', '/api/push/subscribe', subscription.toJSON());
+    if (!saved.ok) throw new Error(saved.data?.error || 'Could not turn reminders on.');
+    prefs.pushOn = true; savePrefs(); renderReminders();
+    return true;
+  } catch (error) {
+    if (!quiet) settingsStatus(error.message || 'Could not turn reminders on.');
+    else showToast(error.message || 'Could not turn reminders on.');
+    renderReminders();
+    return false;
+  }
+}
+function renderReminders() {
+  const blocked = reminderBlock(), on = !blocked && prefs.pushOn && Notification.permission === 'granted';
+  $('reminders-status').textContent = blocked || (on ? 'On for this device. Tasks with a time and “Remind me” send a notification.' : 'Off for this device.');
+  $('reminders-on').hidden = !!blocked || on;
+  $('reminders-test').hidden = !on;
+}
+$('reminders-on').addEventListener('click', () => ensureReminders({ quiet: false }));
+$('reminders-test').addEventListener('click', async () => {
+  const sent = await api('POST', '/api/push/test').catch(() => null);
+  settingsStatus(sent?.ok ? `Test sent to ${sent.data.sent} device${sent.data.sent === 1 ? '' : 's'}. It should arrive in a few seconds.` : sent?.data?.error || 'Could not send a test.');
+});
+// A tapped notification opens the task it was about.
+function openFromReminder(listId, taskId) {
+  if (!state.lists.some(l => l.id === listId)) return;
+  for (const dialog of document.querySelectorAll('dialog[open]')) dialog.close();
+  openList(listId);
+  requestAnimationFrame(() => revealTask(taskId));
+}
+navigator.serviceWorker?.addEventListener('message', event => { if (event.data?.type === 'open-task') openFromReminder(event.data.listId, event.data.taskId); });
 
 /* ---------- pick one for me ---------- */
 const pickDialog = $('pick-dialog');
@@ -2577,7 +2921,7 @@ function renderStage() {
     box.setAttribute('aria-label', (task.done ? 'Reopen: ' : 'Done: ') + task.text);
     label.append(box);
     const words = el('div'); const steps = stepsOf(task);
-    words.append(el('b', '', task.text), el('small', '', list.name + (steps.length ? ` · ${steps.filter(s => s.done).length}/${steps.length} steps` : '')));
+    words.append(el('b', '', task.text), el('small', '', (list.icon ? list.icon + ' ' : '') + list.name + (steps.length ? ` · ${steps.filter(s => s.done).length}/${steps.length} steps` : '')));
     li.append(label, words);
     return li;
   }));
@@ -2911,6 +3255,11 @@ if (!STANDALONE && 'serviceWorker' in navigator && (location.protocol === 'https
 }
 if (location.hash) route(); else setHash('list-' + activeId, true);
 // Opened from a home-screen shortcut: do what it says, then drop the marker from the address.
+const fromReminder = new URLSearchParams(location.search);
+if (fromReminder.get('task')) {
+  try { history.replaceState(null, '', location.pathname + location.hash); } catch { /* harmless */ }
+  sessionReady.then(() => openFromReminder(fromReminder.get('list'), fromReminder.get('task')));
+}
 const shortcut = new URLSearchParams(location.search).get('shortcut');
 if (shortcut) {
   try { history.replaceState(null, '', location.pathname + location.hash); } catch { /* some hosts refuse; harmless */ }

@@ -14,14 +14,16 @@ automated tests listed under Verification; the things that still need a real pho
 | Turn a note into tasks | Paste several lines into "Add a thought" | List options → Smart paste. Review the split (lines, sentences or commas), edit, join or remove rows, then add; one Undo takes the batch back |
 | Add steps to a task | Swipe a task part-way left and let go | Open the task → Steps; the steps chip on the task; `S` on a focused task. Three steps at most |
 | Focus on three tasks | — | The target button in a list: choose three (from any list), see only those full-screen |
-| Back to all lists | Swipe up all the way to the top edge; "Release to view all lists" appears; let go there. Moving back down cancels | The back button in the dock, or the phone's own back gesture |
+| Back to all lists | Pull the list down far, past "Release to add", until "Release for all lists" shows; let go. Or swipe up all the way to the top edge. Moving back cancels | The back button top left, or the phone's own back gesture |
+| Due date / reminder | — | Open the task → calendar button, or tap its date chip: Today, Tomorrow, This weekend, Next week, or any date and time, with "Remind me" |
+| What is due | — | The "due today · overdue" chip on the Lists screen opens everything due, across lists |
 | Insert a task between two others | Spread two fingers apart between them | Open a task → Insert below; or `+` on a focused task |
 | Done / reopen | Swipe a task right | Tick the circle |
 | Delete a task | Swipe a task all the way left | Open the task → Delete. Undo in the toast or Ctrl/⌘+Z; Recently deleted keeps it 30 days |
 | Reorder | Hold and drag, or drag the grip | Arrow keys on the grip; Up / Down while editing |
 | Move a task to another list | — | Open the task → Move |
 | Pick one for me | — | The dice button in a list |
-| Switch list | Swipe sideways anywhere that is not a task | Dots under the title, `[` `]`, the Lists screen |
+| Switch list | Swipe sideways starting near either side of the screen (even on a task), or anywhere that is not a task | Dots under the title, `[` `]`, the Lists screen |
 | New list at the top | Pull the Lists screen down | New list button, then reorder |
 | New list at the end | Tap the empty space under the lists | New list button |
 | New list between two lists | Spread two fingers apart between them | New list button, then reorder with the grip or arrow keys |
@@ -29,8 +31,9 @@ automated tests listed under Verification; the things that still need a real pho
 | Delete a whole list | Swipe the list left, then confirm | Focus the list and press `Delete`, or List options → Delete list |
 | Search every list | — | The search field on the Lists screen |
 
-**How the gestures stay apart.** One finger: a touch that starts on a task belongs to that task; a sideways touch that starts
-anywhere else switches list; every touch commits to one direction in its first 10px, so a vertical drag only scrolls or pulls.
+**How the gestures stay apart.** One finger: a sideways touch that starts in the strip near either side of the screen (from 24px
+to about 15% of its width) switches list, even on a task; a touch that starts on the middle of a task belongs to that task; a
+sideways touch that starts anywhere else switches list; every touch commits to one direction in its first 10px, so a vertical drag only scrolls or pulls.
 Touches that start within 24px of the screen edge are left to the phone's own back gesture. Two fingers: only a vertical spread
 with the gap between two rows under it inserts; a pinch-in, a sideways stretch or two fingers moving together do nothing. The
 moment a second finger lands, no one-finger gesture can start.
@@ -43,7 +46,7 @@ and Settings has a Text size control. Page zoom is never disabled globally.
 mark under the card is a neutral steps icon until the delete distance is reached, where it turns red exactly as before. Ticking a
 step never completes the task. Steps travel with the task (move, sync, backup, Recently deleted).
 
-**Focus.** A session holds one to three tasks (three whenever three are open). It survives closing the app; the dock button shows
+**Focus.** A session holds one to three tasks (three whenever three are open). It survives closing the app; the target button shows
 a dot while one is running. Finishing the last task plays its own celebration (rings of light and a three-note figure), different
 from a list's finale. A list that gets cleared from inside a session is celebrated when the session closes.
 
@@ -65,20 +68,36 @@ counts again only after something new was added to it). Trophies arrive at 1, 5,
 unlock at 3, 10 and 25. The tally is stored with the lists, so it follows the account. Finishing tasks within about three seconds
 of each other climbs a scale and shows a ×2, ×3… counter.
 
-**Look and motion.** Calm, neutral surfaces. Task text is the largest and heaviest thing on screen. A list's colour appears
-only as a small dot beside its name, the tick ring, the primary button and the focus ring. On phones every action sits in a dock at
-the bottom, within thumb reach; while the keyboard is up the dock steps aside and a button in the header leads back to all lists.
-On wide screens the dock moves beside the title. Sheets rise from the bottom edge and can be closed with the X, a Done/Cancel
+**Look and motion.** Every action for a screen sits in its top bar, top right (back on the left), so nothing is ever drawn over
+the rows; the list's name has its own line underneath. On the Lists screen each list card is washed in its own colour, with a ring
+that fills as its tasks get done and its emoji, if it has one; above them sit today's count, the streak and anything due; a slow
+drift of the lists' colours moves behind. Task text is the largest and heaviest thing on screen. Sheets rise from the bottom edge and can be closed with the X, a Done/Cancel
 button, a tap outside, Escape, or by dragging the handle down. They never enter the phone's status bar / Dynamic Island or
 home-indicator areas, and sit on top of the keyboard when it is open. Nothing waits on an animation. With Reduce Motion on, nothing
 slides, scales or sweeps: screens swap at once, sheets use a short fade, and celebrations are described instead of animated.
 
+**Task cards.** Settings → Task cards paints every task card in one style, whatever each list's colour: List colour (the
+default), Candy, Ocean glass, Sunset, Mint, Midnight neon or Paper. Each style brings its own ink, so it keeps its contrast on every
+theme and surface (measured). It is a per-device choice.
+
+**Colours and icons.** Twelve list colours, each named after a stone (Coral, Citrine, Peridot, Jade, Tanzanite and Tourmaline are
+new), and an optional emoji per list, shown on its card, its title and in Focus.
+
+**Due dates and reminders.** Any task can have a date, optionally a time. The chip on the card says Today, Tomorrow, a weekday or
+a date, turns red once it is overdue, and opens the date sheet. With a time and "Remind me", the server sends a real notification
+at that time, even when the app is closed: Settings → Reminders turns them on for each device and can send a test. That needs an
+account; on iPhone it works only in the home-screen app (iOS 16.4 or later). The notification's text is encrypted for that one
+device before it leaves the server (RFC 8291); Apple's, Google's or Mozilla's push service carries only ciphertext.
+
+**Streak.** Each day with at least one finished task extends the streak; it shows as a flame on the Lists screen and is celebrated
+at 3, 7, 14, 30, 50 and 100 days. Finishing tasks in quick succession also sends a wave of light down the rest of the list.
+
 **Surfaces.** Settings → Surfaces chooses Solid or Frosted glass with a Transparency slider (10 to 100%). Cards become translucent;
-the dock, sheets and banners also blur what is behind them. Each surface has a floor it cannot go below, and a card being swiped or
+sheets and banners also blur what is behind them. Each surface has a floor it cannot go below, and a card being swiped or
 dragged turns solid, so text and controls keep their contrast at every level (measured, see Verification).
 
-**Settings** (gear in the Lists screen's dock): Sound effects, Theme (Jewel, Velvet Noir, Neon Arcade, Aurora, Sunset Lacquer,
-Light, Match phone), Surfaces, Text size, Account, Backup and Recently deleted. Sounds are synthesized in the browser, play only in
+**Settings** (sliders button in the Lists screen's top bar): Sound effects, Theme (Jewel, Velvet Noir, Neon Arcade, Aurora, Sunset
+Lacquer, Light, Match phone), Task cards, Surfaces, Text size, Reminders, Account, Backup and Recently deleted. Sounds are synthesized in the browser, play only in
 response to your own touches, never on load and never for changes arriving from another device.
 
 ## What exists
@@ -91,6 +110,8 @@ response to your own touches, never on load and never for changes arriving from 
 | Sync across devices | Working. Devices on one account see each other's changes within about 8 seconds; offline changes queue and send later. |
 | Sharing one list with one person | Working between two accounts on the same server. Tested with two emulated phones, not yet with two real ones. |
 | Installable home-screen app | Manifest, icons, shortcuts and offline shell are served. |
+| Due dates | Working, on every device and through sync. |
+| Reminders (push notifications) | Built and tested against the encryption standard's own example and a stand-in push service. Needs the one-time key setup below; **not yet tried on a real phone.** |
 | Assistant endpoint (MCP) | Working at `/mcp`, protected by OAuth 2.1 with PKCE. Tested with the official MCP client library. **Not tested with ChatGPT.** |
 | Data from earlier versions | Loads unchanged. A stored document without steps, sharing or suggestions is not rewritten by opening it; tests cover a 21-list, 205-task document byte for byte. |
 
@@ -116,6 +137,11 @@ repository; to set the same thing up on another account:
 3. Pick `quiet-list`. Keep the project name **quiet-list** (it must match `wrangler.toml`). Leave the build command empty and the deploy command as `npx wrangler deploy`.
 4. **Save and Deploy**. Later pushes to `main` redeploy automatically.
 5. In the Worker's **Settings → Variables and Secrets**, add a **Secret** named `SETUP_CODE` with a long random phrase of your own.
+
+6. Reminders (optional): a notification signing key pair (VAPID). The public half goes in `wrangler.toml` as `VAPID_PUBLIC`
+   (with `PUSH_SUBJECT`, the app's own https address); the private half only as a **Secret** named `VAPID_PRIVATE`. The
+   `[triggers]` block in `wrangler.toml` runs the reminder check once a minute (well inside the free plan). Without the key, the
+   app works as before and the Reminders setting says they are not set up.
 
 Deploying from a computer instead also works: `npx wrangler login`, then `npx wrangler deploy`, then `npx wrangler secret put SETUP_CODE`.
 
@@ -184,7 +210,9 @@ npm test
 npm run test:e2e
 ```
 
-- `npm test`: 39 tests. Model (insert position, move, Recently deleted, cleared tally, steps, suggestions, list pointers), server (sign-up gate, lockout, two-device sync, retry safety, cross-account isolation, cross-site refusal, OAuth attack cases, revoke, sharing between two accounts including forged pointers and expiry, suggestions applied only on approval, the sharing table healing itself), and the official MCP client library end to end. A 21-list, 205-task document in the previous version's shape is checked to load byte for byte and to change only where it is edited.
+- `npm test`: 50 tests. Model (insert position, move, Recently deleted, cleared tally, steps, suggestions, list pointers), server (sign-up gate, lockout, two-device sync, retry safety, cross-account isolation, cross-site refusal, OAuth attack cases, revoke, sharing between two accounts including forged pointers and expiry, suggestions applied only on approval, the sharing table healing itself), and the official MCP client library end to end. Round 5 adds: twelve colours, list icons, due dates, the streak; Web Push
+encryption reproducing RFC 8291's worked example byte for byte, a signed VAPID token, reminders sent once at their time and only
+to their owner, the reminder index following moves, completions and deletions, and dead devices being forgotten. A 21-list, 205-task document in the previous version's shape is checked to load byte for byte and to change only where it is edited.
 - `npm run test:e2e` (needs Playwright + Chromium): 62 scenarios at emulated iPhone and Android sizes with real one- and two-finger touch events, and at desktop size with mouse and keyboard. Everything the earlier versions tested (every gesture and its non-gesture twin, gesture conflicts, zoom, sound rules, trophies and finales, search, move, Recently deleted, safe areas, sheet dismissal, frame times with the processor slowed 4x, two phones syncing on one account, offline catch-up, the assistant flow), plus: steps by part-way swipe, chip, toolbar and keyboard, with the full swipe still deleting; Smart paste review, edit and undo; Focus sessions including the Reduce Motion version; the top-edge swipe (hint only at the edge, release, cancel, and scrolling / pull-to-add / swipes / paging unaffected); reward previews changing nothing; home-screen shortcut addresses; the old-shape 21-list document; the assistant's suggestions approved and dismissed across two phones; and one list shared between two accounts on separate devices. `ONLY=<pattern>` runs a subset.
 - Contrast is measured from rendered pixels, not from colour tokens: each scenario photographs the screen with and without its text and compares the text colour with what is really behind every glyph. Across six themes, Solid and Frosted glass at 10%, 55% and 100% transparency, at phone and desktop sizes, the lowest text contrast is 6.0:1 and the lowest icon contrast 12:1 (the targets are 4.5:1 and 3:1).
 - `tests/worker-smoke.mjs`: the same server in Cloudflare's local Workers runtime with a local D1 database (`npm run cf:dev`), including steps, suggestions and sharing.
@@ -195,5 +223,6 @@ Not verified, needs real hardware: iPhone Safari and Android Chrome themselves (
 
 - `dist/` — the app. `model.js` (data rules, shared with the server), `store.js` (browser-local lists), `sync.js` (account copy and change queue), `sw.js` (offline shell).
 - `server/app.js` — the whole server as one portable handler. `node.js` and `worker.js` are thin hosts for it.
-- `server/migrations/` — database schema for Cloudflare D1. `0002_shares.sql` adds the sharing table; the server also creates it on first use, so a deploy needs no manual step.
+- `server/push.js` — Web Push (message encryption and VAPID) with Web Crypto only, no library.
+- `server/migrations/` — database schema for Cloudflare D1. `0002_shares.sql` adds the sharing table and `0003_reminders.sql` the reminder tables; the server also creates them on first use, so a deploy needs no manual step.
 - `tests/` — all of the above.

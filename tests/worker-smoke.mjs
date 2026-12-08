@@ -86,6 +86,23 @@ assert.equal(res.status, 200);
 assert.equal((await state(guest)).doc.lists.some(l => l.id === sharedId), false, 'after sharing ends the guest no longer has the list');
 assert.deepEqual((await state(phone)).doc.lists.find(l => l.id === sharedId).tasks.map(t => t.text), ['From the guest'], 'and the owner keeps every task');
 
+// round 5: icons, due dates through the assistant, and reminders (the cron handler runs in this runtime too)
+assert.equal((await ops(phone, { type: 'update_list', listId: privateId, icon: '🌱', color: 'plum' }))[0].ok, true);
+const remindAt = Date.now() + 1500, dueTask = randomUUID();
+assert.deepEqual((await ops(phone, { type: 'add_item', listId: list.id, id: dueTask, text: 'Sample reminder' },
+  { type: 'set_due', listId: list.id, itemId: dueTask, due: { date: '2031-01-01', time: '09:00', at: remindAt, remind: true } })).map(r => r.ok), [true, true]);
+assert.deepEqual((await call('get_list', { list_id: list.id })).structuredContent.tasks.find(t => t.id === dueTask).due, { date: '2031-01-01', time: '09:00' });
+const key = (await (await fetch(base + '/api/push/key')).json()).key;
+if (key) {
+  const pair = await crypto.subtle.generateKey({ name: 'ECDH', namedCurve: 'P-256' }, true, ['deriveBits']);
+  const p256dh = Buffer.from(await crypto.subtle.exportKey('raw', pair.publicKey)).toString('base64url');
+  res = await post(phone, '/api/push/subscribe', { endpoint: 'https://push.invalid/smoke-device', keys: { p256dh, auth: randomBytes(16).toString('base64url') } });
+  assert.equal(res.status, 200);
+}
+await new Promise(r => setTimeout(r, 2000));
+res = await fetch(base + '/__scheduled?cron=*+*+*+*+*');
+console.log(`reminder key configured: ${!!key}; scheduled handler answered ${res.status}`);
+
 const t0 = Date.now();
 await fetch(base + '/api/login', { method: 'POST', headers: json, body: JSON.stringify({ username: name, password }) });
 console.log(`smoke ok against ${base} (sign-in took ${Date.now() - t0} ms)`);

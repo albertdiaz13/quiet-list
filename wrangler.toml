@@ -19,3 +19,8 @@ migrations_dir = "server/migrations"
 # Task reminders: once a minute the Worker sends the push notifications that have come due (free plan: fine).
 [triggers]
 crons = ["* * * * *"]
+
+# Public half of the reminder key pair (safe to publish; the private half is the VAPID_PRIVATE secret).
+[vars]
+VAPID_PUBLIC = "BGU95MbuR44AeMHzXdJsPJm4vjzWYn9sTZw6GdbsryWV53MxziB3vnWcDvDho5ctGATYhlfWYcLt-oI3K8Hhrhk"
+PUSH_SUBJECT = "https://quiet-list.albertdiaz13.workers.dev"

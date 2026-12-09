@@ -1090,3 +1090,84 @@ dialog.stage::backdrop { background: var(--bg); }
 .agenda-item::before { content: ""; position: absolute; left: 0; top: 10px; bottom: 10px; width: 4px; border-radius: 0 3px 3px 0; background: var(--jewel); }
 .agenda-text { font-weight: 650; overflow-wrap: anywhere; }
 .agenda-item small { color: var(--muted); font-size: 0.8125rem; font-weight: 500; }
+
+/* ---------- round 6 ---------- */
+/* A list's room: its header wears the list's own solid colour, with a bar that fills as things get done. */
+#list > .bar, .pane.ghost > .bar {
+  --ink: var(--on-tile); --muted: var(--on-tile);
+  color: var(--on-tile);
+  background: radial-gradient(120% 160% at 0% 0%, oklch(1 0 0 / 0.16), transparent 55%), linear-gradient(150deg, var(--tile), var(--tile2));
+  border-radius: 0 0 26px 26px; padding-bottom: 14px; margin-bottom: 4px;
+  box-shadow: inset 0 -1px 0 oklch(1 0 0 / 0.12), 0 16px 34px -20px oklch(var(--tint-l) var(--tint-c) var(--h) / 0.9);
+}
+#list > .bar .dock-btn.primary, .pane.ghost > .bar .dock-btn.primary { background: var(--on-tile); color: var(--tile); box-shadow: 0 8px 18px -10px oklch(0 0 0 / 0.5); }
+#list > .bar .dock-btn.primary::before, .pane.ghost > .bar .dock-btn.primary::before { opacity: 0.5; }
+@media (hover: hover) { #list > .bar .dock-btn:hover { background: color-mix(in oklch, var(--on-tile) 14%, transparent); } #list > .bar .dock-btn.primary:hover { background: var(--on-tile); } }
+#list > .bar :focus-visible { outline-color: var(--on-tile); }
+.progress { height: 5px; margin-top: 8px; border-radius: 3px; background: color-mix(in oklch, var(--on-tile) 24%, transparent); overflow: hidden; }
+.progress i { display: block; height: 100%; width: calc(var(--p, 0) * 1%); border-radius: inherit; background: var(--on-tile); transition: width 0.7s var(--ease-out); }
+.bar .count { opacity: 0.92; }
+
+/* Dates read from what is typed */
+.when-chip {
+  display: inline-flex; align-items: center; gap: 6px; min-height: 36px; margin: 8px 0 2px; padding: 0 8px 0 10px; border-radius: 18px;
+  font-size: 0.875rem; font-weight: 700; color: var(--ink);
+  background: oklch(var(--accent-lc) var(--accent-h, var(--h)) / 0.2); box-shadow: inset 0 0 0 1px oklch(var(--accent-lc) var(--accent-h, var(--h)) / 0.5);
+  animation: chip-in 0.32s var(--spring) both;
+}
+.when-chip[hidden] { display: none; }
+.when-chip svg { width: 16px; height: 16px; color: var(--accent); }
+.when-chip .when-x { width: 14px; height: 14px; color: var(--muted); margin-left: 2px; }
+#thought-when { margin-left: 4px; }
+
+/* Repeat */
+.repeat-picks { clear: both; display: flex; flex-wrap: wrap; gap: 6px; padding-top: 4px; }
+.repeat-picks button {
+  min-height: 40px; padding: 0 14px; border-radius: 20px; font-size: 0.875rem; font-weight: 700; color: var(--muted);
+  background: var(--well); border: 1.5px solid transparent; transition: transform 0.2s var(--spring), border-color 0.2s, color 0.2s;
+}
+.repeat-picks button[aria-checked="true"] { color: var(--ink); border-color: var(--accent); background: oklch(var(--accent-lc) var(--h) / 0.15); }
+.repeat-picks button:active { transform: scale(0.94); }
+.due-chip .again { width: 14px; height: 14px; margin-left: -1px; opacity: 0.85; }
+
+/* Stars: pinned to the top, with a little light of their own */
+.star-mark { position: absolute; top: -7px; left: -6px; width: 22px; height: 22px; z-index: 2; pointer-events: none;
+  color: oklch(0.85 0.17 88); filter: drop-shadow(0 2px 4px oklch(0.4 0.1 70 / 0.55)); }
+.row[data-star] > .card { border-color: oklch(0.83 0.15 85 / 0.75); box-shadow: var(--shadow), 0 0 0 1px oklch(0.83 0.15 85 / 0.35), 0 8px 24px -12px oklch(0.8 0.16 80 / 0.7); }
+.tool-star[aria-pressed="true"] svg { color: oklch(0.8 0.16 82); }
+.card.starring { animation: starring 0.7s var(--ease-out); }
+.card.starring .star-mark { animation: star-pop 0.6s var(--spring); }
+@keyframes starring { 0% { box-shadow: var(--shadow), 0 0 0 0 oklch(0.85 0.17 85 / 0.8); } 100% { box-shadow: var(--shadow), 0 0 0 14px oklch(0.85 0.17 85 / 0); } }
+@keyframes star-pop { from { transform: scale(0) rotate(-90deg); } }
+
+/* Today: what is due, across every list, above them all */
+.today-tile {
+  position: relative; display: flex; align-items: center; gap: 12px; width: 100%; min-height: 74px; padding: 12px 12px 12px 14px; margin-bottom: 10px;
+  text-align: left; border-radius: var(--r-tile); overflow: hidden; isolation: isolate;
+  --tl: 0.83; --tc: 0.15; --th: 75; --t2: 55;
+  color: oklch(0.22 0.05 60);
+  background: radial-gradient(120% 160% at 0% 0%, oklch(1 0 0 / 0.25), transparent 55%), linear-gradient(140deg, oklch(var(--tl) var(--tc) var(--th)), oklch(calc(var(--tl) - 0.06) var(--tc) var(--t2)));
+  border: 1px solid oklch(1 0 0 / 0.2); box-shadow: inset 0 1px 0 oklch(1 0 0 / 0.35), 0 14px 30px -16px oklch(0.75 0.16 60 / 0.8);
+  animation: tile-in 0.5s var(--ease-out) both;
+}
+.today-tile[hidden] { display: none; }
+.today-tile[data-late] { --tl: 0.5; --tc: 0.19; --th: 28; --t2: 12; color: oklch(0.99 0.01 20); box-shadow: inset 0 1px 0 oklch(1 0 0 / 0.25), 0 14px 30px -16px oklch(0.5 0.19 25 / 0.9); }
+.today-mark { flex: none; width: 42px; height: 42px; border-radius: 50%; display: grid; place-items: center; background: color-mix(in oklch, currentColor 14%, transparent); }
+.today-mark svg { width: 22px; height: 22px; animation: ring-bell 3s ease-in-out 1s infinite; transform-origin: 50% 15%; }
+.today-body { flex: 1; min-width: 0; display: grid; gap: 1px; }
+.today-title { font: 750 1.1875rem/1.15 var(--font-display); letter-spacing: -0.015em; }
+.today-count { font-size: 0.875rem; font-weight: 700; }
+.today-names { font-size: 0.8125rem; font-weight: 500; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.today-go { flex: none; width: 22px; height: 22px; transform: scaleX(-1); opacity: 0.8; }
+.today-tile:active { transform: scale(0.985); transition: transform 0.12s; }
+
+/* Harmonise */
+.harmony-picks { clear: both; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; padding-top: 4px; }
+.harmony-picks button {
+  display: grid; gap: 8px; padding: 10px 12px 12px; border-radius: 16px; text-align: left; font-weight: 700; font-size: 0.875rem;
+  background: var(--well); border: 1.5px solid transparent; transition: transform 0.2s var(--spring), border-color 0.2s;
+}
+.harmony-picks button i { display: block; height: 22px; border-radius: 11px; box-shadow: inset 0 1px 0 oklch(1 0 0 / 0.3); }
+.harmony-picks button:active { transform: scale(0.96); }
+@media (hover: hover) { .harmony-picks button:hover { border-color: var(--accent); } }
+@media (prefers-reduced-motion: reduce) { .progress i { transition: none; } .today-tile, .when-chip, .card.starring, .card.starring .star-mark, .today-mark svg { animation: none !important; } }

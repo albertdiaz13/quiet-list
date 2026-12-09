@@ -574,3 +574,23 @@ test('assistant: due dates in get_list, add_task and edit_task; bad dates refuse
   assert.equal('due' in cleared, false);
   assert.equal((await tool(token, 'edit_task', { list_id: list.id, task_id: added.id })).isError, true, 'nothing to change');
 });
+
+test('assistant: completing a repeating task brings it back on its next date', async () => {
+  const owner = await account('repeat-owner');
+  const { tokens } = await connect(owner);
+  const token = tokens.access_token;
+  const list = await firstList(owner);
+  const { version } = (await owner.json('GET', '/api/state')).body;
+  const id = randomUUID();
+  const sent = await owner.json('POST', '/api/ops', { baseVersion: version, ops: [
+    op({ type: 'add_item', listId: list.id, id, text: 'Water the sample plants' }),
+    op({ type: 'set_due', listId: list.id, itemId: id, due: { date: '2031-04-05', repeat: 'week' } }),
+  ] });
+  assert.equal(sent.status, 200);
+  const done = JSON.parse((await tool(token, 'complete_task', { list_id: list.id, task_id: id })).content[0].text);
+  assert.equal(done.updated.done, false, 'it stays open');
+  assert.deepEqual(done.updated.due, { date: '2031-04-12', repeat: 'week' });
+  // a task without a repeat closes as before
+  const plain = JSON.parse((await tool(token, 'add_task', { list_id: list.id, text: 'Sample one-off' })).content[0].text).added;
+  assert.equal(JSON.parse((await tool(token, 'complete_task', { list_id: list.id, task_id: plain.id })).content[0].text).updated.done, true);
+});

@@ -1,4 +1,4 @@
-import { COLORS, STORAGE_KEY, TRASH_DAYS, STEP_MAX, applyOp, validate, sample, trashOf, clearedOf, stepsOf, proposalsOf, proposalFits, okIcon, dueOf, daysOf, localDay, streakOf } from './model.js';
+import { COLORS, STORAGE_KEY, TRASH_DAYS, STEP_MAX, applyOp, validate, sample, trashOf, clearedOf, stepsOf, proposalsOf, proposalFits, okIcon, dueOf, daysOf, localDay, streakOf, parseWhen, nextDue } from './model.js';
 import { createLocalStore, safeStorage } from './store.js';
 import { createAccountSync, api } from './sync.js';
 import { createSound } from './sound.js';
@@ -290,6 +290,7 @@ function dueChip(task) {
   chip.dataset.when = when;
   if (due.remind && !task.done) chip.dataset.remind = '';
   chip.append(icon(due.remind ? 'i-bell' : 'i-calendar'), el('span', '', dueLabel(due)));
+  if (due.repeat) { const again = icon('i-repeat'); again.classList.add('again'); chip.append(again); chip.dataset.repeat = due.repeat; }
   if (!task.done) { chip.type = 'button'; chip.dataset.fk = 'dd:' + task.id; chip.setAttribute('aria-label', `Due ${dueLabel(due)}${when === 'late' ? ', overdue' : ''}. Change the date for: ${task.text}`); }
   return chip;
 }
@@ -339,6 +340,7 @@ function rowEl(task, index, openTasks) {
   box.setAttribute('aria-label', (task.done ? 'Reopen: ' : 'Done: ') + task.text);
   label.append(box);
   card.append(label);
+  if (task.star && !task.done) { li.dataset.star = ''; const star = icon('i-star'); star.classList.add('star-mark'); card.append(star); }
 
   // Steps sit under the words: a count when closed, the steps themselves when open.
   const extras = [], chips = el('div', 'chips');
@@ -371,11 +373,13 @@ function rowEl(task, index, openTasks) {
       tool('tool-down icon-only', 'i-down', 'Move down', 'd', index === openTasks.length - 1),
       tool('tool-insert icon-only', 'i-insert', 'Insert a task below', 'i'),
       tool('tool-steps icon-only', 'i-steps', 'Steps', 's'),
+      tool('tool-star icon-only', 'i-star', task.star ? 'Unstar' : 'Star and pin to the top', 'st'),
       tool('tool-due icon-only', 'i-calendar', 'Due date', 'du'),
       tool('tool-move icon-only', 'i-move', 'Move to another list', 'm', state.lists.filter(l => !isGuest(l)).length < 2 || isGuest(current())),
       tool('tool-delete icon-only', 'i-trash', 'Delete', 'r'),
     );
     for (const b of tools.children) b.title = b.textContent;
+    tools.querySelector('.tool-star').setAttribute('aria-pressed', String(!!task.star));
     const save = el('button', 'tool-save', 'Save'); save.type = 'button';
     tools.append(save);
     card.append(area, ...extras, tools);
@@ -451,6 +455,7 @@ function renderList() {
   $('title').dataset.icon = list.icon ?? '';
   $('title').classList.toggle('has-icon', !!list.icon);
   fillMeta($('count'), list, countText(list));
+  $('list-bar').style.setProperty('--p', String(list.tasks.length ? Math.round(100 * (list.tasks.length - openTasks.length) / list.tasks.length) : 0));
   $('focus-open').toggleAttribute('data-on', !!focusSession());
   $('focus-open').setAttribute('aria-label', focusSession() ? 'Back to your three tasks' : 'Focus on three tasks');
   document.title = `${list.name} · Quiet List`;
@@ -512,13 +517,29 @@ function renderPulse() {
   const chip = (cls, iconName, text, label) => { const b = el('span', 'pulse-chip ' + cls); if (iconName) b.append(icon(iconName)); b.append(el('span', '', text)); if (label) b.setAttribute('aria-label', label); return b; };
   bits.push(chip('done', 'i-check', `${doneToday} done today`));
   if (streak > 0) { const flame = chip('streak', 'i-flame', `${streak}-day streak`); flame.dataset.hot = streak >= 7 ? '2' : streak >= 3 ? '1' : '0'; bits.push(flame); }
-  if (due.today + due.overdue) {
-    const b = el('button', 'pulse-chip due'); b.type = 'button'; b.id = 'due-open'; b.append(icon('i-bell'));
-    b.append(el('span', '', [due.today ? `${due.today} due today` : '', due.overdue ? `${due.overdue} overdue` : ''].filter(Boolean).join(' · ')));
-    if (due.overdue) b.dataset.late = '';
-    bits.push(b);
-  }
   $('pulse').replaceChildren(...bits);
+  renderToday(due);
+}
+// Today: a tile above the lists with what is due today or overdue, across every list.
+function renderToday(due = dueSummary()) {
+  const tile = $('due-open'), count = due.today + due.overdue;
+  tile.hidden = !count;
+  if (!count) return;
+  const now = new Date();
+  const soonest = state.lists.flatMap(list => list.tasks.filter(t => !t.done && t.due && dueState(t.due, now) !== 'later'))
+    .sort((a, b) => dueAt(a.due) - dueAt(b.due));
+  tile.querySelector('.today-count').textContent = [due.today ? `${due.today} due today` : '', due.overdue ? `${due.overdue} overdue` : ''].filter(Boolean).join(' · ');
+  tile.querySelector('.today-names').textContent = soonest.slice(0, 2).map(t => t.text).join(' · ') + (soonest.length > 2 ? ` · +${soonest.length - 2}` : '');
+  tile.toggleAttribute('data-late', !!due.overdue);
+}
+// The app's icon on the home screen shows how many things are due today or overdue (where the system allows it).
+let shownBadge = -1;
+function updateBadge() {
+  if (!('setAppBadge' in navigator)) return;
+  const { today, overdue } = dueSummary(), n = today + overdue;
+  if (n === shownBadge) return;
+  shownBadge = n;
+  (n ? navigator.setAppBadge(n) : navigator.clearAppBadge()).catch(() => {});
 }
 function renderHome() {
   renderSearch();
@@ -553,6 +574,7 @@ function render({ flip = true, focus = null } = {}) {
   const before = flip && !calm.matches ? measure() : null;
   renderHome();
   renderList();
+  updateBadge();
   if (before) playFlip(before);
   enteringId = null;
   if (key) document.querySelector(`[data-fk="${CSS.escape(key)}"]`)?.focus({ preventScroll: true });
@@ -739,6 +761,7 @@ const pendingCheers = [];         // lists cleared from the focus screen; celebr
 async function setDone(taskId, done, li, { swiped = false, listId = null, staged = false } = {}) {
   const list = listId ? state.lists.find(l => l.id === listId) : current();
   const task = list?.tasks.find(t => t.id === taskId);
+  if (done && task && !task.done && dueOf(task)?.repeat) { rollRepeat(list, task, li, staged); return; }
   if (!task || !act({ type: 'update_item', listId: list.id, itemId: taskId, done })) { render(); return; }
   const streakBefore = streakOf(state);
   act({ type: 'count_done', day: localDay(), ...(done ? {} : { undo: true }) });       // today's tally, for the streak
@@ -764,6 +787,37 @@ async function setDone(taskId, done, li, { swiped = false, listId = null, staged
   if (cleared && staged) pendingCheers.push({ list, reward });
   else if (cleared) celebrate(list, reward);
   if (done && !staged) thoughtOrNext();
+}
+// A repeating task is never closed: it counts as done today and comes straight back on its next date.
+function rollRepeat(list, task, li, staged) {
+  const next = nextDue(task.due, localDay());
+  if (next.time) { const [y, m, d] = next.date.split('-').map(Number), [hh, mm] = next.time.split(':').map(Number); next.at = new Date(y, m - 1, d, hh, mm).getTime(); }
+  const streakBefore = streakOf(state);
+  if (!act([{ type: 'set_due', listId: list.id, itemId: task.id, due: next }, { type: 'count_done', day: localDay() }], { toast: `Done. Back ${dueLabel(next)}`, undo: true })) { render(); return; }
+  announce(`Done: ${task.text}. It comes back ${dueLabel(next)}.`);
+  const t = performance.now(); run = t - lastDoneAt < RUN_WINDOW ? run + 1 : 1; lastDoneAt = t;
+  sound.play('done', { step: run - 1 }); buzz(12);
+  if (!staged) showRun();
+  if (li) sparks(li);
+  const streak = streakOf(state);
+  if (streak > streakBefore && STREAK_MARKS.includes(streak)) setTimeout(() => { sound.play('streak'); showBanner(`${streak}-day streak`, STREAK_WORDS[STREAK_MARKS.indexOf(streak)]); }, 500);
+  render({ flip: false, focus: staged ? 'none' : 'c:' + task.id });
+  const chip = openEl.querySelector(`.row[data-id="${CSS.escape(task.id)}"] .due-chip`);
+  if (chip && !calm.matches) chip.animate([{ transform: 'rotate(-8deg) scale(0.6)', opacity: 0.2 }, { transform: 'rotate(4deg) scale(1.1)', opacity: 1, offset: 0.6 }, { transform: 'none' }], { duration: 520, easing: 'ease-out' });
+}
+// A star pins a task: it moves to the top of its list, glows, and is offered first in Focus.
+function toggleStar(taskId) {
+  const list = current(), task = list.tasks.find(t => t.id === taskId);
+  if (!task) return;
+  const on = !task.star, first = list.tasks[0];
+  const ops = [{ type: 'update_item', listId: list.id, itemId: taskId, star: on }];
+  if (on && first && first.id !== taskId) ops.push({ type: 'move_item', listId: list.id, itemId: taskId, beforeId: first.id });
+  if (!act(ops, { toast: on ? 'Starred and pinned to the top' : 'Star removed', undo: true })) return;
+  sound.play(on ? 'due' : 'tick'); buzz(on ? 14 : 6);
+  editingId = null;
+  render({ focus: 't:' + taskId });
+  const card = openEl.querySelector(`.row[data-id="${CSS.escape(taskId)}"] .card`);
+  if (on && card && !calm.matches) { card.classList.remove('starring'); void card.offsetWidth; card.classList.add('starring'); card.addEventListener('animationend', () => card.classList.remove('starring'), { once: true }); }
 }
 const STREAK_MARKS = [3, 7, 14, 30, 50, 100];
 const STREAK_WORDS = ['Three days running. It is becoming a habit.', 'A whole week. Look at you go.', 'Two weeks without a gap.',
@@ -1237,7 +1291,9 @@ function ghostPane(list) {
   for (const name of ['i-dice', 'i-focus', 'i-more', 'i-plus']) { const b = el('span', 'dock-btn' + (name === 'i-plus' ? ' primary' : '')); b.append(icon(name)); dock.append(b); }
   row.append(back, dock);
   const name = el('div', 'title' + (list.icon ? ' has-icon' : ''), list.name); name.dataset.icon = list.icon ?? '';
-  const titles = el('div', 'bar-title'); titles.append(name, count);
+  const progress = el('div', 'progress'); progress.append(el('i'));
+  bar.style.setProperty('--p', String(list.tasks.length ? Math.round(100 * doneCount / list.tasks.length) : 0));
+  const titles = el('div', 'bar-title'); titles.append(name, count, progress);
   bar.append(row, titles);
   const dots = el('nav', 'pager');
   if (state.lists.length > 1 && state.lists.length <= 8) {
@@ -1363,6 +1419,46 @@ listPane.addEventListener('pointerdown', event => {
   addEventListener('pointercancel', up);
 });
 
+/* ---------- dates typed into a new task ---------- */
+// While typing, a chip under the field shows the date it has read ("Fri 3:00 PM"). Tapping the chip keeps the
+// words as typed instead. On add, the date words leave the task and become its due date.
+function smartDates(input, chip) {
+  let off = false, found = null;
+  const paint = () => {
+    if (!input.value.trim()) off = false;
+    found = off ? null : parseWhen(input.value);
+    chip.hidden = !found;
+    if (!found) return;
+    const label = dueLabel(found);
+    chip.querySelector('.when-text').textContent = label;
+    chip.setAttribute('aria-label', `Due ${label}, read from “${found.found.join(' ')}”. Tap to keep those words instead.`);
+  };
+  input.addEventListener('input', paint);
+  chip.addEventListener('pointerdown', event => event.preventDefault());       // keep the keyboard up
+  chip.addEventListener('click', () => { off = true; paint(); sound.play('tick'); input.focus({ preventScroll: true }); announce('Date ignored. The words stay in the task.'); });
+  return {
+    take() { const got = found; off = false; found = null; chip.hidden = true; return got; },
+    reset() { off = false; found = null; chip.hidden = true; },
+  };
+}
+function dueFromWords(found) {
+  const [y, m, d] = found.date.split('-').map(Number);
+  const remind = !!found.time && !!prefs.pushOn;
+  if (!found.time) return { date: found.date };
+  const [hh, mm] = found.time.split(':').map(Number);
+  return { date: found.date, time: found.time, at: new Date(y, m - 1, d, hh, mm).getTime(), ...(remind ? { remind: true } : {}) };
+}
+// Adds one task, with the date read from its words if there was one. Returns the new task's id, or null.
+function addTyped(listId, text, when, extra = {}) {
+  const id = crypto.randomUUID();
+  const { throws = false, ...fields } = extra;
+  const ops = [{ type: 'add_item', listId, id, text: when ? when.text : text, ...fields }];
+  if (when) ops.push({ type: 'set_due', listId, itemId: id, due: dueFromWords(when) });
+  if (!act(ops, { throws })) return null;
+  if (when) announce(`Due ${dueLabel(dueFromWords(when))}`);
+  return id;
+}
+
 /* ---------- capture ---------- */
 function focusCapture() {
   scroller.scrollTo({ top: 0, behavior: calm.matches ? 'auto' : 'smooth' });
@@ -1370,12 +1466,14 @@ function focusCapture() {
 }
 function syncCapture() { $('capture').classList.toggle('has-text', !!thought.value.trim()); }
 thought.addEventListener('input', syncCapture);
+const thoughtWhen = smartDates(thought, $('thought-when'));
 $('capture').addEventListener('submit', event => {
   event.preventDefault();
   if (!thought.value.trim()) return;
   const list = current();
-  const id = crypto.randomUUID();
-  if (!act({ type: 'add_item', listId: list.id, id, text: thought.value, top: true })) return;
+  const when = thoughtWhen.take();
+  const id = addTyped(list.id, thought.value, when, { top: true });
+  if (!id) return;
   const task = list.tasks.find(t => t.id === id);
   enteringId = id;
   thought.value = '';
@@ -1412,6 +1510,7 @@ content.addEventListener('click', event => {
   const taskId = li.dataset.id;
   if (event.target.closest('button.steps-chip')) toggleSteps(taskId);
   else if (event.target.closest('.step-x')) removeStep(event.target.closest('.step'));
+  else if (event.target.closest('.tool-star')) { if (commitEditText()) toggleStar(taskId); }
   else if (event.target.closest('.tool-due')) { if (commitEditText()) { editingId = null; render({ flip: false }); openDue(taskId); } }
   else if (event.target.closest('.due-chip')) openDue(taskId);
   else if (event.target.closest('.tool-steps')) { if (commitEditText()) { editingId = null; toggleSteps(taskId, { open: true, focusNew: true }); } }
@@ -1683,16 +1782,18 @@ function openQuickAdd(listId) {
   tint(quickDialog, list?.color);
   $('quick-title').textContent = `Add to ${list.name}`;
   $('quick-text').value = '';
+  quickWhen.reset();
   $('quick-status').textContent = 'Press Enter to add, and keep going.';
   openSheet(quickDialog);
   $('quick-text').focus();
 }
+const quickWhen = smartDates($('quick-text'), $('quick-when'));
 $('quick-form').addEventListener('submit', event => {
   event.preventDefault();
   const input = $('quick-text');
   if (!input.value.trim() || !state.lists.some(l => l.id === quickListId)) { input.focus(); return; }
   try {
-    act({ type: 'add_item', listId: quickListId, id: crypto.randomUUID(), text: input.value, top: true }, { throws: true });
+    addTyped(quickListId, input.value, quickWhen.take(), { top: true, throws: true });
     quickCount += 1;
     input.value = '';
     $('quick-status').textContent = `Added ${plural(quickCount, 'thought')}. Keep going, or tap Done.`;
@@ -2221,6 +2322,30 @@ function openMove(taskId) {
   $('move-targets').querySelector('button')?.focus();
 }
 
+/* ---------- harmonise: every list of your own in one matching set of colours ---------- */
+const HARMONIES = {
+  rainbow: ['rose', 'orange', 'gold', 'lime', 'green', 'teal', 'sky', 'cobalt', 'purple', 'magenta'],
+  warm: ['crimson', 'rose', 'terracotta', 'coral', 'orange', 'marigold', 'gold', 'peach', 'pink', 'magenta'],
+  cool: ['mint', 'aqua', 'teal', 'sky', 'cobalt', 'navy', 'indigo', 'lavender', 'purple', 'sage'],
+  pastel: ['pink', 'peach', 'butter', 'mint', 'aqua', 'sky', 'lavender', 'sage', 'silver', 'mauve'],
+};
+for (const b of $('harmony').children) {
+  const set = HARMONIES[b.dataset.harmony];
+  b.querySelector('i').style.background = `linear-gradient(90deg, ${set.slice(0, 6).map((key, i, all) => { const [, l, c, h] = colourOf(key); return `oklch(${l} ${c} ${h}) ${Math.round((i / (all.length - 1)) * 100)}%`; }).join(', ')})`;
+}
+$('harmony').addEventListener('click', event => {
+  const b = event.target.closest('button[data-harmony]');
+  if (!b) return;
+  const set = HARMONIES[b.dataset.harmony];
+  const own = state.lists.filter(list => !isGuest(list) && !list.link);
+  const ops = own.map((list, i) => ({ type: 'update_list', listId: list.id, color: set[i % set.length] })).filter((op, i) => own[i].color !== op.color);
+  if (!ops.length) { showToast('Your lists already wear these colours.'); return; }
+  if (!act(ops, { toast: `${b.textContent.trim()} colours on ${plural(own.length, 'list')}`, undo: true })) return;
+  sound.play('streak'); buzz(10);
+  render({ flip: false });
+  if (!calm.matches) listsEl.querySelectorAll('.tile').forEach((tile, i) => tile.animate([{ filter: 'brightness(1.5) saturate(0.4)', transform: 'scale(0.97)' }, { filter: 'none', transform: 'none' }], { duration: 520, delay: Math.min(i, 10) * 40, easing: 'cubic-bezier(0.16, 1, 0.3, 1)', fill: 'backwards' }));
+});
+
 /* ---------- due dates and reminders ---------- */
 const dueDialog = $('due-dialog');
 let dueFor = null;                // { listId, taskId } while the sheet is open
@@ -2251,6 +2376,7 @@ function openDue(taskId, listId = current().id) {
   $('due-clear').hidden = !task.due;
   remindTouched = !!task.due?.time;
   for (const b of $('due-quick').children) b.setAttribute('aria-pressed', String(task.due?.date === quickDay(b.dataset.day)));
+  setRepeat(task.due?.repeat ?? '');
   syncDueRemind();
   openSheet(dueDialog);
   $('due-quick').querySelector('button').focus();
@@ -2261,11 +2387,13 @@ function saveDue(date) {
   let due = null;
   if (date) {
     const [y, m, d] = date.split('-').map(Number), [hh, mm] = (time || '00:00').split(':').map(Number);
-    due = { date, ...(time ? { time, at: new Date(y, m - 1, d, hh, mm).getTime() } : {}), ...(remind ? { remind: true } : {}) };
+    const repeat = $('due-repeat').querySelector('[aria-checked="true"]')?.dataset.repeat ?? '';
+    due = { date, ...(time ? { time, at: new Date(y, m - 1, d, hh, mm).getTime() } : {}), ...(remind ? { remind: true } : {}),
+      ...(repeat ? { repeat, ...(repeat === 'month' ? { day: d } : {}) } : {}) };
   }
   const { listId, taskId } = dueFor;
   dueDialog.close();
-  if (!act({ type: 'set_due', listId, itemId: taskId, due }, { toast: due ? `Due ${dueLabel(due)}` : 'Date removed', undo: true })) return;
+  if (!act({ type: 'set_due', listId, itemId: taskId, due }, { toast: due ? `Due ${dueLabel(due)}${due.repeat ? ', ' + REPEAT_WORDS[due.repeat] : ''}` : 'Date removed', undo: true })) return;
   sound.play(due ? 'due' : 'tick'); buzz(8);
   render({ flip: false, focus: due ? 'dd:' + taskId : 't:' + taskId });
   const chip = openEl.querySelector(`.row[data-id="${CSS.escape(taskId)}"] .due-chip`);
@@ -2275,6 +2403,16 @@ function saveDue(date) {
 $('due-quick').addEventListener('click', event => { const b = event.target.closest('button'); if (b) saveDue(quickDay(b.dataset.day)); });
 $('due-save').addEventListener('click', () => { if (!$('due-date').value && $('due-time').value) $('due-date').value = localDay(); saveDue($('due-date').value); });
 $('due-clear').addEventListener('click', () => saveDue(null));
+const REPEAT_WORDS = { day: 'every day', weekday: 'every weekday', week: 'every week', month: 'every month' };
+function setRepeat(kind) { for (const b of $('due-repeat').children) b.setAttribute('aria-checked', String(b.dataset.repeat === kind)); }
+$('due-repeat').addEventListener('click', event => { const b = event.target.closest('button'); if (!b) return; setRepeat(b.dataset.repeat); sound.play('tick'); });
+$('due-repeat').addEventListener('keydown', event => {
+  const keys = { ArrowRight: 1, ArrowDown: 1, ArrowLeft: -1, ArrowUp: -1 };
+  if (!(event.key in keys)) return;
+  event.preventDefault();
+  const all = [...$('due-repeat').children], at = all.findIndex(b => b.getAttribute('aria-checked') === 'true');
+  const next = all[(at + keys[event.key] + all.length) % all.length]; setRepeat(next.dataset.repeat); next.focus();
+});
 let remindTouched = false;
 $('due-time').addEventListener('input', () => {
   if ($('due-time').value && !remindTouched) $('due-remind').setAttribute('aria-checked', 'true');      // a time usually means "remind me"
@@ -2312,7 +2450,7 @@ function renderAgenda() {
   if (!body.children.length) body.append(el('p', 'note', 'Nothing due this week. Add a date from a task’s edit bar.'));
 }
 function openAgenda() { renderAgenda(); sound.play('pop'); openSheet(agendaDialog); agendaDialog.querySelector('.agenda-item, [data-close]')?.focus(); }
-$('pulse').addEventListener('click', event => { if (event.target.closest('#due-open')) openAgenda(); });
+$('due-open').addEventListener('click', () => openAgenda());
 $('agenda-body').addEventListener('click', event => {
   const b = event.target.closest('.agenda-item'); if (!b) return;
   agendaDialog.close();
@@ -2895,7 +3033,9 @@ $('focus-pick-list').addEventListener('change', event => {
 });
 function openFocusPick() {
   if (!state.lists.some(list => list.tasks.some(t => !t.done))) { sound.play('nope'); showToast('Nothing open to focus on. Add a task first.'); return; }
-  picking = [];
+  // starred tasks are offered first: already chosen, the current list's before the others
+  const here = current();
+  picking = [here, ...state.lists.filter(l => l !== here)].flatMap(list => list.tasks.filter(t => !t.done && t.star).map(t => ({ listId: list.id, taskId: t.id }))).slice(0, FOCUS_SIZE);
   tint(focusPick, current()?.color);
   renderFocusPick();
   openSheet(focusPick);

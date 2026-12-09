@@ -47,6 +47,8 @@
   <symbol id="i-gear" viewBox="0 0 24 24"><path d="M4 7h10M18 7h2M4 17h2M10 17h10" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"/><circle cx="16" cy="7" r="2.3" fill="none" stroke="currentColor" stroke-width="2.4"/><circle cx="8" cy="17" r="2.3" fill="none" stroke="currentColor" stroke-width="2.4"/></symbol>
   <symbol id="i-bell" viewBox="0 0 24 24"><path d="M6.5 16.5V11a5.5 5.5 0 0111 0v5.5l1.5 1.5H5zM10 20.5a2.2 2.2 0 004 0" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"/></symbol>
   <symbol id="i-flame" viewBox="0 0 24 24"><path d="M12 21.5c-3.9 0-6.6-2.7-6.6-6.3 0-3.1 2-5 3.4-6.8.9 1.6 1.9 2.4 2.7 2.6-.3-3 .8-5.6 3.4-7.5.2 2.6 1.6 4.2 2.8 5.9 1.1 1.5 1.9 3.3 1.9 5.6 0 3.8-3.2 6.5-7.6 6.5z" fill="currentColor"/><path d="M12 21.5c-1.9 0-3.2-1.3-3.2-3.1 0-1.7 1.3-2.8 2.4-4.2.4 1 1 1.6 1.7 1.8.1-1.3.5-2.2 1.1-2.9.9 1.4 1.9 2.8 1.9 4.6 0 2.2-1.6 3.8-3.9 3.8z" fill="oklch(0.97 0.08 95)"/></symbol>
+  <symbol id="i-star" viewBox="0 0 24 24"><path d="M12 3.6l2.5 5.2 5.7.8-4.1 4 1 5.7L12 16.6l-5.1 2.7 1-5.7-4.1-4 5.7-.8z" fill="currentColor" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"/></symbol>
+  <symbol id="i-repeat" viewBox="0 0 24 24"><path d="M5 11V9.5A3.5 3.5 0 0 1 8.5 6H18m-3-3 3 3-3 3M19 13v1.5a3.5 3.5 0 0 1-3.5 3.5H6m3 3-3-3 3-3" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"/></symbol>
   <symbol id="i-calendar" viewBox="0 0 24 24"><rect x="4" y="5.5" width="16" height="14.5" rx="3.2" fill="none" stroke="currentColor" stroke-width="2.1"/><path d="M8 3.5v4M16 3.5v4M4.5 10.5h15" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round"/></symbol>
 </svg>
 
@@ -76,6 +78,7 @@
       <button id="tidy-open" class="notice" type="button" hidden><svg aria-hidden="true"><use href="#i-wand"/></svg><span><b id="tidy-count"></b><small>Nothing changes until you approve it.</small></span><span class="notice-go">Review</span></button>
       <p id="results-note" class="note results-note" role="status" aria-live="polite" hidden></p>
       <ol id="results" class="rows" aria-label="Search results" hidden></ol>
+      <button id="due-open" class="today-tile" type="button" hidden><span class="today-mark"><svg aria-hidden="true"><use href="#i-bell"/></svg></span><span class="today-body"><b class="today-title">Today</b><span class="today-count"></span><span class="today-names"></span></span><svg class="today-go" aria-hidden="true"><use href="#i-back"/></svg></button>
       <ol id="lists" class="tiles" aria-label="Your lists"></ol>
       <button id="new-list" class="ghost-btn" type="button"><svg><use href="#i-plus"/></svg>New list</button>
       <p class="fineprint"><span id="sync-line">Saved in this browser only.</span> <button id="sync-action" type="button" class="link-btn" hidden>Sign in to sync</button></p>
@@ -97,6 +100,7 @@
       <div class="bar-title">
         <h1 id="title" class="title" tabindex="-1"></h1>
         <p id="count" class="count"></p>
+        <div class="progress" aria-hidden="true"><i></i></div>
       </div>
     </header>
     <nav id="pager" class="pager" aria-label="Switch list"></nav>
@@ -109,6 +113,7 @@
           <input id="thought" type="text" maxlength="2000" enterkeyhint="done" autocapitalize="sentences" placeholder="Add a thought">
           <button id="add-btn" type="submit">Add</button>
         </form>
+        <button id="thought-when" class="when-chip" type="button" hidden><svg aria-hidden="true"><use href="#i-calendar"/></svg><span class="when-text"></span><svg class="when-x" aria-hidden="true"><use href="#i-close"/></svg></button>
         <ol id="open" class="rows" aria-label="Open"></ol>
         <div id="empty" class="empty" hidden>
           <div class="empty-art"><svg><use href="#i-mark"/></svg></div>
@@ -218,6 +223,7 @@
     <div class="sheet-body">
       <label class="sr" for="quick-text">Thought to add</label>
       <input id="quick-text" class="field" type="text" maxlength="2000" enterkeyhint="send" autocapitalize="sentences" placeholder="Add a thought">
+      <button id="quick-when" class="when-chip" type="button" hidden><svg aria-hidden="true"><use href="#i-calendar"/></svg><span class="when-text"></span><svg class="when-x" aria-hidden="true"><use href="#i-close"/></svg></button>
       <p id="quick-status" class="note" role="status" aria-live="polite">Press Enter to add, and keep going.</p>
     </div>
     <footer class="sheet-foot">
@@ -263,6 +269,16 @@
         <label><span>Date</span><input id="due-date" class="field" type="date"></label>
         <label><span>Time <small>(optional)</small></span><input id="due-time" class="field" type="time"></label>
       </div>
+      <fieldset class="setting stacked">
+        <legend>Repeat</legend>
+        <div id="due-repeat" class="repeat-picks" role="radiogroup" aria-label="Repeat">
+          <button type="button" role="radio" data-repeat="">Never</button>
+          <button type="button" role="radio" data-repeat="day">Daily</button>
+          <button type="button" role="radio" data-repeat="weekday">Weekdays</button>
+          <button type="button" role="radio" data-repeat="week">Weekly</button>
+          <button type="button" role="radio" data-repeat="month">Monthly</button>
+        </div>
+      </fieldset>
       <div class="setting">
         <span id="due-remind-label">Remind me<small id="due-remind-note">A notification at that time.</small></span>
         <button type="button" id="due-remind" class="switch" role="switch" aria-checked="false" aria-labelledby="due-remind-label"></button>
@@ -492,6 +508,16 @@
           <legend>Task cards</legend>
           <div class="card-grid" id="cards-choice"></div>
           <p class="note">Paints every task card in one style, whatever each list’s colour.</p>
+        </fieldset>
+        <fieldset class="setting stacked">
+          <legend>Harmonise list colours</legend>
+          <div class="harmony-picks" id="harmony">
+            <button type="button" data-harmony="rainbow"><i></i>Rainbow</button>
+            <button type="button" data-harmony="warm"><i></i>Warm</button>
+            <button type="button" data-harmony="cool"><i></i>Cool</button>
+            <button type="button" data-harmony="pastel"><i></i>Pastel</button>
+          </div>
+          <p class="note">Recolours all your own lists in one matching set. Undo puts every colour back.</p>
         </fieldset>
         <fieldset class="setting stacked">
           <legend>Surfaces</legend>

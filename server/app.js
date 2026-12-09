@@ -9,7 +9,7 @@
 // the user id from a verified session cookie or a verified bearer token, never from the request
 // body or URL. There is no query that spans owners.
 
-import { applyOp, validate, starter, cleanDue } from '../dist/model.js';
+import { applyOp, validate, starter, cleanDue, nextDue } from '../dist/model.js';
 import { sendPush, cleanSubscription } from './push.js';
 
 export const SCHEMA = `
@@ -724,7 +724,7 @@ ${wantsWrite ? '<label class="check"><input type="checkbox" name="allow_write" v
       inputSchema: { type: 'object', properties: { list_id: idField('Id from list_lists.'), text, due_date: dueField, position: { type: 'string', enum: ['top', 'bottom'], description: 'Default top.' } }, required: ['list_id', 'text'], additionalProperties: false }, annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false } },
     { name: 'edit_task', scope: 'lists:write', title: 'Edit a task', description: 'Replaces the text of one task, and/or sets or removes its due date.',
       inputSchema: { type: 'object', properties: { list_id: idField('Id from list_lists.'), task_id: idField('Id from get_list.'), text, due_date: dueField }, required: ['list_id', 'task_id'], additionalProperties: false }, annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false } },
-    { name: 'complete_task', scope: 'lists:write', title: 'Mark a task done', description: 'Marks one task done, or not done again with done=false. Nothing is deleted.',
+    { name: 'complete_task', scope: 'lists:write', title: 'Mark a task done', description: 'Marks one task done, or not done again with done=false. Nothing is deleted. A repeating task (due.repeat) moves to its next date instead of closing.',
       inputSchema: { type: 'object', properties: { list_id: idField('Id from list_lists.'), task_id: idField('Id from get_list.'), done: { type: 'boolean', description: 'Default true.' } }, required: ['list_id', 'task_id'], additionalProperties: false }, annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false } },
     { name: 'suggest_tidy_up', scope: 'lists:write', title: 'Suggest a tidy-up', description: 'Proposes merging duplicate tasks and/or a new order for the open tasks on one list. This changes NOTHING: each suggestion is shown to the owner in the app, who approves or dismisses it. Use ids from get_list. Only suggest merges for tasks that really mean the same thing.',
       inputSchema: { type: 'object', properties: {
@@ -775,7 +775,7 @@ ${wantsWrite ? '<label class="check"><input type="checkbox" name="allow_write" v
         if (!results[0].ok) throw Error(results[0].error);
         return doc;
       };
-      const dueView = t => (t.due ? { due: { date: t.due.date, ...(t.due.time ? { time: t.due.time } : {}) } } : {});
+      const dueView = t => (t.due ? { due: { date: t.due.date, ...(t.due.time ? { time: t.due.time } : {}), ...(t.due.repeat ? { repeat: t.due.repeat } : {}) } } : {});
       const dueOp = (listId, itemId) => {
         if (a.due_date === undefined) return null;
         if (a.due_date === '') return { type: 'set_due', listId, itemId, due: null };
@@ -825,7 +825,16 @@ ${wantsWrite ? '<label class="check"><input type="checkbox" name="allow_write" v
           if (setDue) doc = await change(setDue);
           return toolResult({ updated: taskView(doc, a.list_id, a.task_id) });
         }
-        case 'complete_task': return toolResult({ updated: taskView(await change({ type: 'update_item', listId: a.list_id, itemId: a.task_id, done: a.done !== false }), a.list_id, a.task_id) });
+        case 'complete_task': {
+          // A repeating task is not closed: it comes back on its next date, as it does in the app.
+          const task = ownList((await loadDoc(auth.userId)).doc, a.list_id).tasks.find(t => t.id === a.task_id);
+          if (a.done !== false && task && !task.done && task.due?.repeat) {
+            const next = nextDue(task.due, new Date().toISOString().slice(0, 10));
+            const doc = await change({ type: 'set_due', listId: a.list_id, itemId: a.task_id, due: next });
+            return toolResult({ updated: taskView(doc, a.list_id, a.task_id), repeats: `Done for now; it comes back on ${next.date}.` });
+          }
+          return toolResult({ updated: taskView(await change({ type: 'update_item', listId: a.list_id, itemId: a.task_id, done: a.done !== false }), a.list_id, a.task_id) });
+        }
       }
     } catch (error) {
       if (error instanceof HttpError) throw error;

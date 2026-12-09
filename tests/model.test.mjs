@@ -401,3 +401,70 @@ test('the picker offers exactly the colours the model accepts', async () => {
   const keys = [...block.matchAll(/(\w+): \['/g)].map(m => m[1]);
   assert.deepEqual([...keys].sort(), [...COLORS].sort());
 });
+
+// ---- round 6: dates typed into tasks, repeating tasks, stars ----
+import { parseWhen, nextDue, REPEATS } from '../dist/model.js';
+test('dates and times typed into a task are read, and only real ones', () => {
+  const now = new Date(2026, 11, 9, 10, 0);          // a Wednesday, 10:00
+  const cases = [
+    ['dentist fri 3pm', { date: '2026-12-11', time: '15:00', text: 'dentist' }],
+    ['pay rent tomorrow', { date: '2026-12-10', text: 'pay rent' }],
+    ['call mum in 2 weeks', { date: '2026-12-23', text: 'call mum' }],
+    ['renew in a month', { date: '2027-01-09', text: 'renew' }],
+    ['party on sat', { date: '2026-12-12', text: 'party' }],
+    ['meeting at 9', { date: '2026-12-10', time: '09:00', text: 'meeting' }],
+    ['lunch at 3', { date: '2026-12-09', time: '15:00', text: 'lunch' }],
+    ['report by dec 24', { date: '2026-12-24', text: 'report' }],
+    ['gift 24th december', { date: '2026-12-24', text: 'gift' }],
+    ['tax return apr 15', { date: '2027-04-15', text: 'tax return' }],
+    ['dinner tonight', { date: '2026-12-09', time: '20:00', text: 'dinner' }],
+    ['standup 9:30am', { date: '2026-12-10', time: '09:30', text: 'standup' }],
+    ['gym 18:15', { date: '2026-12-09', time: '18:15', text: 'gym' }],
+    ['Monday meeting notes', { date: '2026-12-14', text: 'meeting notes' }],
+    ['review next wed', { date: '2026-12-16', text: 'review' }],
+    ['review wed', { date: '2026-12-09', text: 'review' }],
+    ['hike this weekend', { date: '2026-12-12', text: 'hike' }],
+    ['pay on 12/24', { date: '2026-12-24', text: 'pay' }],
+    ['plan for next week', { date: '2026-12-14', text: 'plan for' }],
+    ['walk at noon', { date: '2026-12-09', time: '12:00', text: 'walk' }],
+  ];
+  for (const [input, want] of cases) {
+    const got = parseWhen(input, now);
+    assert.ok(got, input);
+    assert.deepEqual({ date: got.date, ...(got.time ? { time: got.time } : {}), text: got.text }, want, input);
+  }
+  for (const input of ['groceries', 'buy sun cream', 'sat down with Sam', '1/2 cup flour', 'mondays', 'tomorrow', 'plan the weekend trip',
+    'room 101', 'chapter 3', 'may need milk', 'march on', '13pm', 'at 99', 'feb 30 thing']) assert.equal(parseWhen(input, now), null, input);
+});
+test('repeating tasks come back on their next date', () => {
+  assert.deepEqual(REPEATS, ['day', 'weekday', 'week', 'month']);
+  assert.equal(cleanDue({ date: '2026-12-09', repeat: 'yearly' }), null);
+  assert.equal(nextDue({ date: '2026-12-09' }), null, 'no repeat, no next');
+  assert.equal(nextDue({ date: '2026-12-09', repeat: 'day' }).date, '2026-12-10');
+  assert.equal(nextDue({ date: '2026-12-11', repeat: 'weekday' }).date, '2026-12-14', 'Friday to Monday');
+  assert.equal(nextDue({ date: '2026-12-09', repeat: 'week' }).date, '2026-12-16');
+  const jan31 = nextDue({ date: '2027-01-31', repeat: 'month' });
+  assert.deepEqual([jan31.date, jan31.day], ['2027-02-28', 31]);
+  assert.equal(nextDue(jan31).date, '2027-03-31', 'keeps its day of the month');
+  assert.equal(nextDue({ date: '2028-01-31', repeat: 'month' }).date, '2028-02-29', 'leap year');
+  assert.equal(nextDue({ date: '2026-12-31', repeat: 'month' }).date, '2027-01-31', 'over the year end');
+  // finished late: comes back after today, not in the past; the reminder moves with it
+  const late = nextDue({ date: '2026-12-01', time: '09:00', at: Date.UTC(2026, 11, 1, 9), remind: true, repeat: 'day' }, '2026-12-09');
+  assert.deepEqual([late.date, late.time, late.remind, late.at], ['2026-12-10', '09:00', true, Date.UTC(2026, 11, 10, 9)]);
+  // through an op, like any due date
+  const s = initial(); const list = s.lists[0];
+  applyOp(s, { type: 'add_item', listId: list.id, id: 'rp', text: 'Water plants' });
+  applyOp(s, { type: 'set_due', listId: list.id, itemId: 'rp', due: { date: '2026-12-09', repeat: 'week' } });
+  assert.equal(list.tasks.find(t => t.id === 'rp').due.repeat, 'week');
+});
+test('a star pins a task, and stays optional', () => {
+  const s = initial(); const list = s.lists[0];
+  applyOp(s, { type: 'add_item', listId: list.id, id: 'st', text: 'Book flights' });
+  applyOp(s, { type: 'update_item', listId: list.id, itemId: 'st', star: true });
+  assert.equal(list.tasks.find(t => t.id === 'st').star, true);
+  assert.throws(() => applyOp(s, { type: 'update_item', listId: list.id, itemId: 'st', star: 'yes' }));
+  applyOp(s, { type: 'update_item', listId: list.id, itemId: 'st', star: false });
+  assert.equal('star' in list.tasks.find(t => t.id === 'st'), false, 'unstarring removes the field');
+  const doc = JSON.parse(JSON.stringify(s)); doc.lists[0].tasks[0].star = 'maybe';
+  assert.equal('star' in validate(doc).lists[0].tasks[0], false, 'a malformed star is dropped, not fatal');
+});

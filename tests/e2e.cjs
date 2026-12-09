@@ -269,7 +269,7 @@ const keyboardFlows = async page => {
   await page.waitForTimeout(300);
   assert.equal(await page.textContent('#title'), 'Errands');
   assert.equal(await page.locator('#lists .tile-row').count(), 5);
-  assert.equal(await page.evaluate(() => document.documentElement.style.getPropertyValue('--h')), '258');
+  assert.equal(await page.evaluate(() => document.documentElement.style.getPropertyValue('--h')), '240');
   await page.click('#list-more');
   await page.fill('#list-name', '   ');
   await page.click('#list-save');
@@ -1909,6 +1909,7 @@ async function renderedContrast(page, selector) {
     return out;
   }, [shown, hidden, targets]);
 }
+const settled = page => page.waitForFunction(() => !document.getAnimations().some(a => a.playState === 'running' && a.effect?.target?.closest?.('#lists')), null, { timeout: 4000 }).catch(() => {});
 const setSurface = (page, surface, glass, theme) => page.evaluate(([surface, glass, theme]) => {
   const pick = id => { const n = document.getElementById(id); n.checked = true; n.dispatchEvent(new Event('change', { bubbles: true })); };
   pick('theme-' + theme); pick('surface-' + surface);
@@ -1950,6 +1951,7 @@ const surfaces = async page => {
       const tag = `${theme}/${surface}${glass || ''}`;
       // Lists screen: names, counts, the dock
       await home();
+      await settled(page);       // tiles fade in when the Lists screen appears; measure what stays, not the fade
       note('text ' + tag, await renderedContrast(page, '#lists .tile-name, #lists .tile-count, #home .brand, #sync-line'));
       note('icon ' + tag, await renderedContrast(page, '#home-dock .dock-btn:not(.primary)'));
       // a list: task text, count, steps chip, dock over scrolled rows
@@ -2200,6 +2202,18 @@ const everyColour = async page => {
     assert.ok(worst[theme].worst >= 4.5, `${theme}: ${worst[theme].name} ${worst[theme].worst.toFixed(2)}`);
   }
   console.log('   list colours, lowest text on a tile: ' + Object.entries(worst).map(([k, t]) => `${k} ${t.name} ${t.worst.toFixed(2)}`).join('; '));
+  // inside each list, the coloured header keeps its words readable
+  for (const theme of ['jewel', 'light']) {
+    await setSurface(page, 'solid', 0, theme);
+    let low = { worst: 99 };
+    for (let i = 0; i < keys.length; i++) {
+      await page.tap(`#lists .tile-row:nth-child(${i + 1}) .tile-open`); await page.waitForTimeout(450);
+      for (const t of await renderedContrast(page, '#title, #count')) if (t.worst < low.worst) low = { ...t, key: keys[i] };
+      await page.tap('#back'); await page.waitForTimeout(350);
+    }
+    assert.ok(low.worst >= 4.5, `${theme} header on ${low.key}: ${low.name} ${low.worst.toFixed(2)}`);
+    console.log(`   ${theme}: lowest list header text ${low.key} ${low.worst.toFixed(2)}`);
+  }
   // the button in the list sheet carries each colour and stays readable on it
   await setSurface(page, 'solid', 0, 'jewel');
   await page.tap('#home-add'); await page.waitForTimeout(450);
@@ -2211,6 +2225,99 @@ const everyColour = async page => {
   }
   assert.ok(low.worst >= 4.5, `Create on ${low.key}: ${low.worst.toFixed(2)}`);
   console.log(`   lowest Create button contrast: ${low.key} ${low.worst.toFixed(2)}`);
+};
+
+
+// ---- round 6: dates typed into tasks, repeats, stars, the icon badge, harmonise, the coloured list header ----
+const roundSix = async page => {
+  const wideScreen = page.viewportSize().width >= 900;
+  const tapIt = sel => (wideScreen ? page.click(sel) : page.tap(sel));
+  await page.addInitScript(() => {
+    window.__badges = [];
+    navigator.setAppBadge = n => { window.__badges.push(n); return Promise.resolve(); };
+    navigator.clearAppBadge = () => { window.__badges.push(0); return Promise.resolve(); };
+  });
+  await page.reload(); await page.waitForSelector('#open .row'); await page.waitForTimeout(300);
+  const saved = () => page.evaluate(() => JSON.parse(localStorage.getItem('quiet-list-v1')));
+  const listNow = async () => (await saved()).lists.find(l => l.name === 'Brain dump');
+  const rowText = n => page.textContent(`#open .row:nth-child(${n}) .t`);
+  // 1. a date typed into the task becomes its due date
+  await tapIt('#thought'); await page.keyboard.type('Sample dentist fri 3pm');
+  assert.equal(await page.isVisible('#thought-when'), true, 'the date read is shown before adding');
+  assert.match(await page.textContent('#thought-when .when-text'), /3:00/);
+  await page.keyboard.press('Enter'); await page.waitForTimeout(400);
+  assert.equal(await rowText(1), 'Sample dentist', 'the date words leave the task');
+  let task = (await listNow()).tasks.find(t => t.text === 'Sample dentist');
+  assert.equal(task.due.time, '15:00');
+  assert.equal(new Date(task.due.date + 'T12:00').getDay(), 5, 'a Friday');
+  assert.equal(await page.isVisible('#thought-when'), false);
+  // ...and tapping the chip keeps the words as typed
+  await page.keyboard.type('Lunch at 3');
+  assert.equal(await page.isVisible('#thought-when'), true);
+  await tapIt('#thought-when'); await page.waitForTimeout(150);
+  assert.equal(await page.isVisible('#thought-when'), false);
+  assert.equal(await page.evaluate(() => document.activeElement.id), 'thought', 'the keyboard stays');
+  await page.keyboard.press('Enter'); await page.waitForTimeout(400);
+  assert.equal(await rowText(1), 'Lunch at 3');
+  assert.equal('due' in (await listNow()).tasks.find(t => t.text === 'Lunch at 3'), false);
+  await page.evaluate(() => document.activeElement.blur());
+  // 2. a weekly task comes back a week on when finished; Undo puts it back
+  await tapIt('#open .row:nth-child(2) .due-chip'); await page.waitForTimeout(400);
+  await tapIt('#due-repeat [data-repeat="week"]');
+  assert.equal(await page.getAttribute('#due-repeat [data-repeat="week"]', 'aria-checked'), 'true');
+  await tapIt('#due-save'); await page.waitForTimeout(500);
+  assert.equal(await page.getAttribute('#open .row:nth-child(2) .due-chip', 'data-repeat'), 'week');
+  const first = (await listNow()).tasks.find(t => t.text === 'Sample dentist').due;
+  const doneBefore = Object.values((await saved()).stats?.days ?? {}).reduce((a, b) => a + b, 0);
+  await tapIt('#open .row:nth-child(2) .check input'); await page.waitForTimeout(700);
+  task = (await listNow()).tasks.find(t => t.text === 'Sample dentist');
+  assert.equal(task.done, false, 'it stays open');
+  const days = (a, b) => Math.round((new Date(b + 'T12:00') - new Date(a + 'T12:00')) / 864e5);
+  assert.equal(days(first.date, task.due.date) % 7, 0); assert.ok(days(first.date, task.due.date) >= 7);
+  assert.equal(task.due.time, '15:00'); assert.equal(task.due.repeat, 'week');
+  assert.equal(Object.values((await saved()).stats.days).reduce((a, b) => a + b, 0), doneBefore + 1, 'it counts for the streak');
+  assert.match(await page.textContent('#toast-text'), /^Done\. Back /);
+  await tapIt('#toast-undo'); await page.waitForTimeout(400);
+  assert.equal((await listNow()).tasks.find(t => t.text === 'Sample dentist').due.date, first.date, 'Undo brings the date back');
+  // 3. a star pins a task to the top and Focus offers it first
+  const fourth = await rowText(4);
+  await tapIt('#open .row:nth-child(4) button.text'); await page.waitForTimeout(250);
+  await tapIt('#open .row:nth-child(4) .tool-star'); await page.waitForTimeout(600);
+  assert.equal(await rowText(1), fourth, 'pinned to the top');
+  assert.equal(await page.getAttribute('#open .row:nth-child(1)', 'data-star'), '');
+  assert.equal(await page.locator('#open .row:nth-child(1) .star-mark').count(), 1);
+  const starred = (await listNow()).tasks.find(t => t.text === fourth);
+  assert.equal(starred.star, true);
+  await tapIt('#focus-open'); await page.waitForTimeout(500);
+  assert.equal(await page.isChecked(`#focus-pick-list input[data-task="${starred.id}"]`), true, 'starred tasks are chosen first');
+  await page.evaluate(() => document.getElementById('focus-pick-dialog').close()); await page.waitForTimeout(300);
+  // 4. the home-screen badge follows what is due today or overdue
+  await tapIt('#open .row:nth-child(3) button.text'); await page.waitForTimeout(250);
+  await tapIt('#open .row:nth-child(3) .tool-due'); await page.waitForTimeout(400);
+  await tapIt('#due-quick [data-day="today"]'); await page.waitForTimeout(500);
+  const dueNow = await page.evaluate(() => { const today = new Date().toLocaleDateString('en-CA'); let n = 0;
+    for (const l of JSON.parse(localStorage.getItem('quiet-list-v1')).lists) for (const t of l.tasks) if (!t.done && t.due && t.due.date <= today) n++; return n; });
+  assert.ok(dueNow >= 1);
+  assert.equal(await page.evaluate(() => window.__badges.at(-1)), dueNow, 'the badge shows the count');
+  // 5. the list's header wears its colour and its bar fills as things get done
+  const bar = await page.evaluate(() => { const b = document.getElementById('list-bar'); return { bg: getComputedStyle(b).backgroundImage, p: b.style.getPropertyValue('--p') }; });
+  assert.match(bar.bg, /gradient/);
+  const l = await listNow();
+  assert.equal(bar.p, String(Math.round(100 * l.tasks.filter(t => t.done).length / l.tasks.length)));
+  // 6. the Today tile, then harmonise all lists and undo it
+  if (!wideScreen) { await page.tap('#back'); await page.waitForTimeout(600); }
+  assert.equal(await page.isVisible('#due-open'), true);
+  assert.match(await page.textContent('#due-open .today-count'), /due today/);
+  const before = (await saved()).lists.map(x => x.color);
+  await tapIt('#open-settings'); await page.waitForTimeout(400);
+  await page.evaluate(() => document.getElementById('harmony').scrollIntoView({ block: 'center' }));
+  await tapIt('#harmony [data-harmony="pastel"]'); await page.waitForTimeout(400);
+  const pastel = ['pink', 'peach', 'butter', 'mint', 'aqua', 'sky', 'lavender', 'sage', 'silver', 'mauve'];
+  assert.deepEqual((await saved()).lists.map(x => x.color), before.map((_, i) => pastel[i % pastel.length]));
+  await page.evaluate(() => document.getElementById('settings-dialog').close()); await page.waitForTimeout(300);
+  await tapIt('#toast-undo'); await page.waitForTimeout(400);
+  assert.deepEqual((await saved()).lists.map(x => x.color), before, 'Undo restores every colour');
+  await layoutChecks(page);
 };
 
 const coloursAndIcons = async page => {
@@ -2272,7 +2379,8 @@ const dueDates = async page => {
   assert.ok(stored.some(d => d.date === '2020-05-04' && d.time === '08:15' && d.remind === true && typeof d.at === 'number'));
   // the Lists screen counts them, and opens the agenda
   await home();
-  assert.equal(await page.textContent('#due-open'), '1 due today · 1 overdue');
+  assert.equal(await page.textContent('#due-open .today-count'), '1 due today · 1 overdue');
+  assert.equal(await page.getAttribute('#due-open', 'data-late'), '', 'overdue turns the Today tile red');
   await tapIt('#due-open'); await page.waitForTimeout(500);
   assert.deepEqual(await page.$$eval('#agenda-body h3', n => n.map(x => x.textContent)), ['Overdue', 'Today', 'Next 7 days']);
   await tapIt('#agenda-body .agenda-group[data-when="late"] .agenda-item'); await page.waitForTimeout(800);
@@ -2285,7 +2393,7 @@ const dueDates = async page => {
   // finishing a dated task: it stops counting as due
   await tapIt(row(2) + ' .check input'); await page.waitForTimeout(900);
   await home();
-  assert.equal(await page.locator('#due-open').count(), 0, 'nothing due or overdue now');
+  assert.equal(await page.isVisible('#due-open'), false, 'nothing due or overdue now');
   await layoutChecks(page);
 };
 
@@ -2479,6 +2587,8 @@ const remindersFlow = async page => {
   await run('Task card styles: seven looks, every theme and surface keeps contrast', { ...devices['iPhone 13'], viewport: { width: 390, height: 700 } }, cardStyles);
   await run('Thirty colours, list icons, coloured tiles with progress rings', devices['Pixel 7'], coloursAndIcons);
   await run('Every list colour: thirty distinct solid tiles, readable in all six themes', { ...devices['iPhone 13'], fixture: existingData() }, everyColour);
+  await run('Typed dates, repeating tasks, stars, badge, Today tile, harmonise (phone)', devices['iPhone 13'], roundSix);
+  await run('Typed dates, repeating tasks, stars, badge, Today tile, harmonise (desktop)', desktop, roundSix);
   await run('Due dates: quick picks, time, overdue, agenda, remove, done', devices['iPhone 13'], dueDates);
   await run('Due dates (desktop)', desktop, dueDates);
   await run('Streak: done today, streak chip, milestone banner, combo wave', devices['iPhone 13'], streakAndCombo);

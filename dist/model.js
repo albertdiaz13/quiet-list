@@ -102,6 +102,7 @@ export function validate(data) {
       if (!isRev(task.rev)) task.rev = 1;
       if ('steps' in task) { task.steps = cleanSteps(task.steps); if (!task.steps.length) delete task.steps; }
       if ('due' in task) { const due = cleanDue(task.due); if (due) task.due = due; else delete task.due; }
+      if ('star' in task && task.star !== true) delete task.star;
     }
   }
   // Optional extras. Anything malformed in them is dropped rather than refusing the whole document.
@@ -152,9 +153,128 @@ export function cleanDue(due) {
   if (due.time != null) { if (typeof due.time !== 'string' || !TIME.test(due.time)) return null; out.time = due.time; }
   if (due.at != null) { if (!Number.isInteger(due.at) || due.at < 0 || due.at > 8.64e15) return null; out.at = due.at; }
   if (due.remind === true && out.time && out.at != null) out.remind = true;
+  if (due.repeat != null) {
+    if (!REPEATS.includes(due.repeat)) return null;
+    out.repeat = due.repeat;
+    if (due.repeat === 'month' && due.day != null) { if (!Number.isInteger(due.day) || due.day < 1 || due.day > 31) return null; out.day = due.day; }
+  }
   return out;
 }
 export const dueOf = task => (task && task.due && typeof task.due.date === 'string' ? task.due : null);
+
+// ---- repeating tasks: finishing one brings it back on its next date ----
+export const REPEATS = ['day', 'weekday', 'week', 'month'];
+const pad2 = n => String(n).padStart(2, '0');
+const toDay = date => { const [y, m, d] = date.split('-').map(Number); return new Date(Date.UTC(y, m - 1, d)); };
+const fromDay = d => `${d.getUTCFullYear()}-${pad2(d.getUTCMonth() + 1)}-${pad2(d.getUTCDate())}`;
+const lastOfMonth = (y, m) => new Date(Date.UTC(y, m + 1, 0)).getUTCDate();
+/**
+ * The next due date of a repeating task: at least one step on, and after `today` (YYYY-MM-DD) when given,
+ * so a daily task finished three days late comes back tomorrow, not yesterday. Monthly ones keep their
+ * day of the month (the 31st falls on the last day of shorter months). A time and reminder move with it.
+ */
+export function nextDue(due, today = null) {
+  const clean = cleanDue(due);
+  if (!clean?.repeat) return null;
+  const anchor = clean.day ?? toDay(clean.date).getUTCDate();
+  const step = d => {
+    if (clean.repeat === 'day') return new Date(d.getTime() + 864e5);
+    if (clean.repeat === 'week') return new Date(d.getTime() + 7 * 864e5);
+    if (clean.repeat === 'weekday') { let n = new Date(d.getTime() + 864e5); while ([0, 6].includes(n.getUTCDay())) n = new Date(n.getTime() + 864e5); return n; }
+    const y = d.getUTCFullYear(), m = d.getUTCMonth() + 1;
+    const year = y + Math.floor(m / 12), month = m % 12;
+    return new Date(Date.UTC(year, month, Math.min(anchor, lastOfMonth(year, month))));
+  };
+  const from = toDay(clean.date);
+  let next = step(from);
+  if (today && DATE.test(today)) for (let i = 0; i < 2000 && fromDay(next) <= today; i++) next = step(next);
+  const out = { ...clean, date: fromDay(next) };
+  if (clean.repeat === 'month') out.day = anchor;
+  if (clean.at != null) out.at = clean.at + Math.round((next - from) / 864e5) * 864e5;
+  return out;
+}
+
+// ---- dates typed into a task: "dentist fri 3pm", "pay rent tomorrow", "call mum in 2 weeks" ----
+const WEEKDAYS = ['sun', 'mon', 'tue', 'wed', 'thu', 'fri', 'sat'];
+const DAY_WORD = { monday: 1, mon: 1, tuesday: 2, tues: 2, tue: 2, wednesday: 3, weds: 3, wed: 3, thursday: 4, thurs: 4, thur: 4, thu: 4, friday: 5, fri: 5, saturday: 6, sunday: 0 };
+const MONTHS = ['jan', 'feb', 'mar', 'apr', 'may', 'jun', 'jul', 'aug', 'sep', 'oct', 'nov', 'dec'];
+const MONTH_RE = '(jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|june?|july?|aug(?:ust)?|sep(?:t(?:ember)?)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)';
+const NUM_WORD = { a: 1, an: 1, one: 1, two: 2, three: 3, four: 4, five: 5, six: 6, seven: 7, eight: 8, nine: 9, ten: 10 };
+const LEAD = String.raw`(?:\b(?:on|by|due|this|for)\s+)?`;
+/**
+ * Finds a date and/or time written in a task. Returns { date, time?, text, found } where `text` is the task
+ * without them and `found` the words that were read, or null when there is nothing (or nothing would be left).
+ * English, whole words only; the person always sees what was read and can undo it before adding.
+ */
+export function parseWhen(input, now = new Date()) {
+  const text = String(input ?? '');
+  const today = new Date(Date.UTC(now.getFullYear(), now.getMonth(), now.getDate()));
+  const plus = n => new Date(today.getTime() + n * 864e5);
+  const spans = [];
+  let date = null, time = null;
+  const take = (re, fn) => {
+    if (date && time) return;
+    const m = re.exec(text);
+    if (!m || spans.some(([a, b]) => m.index < b && m.index + m[0].length > a)) return;
+    const got = fn(m);
+    if (!got) return;
+    if (got.date && !date) date = got.date;
+    if (got.time && !time) time = got.time;
+    spans.push([m.index, m.index + m[0].length]);
+  };
+  const hhmm = (h, min = 0) => (h >= 0 && h <= 23 && min >= 0 && min <= 59 ? `${pad2(h)}:${pad2(min)}` : null);
+  // times
+  take(new RegExp(String.raw`(?:\bat\s+)?\b(\d{1,2})(?::([0-5]\d))?\s*(am|pm|a\.m\.|p\.m\.)(?![\w])`, 'i'), m => {
+    let h = Number(m[1]); const pm = /^p/i.test(m[3]);
+    if (h < 1 || h > 12) return null;
+    if (h === 12) h = pm ? 12 : 0; else if (pm) h += 12;
+    return { time: hhmm(h, Number(m[2] ?? 0)) };
+  });
+  take(/(?:\bat\s+)?\b([01]?\d|2[0-3]):([0-5]\d)\b/i, m => ({ time: hhmm(Number(m[1]), Number(m[2])) }));
+  take(/\b(?:at\s+)?(noon|midday)\b/i, () => ({ time: '12:00' }));
+  take(/\bat\s+(\d{1,2})\b(?![:\/.]\d)/i, m => { let h = Number(m[1]); if (h < 1 || h > 12) return null; if (h <= 7) h += 12; return { time: hhmm(h) }; });
+  // dates
+  take(new RegExp(LEAD + String.raw`\b(today|tonight)\b`, 'i'), m => ({ date: fromDay(today), ...(/tonight/i.test(m[1]) ? { time: '20:00' } : {}) }));
+  take(new RegExp(LEAD + String.raw`\b(tomorrow|tmrw|tmr|tomorow)\b`, 'i'), () => ({ date: fromDay(plus(1)) }));
+  take(new RegExp(String.raw`\bin\s+(\d{1,3}|an?|one|two|three|four|five|six|seven|eight|nine|ten)\s+(days?|weeks?|months?)\b`, 'i'), m => {
+    const n = NUM_WORD[m[1].toLowerCase()] ?? Number(m[1]);
+    if (!n || n > 400) return null;
+    if (/^month/i.test(m[2])) { const d = new Date(Date.UTC(today.getUTCFullYear(), today.getUTCMonth() + n, 1)); d.setUTCDate(Math.min(today.getUTCDate(), lastOfMonth(d.getUTCFullYear(), d.getUTCMonth()))); return { date: fromDay(d) }; }
+    return { date: fromDay(plus(/^week/i.test(m[2]) ? n * 7 : n)) };
+  });
+  take(/\bnext\s+week\b/i, () => ({ date: fromDay(plus(((8 - today.getUTCDay()) % 7) || 7)) }));        // the coming Monday
+  take(/\b(?:this|on|by|for|at)\s+(?:the\s+)?weekend\b/i, () => ({ date: fromDay(plus((6 - today.getUTCDay() + 7) % 7)) }));
+  take(new RegExp(String.raw`(?:\b(on|by|due|this|next)\s+)?\b(monday|mon|tuesday|tues|tue|wednesday|weds|wed|thursday|thurs|thur|thu|friday|fri|saturday|sunday|sat|sun)\b`, 'i'), m => {
+    const word = m[2].toLowerCase();
+    if ((word === 'sat' || word === 'sun') && !m[1]) return null;      // "sun cream", "sat down"
+    const want = DAY_WORD[word] ?? WEEKDAYS.indexOf(word);
+    let ahead = (want - today.getUTCDay() + 7) % 7;
+    if (ahead === 0 && m[1] && /next/i.test(m[1])) ahead = 7;
+    return { date: fromDay(plus(ahead)) };
+  });
+  const monthDay = (mi, d) => {
+    if (d < 1 || d > 31) return null;
+    let y = today.getUTCFullYear();
+    if (d > lastOfMonth(y, mi)) return null;
+    if (Date.UTC(y, mi, d) < today.getTime()) y += 1;
+    if (d > lastOfMonth(y, mi)) return null;
+    return { date: `${y}-${pad2(mi + 1)}-${pad2(d)}` };
+  };
+  take(new RegExp(LEAD + String.raw`\b${MONTH_RE}\.?\s+(\d{1,2})(?:st|nd|rd|th)?\b`, 'i'), m => monthDay(MONTHS.indexOf(m[1].slice(0, 3).toLowerCase()), Number(m[2])));
+  take(new RegExp(LEAD + String.raw`\b(\d{1,2})(?:st|nd|rd|th)?\s+(?:of\s+)?${MONTH_RE}\b`, 'i'), m => monthDay(MONTHS.indexOf(m[2].slice(0, 3).toLowerCase()), Number(m[1])));
+  take(/\b(?:on|by|due)\s+(\d{1,2})\/(\d{1,2})\b(?!\/)/i, m => monthDay(Number(m[1]) - 1, Number(m[2])));       // "on 12/24", never "1/2 cup
+  if (!date && !time) return null;
+  if (!date) {                                    // a time alone: today if it is still ahead, otherwise tomorrow
+    const [h, mm] = time.split(':').map(Number);
+    date = fromDay(h * 60 + mm > now.getHours() * 60 + now.getMinutes() ? today : plus(1));
+  }
+  spans.sort((a, b) => a[0] - b[0]);
+  let rest = '', at = 0;
+  for (const [a, b] of spans) { rest += text.slice(at, a); at = b; }
+  rest = (rest + text.slice(at)).replace(/\s+([,.;:!?])/g, '$1').replace(/\s{2,}/g, ' ').replace(/^[\s,;:-]+|[\s,;:-]+$/g, '').trim();
+  if (!rest) return null;
+  return { date, ...(time ? { time } : {}), text: rest, found: spans.map(([a, b]) => text.slice(a, b).trim()) };
+}
 
 // ---- the streak: how many tasks were finished on each recent day (the owner's local dates) ----
 export const DAYS_KEPT = 21;
@@ -256,7 +376,7 @@ function revive(state, task) {
   const steps = cleanSteps(task.steps), due = cleanDue(task.due);
   return { id: hasId(state, task.id) ? id() : task.id, text: task.text.trim(), done: task.done, rev: 1, ...(steps.length ? { steps } : {}), ...(due ? { due } : {}) };
 }
-const plainTask = task => ({ id: task.id, text: task.text, done: task.done, ...(stepsOf(task).length ? { steps: stepsOf(task).map(s => ({ ...s })) } : {}), ...(dueOf(task) ? { due: { ...task.due } } : {}) });
+const plainTask = task => ({ id: task.id, text: task.text, done: task.done, ...(stepsOf(task).length ? { steps: stepsOf(task).map(s => ({ ...s })) } : {}), ...(dueOf(task) ? { due: { ...task.due } } : {}), ...(task.star === true ? { star: true } : {}) });
 
 function cleanName(name) {
   name = String(name ?? '').trim();
@@ -338,6 +458,7 @@ export function updateTask(list, taskId, patch) {
   const text = 'text' in patch ? cleanText(patch.text) : task.text;
   task.text = text;
   if ('done' in patch) task.done = !!patch.done;
+  if ('star' in patch) { if (patch.star) task.star = true; else delete task.star; }
   task.rev += 1;
   return task;
 }
@@ -403,7 +524,7 @@ export function applyOp(state, op, now = Date.now()) {
       delete target.fresh;                 // something new to finish: clearing this list can earn again
       return state;
     }
-    case 'update_item': updateTask(list(), op.itemId, patchOf(op, { text: 'string', done: 'boolean' })); return state;
+    case 'update_item': updateTask(list(), op.itemId, patchOf(op, { text: 'string', done: 'boolean', star: 'boolean' })); return state;
     case 'delete_item': {
       const from = list();
       const gone = deleteTask(from, op.itemId);

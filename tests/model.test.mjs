@@ -341,8 +341,10 @@ test('a document from the previous version passes through untouched, and new fea
 
 // ---- round 5: twelve colours, list icons, due dates, the daily streak ----
 import { COLORS, okIcon, cleanDue, streakOf, localDay, daysOf, DAYS_KEPT } from '../dist/model.js';
-test('twelve colours; an optional one-emoji icon per list', () => {
-  assert.equal(COLORS.length, 12);
+test('thirty colours, the original twelve kept; an optional one-emoji icon per list', () => {
+  assert.equal(COLORS.length, 30);
+  assert.equal(new Set(COLORS).size, 30);
+  for (const kept of ['lavender', 'sage', 'peach', 'sky', 'rose', 'teal', 'coral', 'gold', 'lime', 'mint', 'cobalt', 'plum']) assert.ok(COLORS.includes(kept), kept);
   const s = initial();
   applyOp(s, { type: 'add_list', id: 'l-new', name: 'Garden', color: 'mint', icon: '🌱' });
   const l = s.lists.find(x => x.id === 'l-new');
@@ -390,4 +392,12 @@ test('documents from before this version load unchanged', () => {
   const old = sample();
   const before = JSON.stringify(old);
   assert.equal(JSON.stringify(validate(JSON.parse(before))), before);
+});
+
+test('the picker offers exactly the colours the model accepts', async () => {
+  const { readFile } = await import('node:fs/promises');
+  const app = await readFile(new URL('../dist/app.js', import.meta.url), 'utf8');
+  const block = app.slice(app.indexOf('const PALETTE = {'), app.indexOf('};', app.indexOf('const PALETTE = {')));
+  const keys = [...block.matchAll(/(\w+): \['/g)].map(m => m[1]);
+  assert.deepEqual([...keys].sort(), [...COLORS].sort());
 });

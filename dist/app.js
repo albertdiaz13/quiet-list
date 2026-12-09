@@ -4,14 +4,28 @@ import { createAccountSync, api } from './sync.js';
 import { createSound } from './sound.js';
 
 const $ = id => document.getElementById(id);
-// Stored colour keys are unchanged; each now shows as a gemstone.
-const HUES = { lavender: 292, sage: 158, peach: 62, sky: 258, rose: 12, teal: 200, coral: 38, gold: 92, lime: 128, mint: 178, cobalt: 274, plum: 334 };
-const GEMS = { lavender: 'Amethyst', sage: 'Emerald', peach: 'Amber', sky: 'Sapphire', rose: 'Ruby', teal: 'Lagoon',
-  coral: 'Coral', gold: 'Citrine', lime: 'Peridot', mint: 'Jade', cobalt: 'Tanzanite', plum: 'Tourmaline' };
-// The picker shows them as a colour wheel, in two rows of six.
-const WHEEL = Object.keys(HUES).sort((a, b) => HUES[a] - HUES[b]);
 const ICONS = ['✨', '🏠', '🛒', '💼', '🎁', '📚', '🎯', '💡', '🌱', '🏃', '🍳', '✈️', '🎨', '🎵', '💰', '🧹', '🐾', '❤️', '🎉', '🧠', '📌', '🔧', '🌙', '☀️'];
-const hueOf = list => HUES[list.color] ?? HUES.lavender;
+// List colours, in the order the picker shows them (five rows of six). Each has its own lightness and
+// chroma, so a yellow is really yellow; the pairs nearest each other still differ clearly (ΔE ≥ 0.074 in Oklab).
+// Stored keys never change: the first twelve are the original ones, retuned.
+// key: [name, lightness, chroma, hue, second hue for the gradient]
+const PALETTE = {
+  crimson: ['Garnet', 0.42, 0.15, 15, 29], rose: ['Ruby', 0.52, 0.2, 25, 39], coral: ['Coral', 0.72, 0.16, 30, 44], pink: ['Blush', 0.84, 0.09, 355, 369], magenta: ['Fuchsia', 0.52, 0.218, 350, 364], plum: ['Plum', 0.4, 0.12, 335, 349],
+  terracotta: ['Terracotta', 0.49, 0.13, 42, 28], orange: ['Tangerine', 0.76, 0.17, 60, 46], marigold: ['Marigold', 0.83, 0.166, 80, 66], gold: ['Lemon', 0.9, 0.18, 102, 88], butter: ['Butter', 0.95, 0.08, 100, 86], peach: ['Peach', 0.86, 0.08, 60, 46],
+  olive: ['Olive', 0.68, 0.12, 112, 98], lime: ['Lime', 0.87, 0.2, 130, 116], green: ['Emerald', 0.47, 0.13, 152, 166], sage: ['Sage', 0.76, 0.06, 150, 164], forest: ['Forest', 0.38, 0.08, 160, 174], mint: ['Mint', 0.9, 0.09, 170, 184],
+  teal: ['Lagoon', 0.5, 0.086, 195, 209], aqua: ['Aqua', 0.84, 0.12, 200, 214], sky: ['Sky', 0.77, 0.11, 240, 254], cobalt: ['Sapphire', 0.5, 0.19, 262, 276], navy: ['Navy', 0.36, 0.12, 265, 279], indigo: ['Indigo', 0.44, 0.17, 285, 299],
+  lavender: ['Lavender', 0.8, 0.1, 300, 314], purple: ['Amethyst', 0.5, 0.2, 305, 319], mauve: ['Mauve', 0.72, 0.07, 330, 344], brown: ['Cocoa', 0.4, 0.06, 58, 44], graphite: ['Onyx', 0.38, 0.012, 265, 265], silver: ['Pearl', 0.84, 0.01, 265, 265],
+};
+const WHEEL = Object.keys(PALETTE);
+const GEMS = Object.fromEntries(WHEEL.map(key => [key, PALETTE[key][0]]));
+const colourOf = color => PALETTE[color] ?? PALETTE.lavender;
+const hueOf = list => colourOf(list?.color)[3];
+// Paints a node (and everything inside it) in a list's colour.
+const tint = (node, color) => {
+  const [, l, c, h, h2] = colourOf(color);
+  node.style.setProperty('--h', h); node.style.setProperty('--h2', h2);
+  node.style.setProperty('--cl', l); node.style.setProperty('--cc', c);
+};
 const UI_KEY = 'quiet-list-ui';
 const SVG = 'http://www.w3.org/2000/svg';
 
@@ -440,10 +454,10 @@ function renderList() {
   $('focus-open').toggleAttribute('data-on', !!focusSession());
   $('focus-open').setAttribute('aria-label', focusSession() ? 'Back to your three tasks' : 'Focus on three tasks');
   document.title = `${list.name} · Quiet List`;
-  document.documentElement.style.setProperty('--h', hueOf(list));
+  tint(document.documentElement, list?.color);
   // The Lists screen has its own copy, refreshed only while it is on show, so opening a list
   // does not recolour the screen being left before the new one has covered it.
-  if (wide.matches || view === 'home') home.style.setProperty('--h', hueOf(list));
+  if (wide.matches || view === 'home') tint(home, list?.color);
   paintBrowserChrome();
 
   openEl.replaceChildren(...openTasks.map((t, i) => rowEl(t, i, openTasks)));
@@ -515,7 +529,7 @@ function renderHome() {
   listsEl.replaceChildren(...state.lists.map(list => {
     const li = el('li', 'tile-row hue');
     li.dataset.id = list.id;
-    li.style.setProperty('--h', hueOf(list));
+    tint(li, list?.color);
     li.style.setProperty('--i', String(state.lists.indexOf(list)));
     if (list.id === activeId) li.setAttribute('aria-current', 'true');
     const left = el('span', 'reveal left'); left.append(icon('i-plus'));
@@ -1212,7 +1226,7 @@ const setDepth = (pane, far, side) => { pane.style.setProperty('--far', String(f
 // A stand-in for the neighbouring list, in its own colour, that travels in beside the open one.
 function ghostPane(list) {
   const pane = el('section', 'pane ghost hue nav-drag');
-  pane.style.setProperty('--h', hueOf(list));
+  tint(pane, list?.color);
   pane.setAttribute('aria-hidden', 'true');
   pane.inert = true;
   const open = list.tasks.filter(t => !t.done), doneCount = list.tasks.length - open.length;
@@ -1666,7 +1680,7 @@ function openQuickAdd(listId) {
   const list = state.lists.find(l => l.id === listId);
   if (!list) return;
   quickListId = listId; quickCount = 0;
-  quickDialog.style.setProperty('--h', hueOf(list));
+  tint(quickDialog, list?.color);
   $('quick-title').textContent = `Add to ${list.name}`;
   $('quick-text').value = '';
   $('quick-status').textContent = 'Press Enter to add, and keep going.';
@@ -1695,7 +1709,7 @@ const listDialog = $('list-dialog');
 let listDialogMode = 'new';
 $('swatches').replaceChildren(...WHEEL.map(color => {
   const label = el('label', 'swatch hue');
-  label.style.setProperty('--h', HUES[color]);
+  tint(label, color);
   const radio = el('input'); radio.type = 'radio'; radio.name = 'color'; radio.value = color; radio.id = 'color-' + color;
   radio.setAttribute('aria-label', GEMS[color]);
   label.append(radio);
@@ -1717,14 +1731,14 @@ function paintListPreview({ fade = false } = {}) {
   if (fade && !calm.matches) {                      // the old colour dissolves into the new one
     const old = tile.cloneNode(true);
     old.classList.add('fade');
-    old.style.setProperty('--h', getComputedStyle(preview).getPropertyValue('--h'));
+    for (const name of ['--h', '--h2', '--cl', '--cc']) old.style.setProperty(name, getComputedStyle(preview).getPropertyValue(name));
     old.classList.add('hue');
     preview.append(old);
     const drop = () => old.remove();
     old.animate([{ opacity: 1 }, { opacity: 0 }], { duration: 260, easing: 'ease-out', fill: 'forwards' }).finished.then(drop, drop);
   }
-  preview.style.setProperty('--h', HUES[color]);
-  listDialog.style.setProperty('--h', HUES[color]);            // the sheet's own buttons and focus rings follow
+  tint(preview, color);
+  tint(listDialog, color);            // the sheet's own buttons and focus rings follow
   const typed = $('list-name').value.trim();
   $('preview-name').textContent = typed || 'New list';
   $('preview-name').classList.toggle('is-empty', !typed);
@@ -2154,7 +2168,7 @@ function renderSearch() {
   }
   $('results-note').textContent = found.length ? `${plural(found.length, 'match')}${found.length === 60 ? ' (showing the first 60)' : ''}`.replace('matchs', 'matches') : 'Nothing matches that.';
   $('results').replaceChildren(...found.map(({ list, task, at }) => {
-    const li = el('li', 'hue'); li.style.setProperty('--h', hueOf(list));
+    const li = el('li', 'hue'); tint(li, list?.color);
     const button = el('button', 'result' + (task.done ? ' is-done' : '')); button.type = 'button';
     button.dataset.list = list.id; button.dataset.task = task.id;
     const line = el('span');
@@ -2192,7 +2206,7 @@ function openMove(taskId) {
   $('move-text').textContent = `“${task.text.length > 80 ? task.text.slice(0, 80) + '…' : task.text}” goes to the top of the list you pick.`;
   $('move-targets').replaceChildren(...state.lists.filter(l => l.id !== from.id && !isGuest(l)).map(list => {
     const button = el('button', 'target-btn hue'); button.type = 'button';
-    button.style.setProperty('--h', hueOf(list));
+    tint(button, list?.color);
     button.append(el('span', '', list.name), el('small', '', summary(list)));
     button.addEventListener('click', () => {
       moveDialog.close();
@@ -2228,7 +2242,7 @@ function openDue(taskId, listId = current().id) {
   const list = state.lists.find(l => l.id === listId), task = list?.tasks.find(t => t.id === taskId);
   if (!task) return;
   dueFor = { listId, taskId };
-  dueDialog.style.setProperty('--h', hueOf(list));
+  tint(dueDialog, list?.color);
   $('due-task').textContent = `“${task.text.length > 80 ? task.text.slice(0, 80) + '…' : task.text}”`;
   for (const kind of ['today', 'tomorrow', 'weekend', 'week']) $('due-q-' + kind).textContent = dayName(quickDay(kind));
   $('due-date').value = task.due?.date ?? '';
@@ -2287,7 +2301,7 @@ function renderAgenda() {
     section.append(el('h3', '', title));
     const stack = el('div', 'stack');
     for (const { list, task } of items) {
-      const b = el('button', 'agenda-item hue'); b.type = 'button'; b.style.setProperty('--h', hueOf(list));
+      const b = el('button', 'agenda-item hue'); b.type = 'button'; tint(b, list?.color);
       b.dataset.list = list.id; b.dataset.task = task.id;
       b.append(el('span', 'agenda-text', task.text), el('small', '', `${list.icon ? list.icon + ' ' : ''}${list.name} · ${dueLabel(task.due, now)}`));
       stack.append(b);
@@ -2395,7 +2409,7 @@ $('pick').addEventListener('click', () => {
   if (editingId) finishEdit({ refocus: false });
   pickedId = null;
   if (!rollPick()) { sound.play('nope'); showToast('Nothing open on this list to pick from.'); return; }
-  pickDialog.style.setProperty('--h', hueOf(current()));
+  tint(pickDialog, current()?.color);
   openSheet(pickDialog);
   sound.play('pick');
   $('pick-done').focus();
@@ -2724,7 +2738,7 @@ function splitPaste() {
 }
 function openPaste(text = '') {
   if (editingId) finishEdit({ refocus: false });
-  pasteDialog.style.setProperty('--h', hueOf(current()));
+  tint(pasteDialog, current()?.color);
   $('paste-source').value = text.slice(0, 20000);
   $('paste-' + guessSplit(text)).checked = true;
   splitPaste();
@@ -2839,7 +2853,7 @@ function renderFocusPick() {
   picking = picking.filter(ref => { const found = taskAt(ref); return found && !found.task.done; });
   const full = picking.length >= need;
   const groupEl = ({ list, tasks }) => {
-    const section = el('section', 'pick-group hue'); section.style.setProperty('--h', hueOf(list));
+    const section = el('section', 'pick-group hue'); tint(section, list?.color);
     const stack = el('div', 'stack');
     for (const task of tasks) {
       const label = el('label', 'choice');
@@ -2882,7 +2896,7 @@ $('focus-pick-list').addEventListener('change', event => {
 function openFocusPick() {
   if (!state.lists.some(list => list.tasks.some(t => !t.done))) { sound.play('nope'); showToast('Nothing open to focus on. Add a task first.'); return; }
   picking = [];
-  focusPick.style.setProperty('--h', hueOf(current()));
+  tint(focusPick, current()?.color);
   renderFocusPick();
   openSheet(focusPick);
   focusPick.querySelector('.sheet-body').scrollTop = 0;
@@ -2907,13 +2921,13 @@ function renderStage() {
   const doneCount = entries.filter(entry => entry.task.done).length, total = entries.length;
   const finished = doneCount === total && !!session.celebrated;
   stage.classList.toggle('finished', finished);
-  stage.style.setProperty('--h', hueOf(entries.find(entry => !entry.task.done)?.list ?? entries[0].list));
+  tint(stage, (entries.find(entry => !entry.task.done)?.list ?? entries[0].list)?.color);
   $('focus-kicker').textContent = finished ? 'Focus complete' : 'Focus';
   $('focus-title').textContent = FOCUS_TITLES[finished ? 'done' : 'open'][total - 1];
   const pips = entries.map((entry, i) => { const pip = el('i'); if (i < doneCount) pip.className = 'on'; return pip; });
   $('focus-progress').replaceChildren(...pips, el('span', '', `${doneCount} of ${total} done`));
   $('focus-cards').replaceChildren(...entries.map(({ list, task }, i) => {
-    const li = el('li', 'focus-card hue'); li.style.setProperty('--h', hueOf(list)); li.style.setProperty('--i', String(i));
+    const li = el('li', 'focus-card hue'); tint(li, list?.color); li.style.setProperty('--i', String(i));
     li.dataset.list = list.id; li.dataset.task = task.id;
     if (task.done) li.dataset.done = '';
     const label = el('label', 'check');
@@ -2993,7 +3007,7 @@ function tidyCard(proposal) {
   const list = state.lists.find(l => l.id === proposal.listId);
   const fits = !!list && proposalFits(state, proposal);
   const li = el('li', 'tidy-card hue'); li.dataset.id = proposal.id;
-  if (list) li.style.setProperty('--h', hueOf(list));
+  if (list) tint(li, list?.color);
   const merge = proposal.kind === 'merge';
   li.append(el('h3', '', merge ? 'Merge duplicates' : 'New order'), el('p', 'where', list ? list.name : 'A list that is no longer here'));
   if (proposal.reason) li.append(el('p', 'why', proposal.reason));

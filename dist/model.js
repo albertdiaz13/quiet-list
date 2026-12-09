@@ -9,7 +9,9 @@
 
 export const STORAGE_KEY = 'quiet-list-v1'; // storage slot name; schema version lives in the document
 export const SCHEMA_VERSION = 2;
-export const COLORS = ['lavender', 'sage', 'peach', 'sky', 'rose', 'teal', 'coral', 'gold', 'lime', 'mint', 'cobalt', 'plum'];
+export const COLORS = ['lavender', 'sage', 'peach', 'sky', 'rose', 'teal', 'coral', 'gold', 'lime', 'mint', 'cobalt', 'plum',
+  'crimson', 'pink', 'magenta', 'terracotta', 'orange', 'marigold', 'butter', 'olive', 'green', 'forest', 'aqua', 'navy',
+  'indigo', 'purple', 'mauve', 'brown', 'graphite', 'silver'];
 export const LIMITS = { lists: 100, tasks: 10000, name: 80, text: 2000 };
 
 const id = () => crypto.randomUUID();

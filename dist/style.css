@@ -23,8 +23,10 @@
   --muted-lc: 0.79 0.022;
   --accent-lc: 0.84 0.11;
   --on-accent-lc: 0.17 0.04;
-  --tile-lc: 0.5 0.16;
-  --tile2-lc: 0.43 0.15;
+  /* A list's colour: its own lightness, chroma and hues (set from script, per colour), so a yellow
+     is really yellow and a red really red. Themes only tone it (--tone-l, --tone-c). */
+  --cl: 0.8; --cc: 0.1; --h2: 314;
+  --tone-l: 0; --tone-c: 1;
   --on-tile-lc: 0.99 0.008;
   --danger: oklch(0.72 0.17 22);
   --on-danger: oklch(0.16 0.04 22);
@@ -83,7 +85,6 @@
   --muted-lc: 0.43 0.035;
   --accent-lc: 0.47 0.19;
   --on-accent-lc: 0.99 0.008;
-  --tile-lc: 0.5 0.18; --tile2-lc: 0.44 0.17;
   --danger: oklch(0.53 0.21 25);
   --on-danger: oklch(0.99 0.01 25);
   --edge-lc: 0.3 0.04; --edge-a: 0.12;
@@ -105,23 +106,23 @@
 :root[data-theme="noir"] {            /* Velvet Noir: near-black, warm gold marks */
   --bg-lc: 0.115 0.006; --glow-lc: 0.4 0.06; --surface-lc: 0.2 0.008; --surface-hi-lc: 0.23 0.009; --surface-lo-lc: 0.18 0.007;
   --sunk-lc: 0.155 0.006; --line-lc: 0.42 0.02; --ink-lc: 0.965 0.008; --muted-lc: 0.77 0.014;
-  --accent-lc: 0.85 0.11; --accent-h: 85; --on-accent-lc: 0.18 0.03; --tile-lc: 0.47 0.11; --tile2-lc: 0.4 0.1;
+  --accent-lc: 0.85 0.11; --accent-h: 85; --on-accent-lc: 0.18 0.03; --tone-l: -0.02; --tone-c: 0.8;
   --edge-lc: 0.85 0.08; --edge-h: 85; --edge-a: 0.16; --glow-strength: 0.22; --grain: 0.07;
 }
 :root[data-theme="neon"] {            /* Neon Arcade: black, electric marks, lit outlines */
   --bg-lc: 0.075 0.01; --glow-lc: 0.55 0.24; --surface-lc: 0.15 0.022; --surface-hi-lc: 0.175 0.026; --surface-lo-lc: 0.13 0.02;
   --sunk-lc: 0.11 0.016; --line-lc: 0.6 0.18; --ink-lc: 0.985 0.006; --muted-lc: 0.83 0.04;
-  --accent-lc: 0.88 0.2; --on-accent-lc: 0.14 0.04; --tile-lc: 0.46 0.24; --tile2-lc: 0.4 0.22;
+  --accent-lc: 0.88 0.2; --on-accent-lc: 0.14 0.04; --tone-c: 1.12;
   --edge-lc: 0.82 0.2; --edge-a: 0.42; --glow-strength: 0.42; --grain: 0.03; --wash-a: 0.42; --rim-a: 0.85;
 }
 :root[data-theme="aurora"] {          /* Aurora: night sky with green and violet light */
   --bg-lc: 0.16 0.03; --glow-lc: 0.5 0.14; --surface-lc: 0.255 0.03; --surface-hi-lc: 0.285 0.033; --surface-lo-lc: 0.23 0.028;
-  --sunk-lc: 0.2 0.026; --line-lc: 0.42 0.04; --muted-lc: 0.8 0.03; --accent-lc: 0.86 0.12; --tile-lc: 0.5 0.15; --tile2-lc: 0.43 0.14;
+  --sunk-lc: 0.2 0.026; --line-lc: 0.42 0.04; --muted-lc: 0.8 0.03; --accent-lc: 0.86 0.12;
 }
 :root[data-theme="sunset"] {          /* Sunset Lacquer: warm dusk, bright and glossy */
   --bg-lc: 0.94 0.035; --glow-lc: 0.84 0.1; --surface-lc: 0.992 0.006; --surface-hi-lc: 1 0; --surface-lo-lc: 0.975 0.012;
   --sunk-lc: 0.92 0.028; --line-lc: 0.8 0.05; --ink-lc: 0.2 0.04; --muted-lc: 0.4 0.045;
-  --accent-lc: 0.45 0.19; --on-accent-lc: 0.99 0.008; --tile-lc: 0.5 0.19; --tile2-lc: 0.43 0.18;
+  --accent-lc: 0.45 0.19; --on-accent-lc: 0.99 0.008;
   --danger: oklch(0.53 0.21 25); --on-danger: oklch(0.99 0.01 25);
   --edge-lc: 0.3 0.06; --edge-a: 0.13; --shine: oklch(1 0 0 / 0.9); --glow-strength: 0.4;
   --shadow: inset 0 1px 0 var(--shine), 0 6px 16px -12px oklch(0.35 0.1 20 / 0.4);
@@ -143,11 +144,14 @@
   --accent: oklch(var(--accent-lc) var(--accent-h, var(--h)));
   --edge: oklch(var(--edge-lc) var(--edge-h, var(--h)) / var(--edge-a));
   --on-accent: oklch(var(--on-accent-lc) var(--h));
-  --tile: oklch(var(--tile-lc) var(--h));
-  --tile2: oklch(var(--tile2-lc) calc(var(--h) + 18));
-  --on-tile: oklch(var(--on-tile-lc) var(--h));
+  --tint-l: min(0.96, calc(var(--cl) + var(--tone-l)));
+  --tint-c: calc(var(--cc) * var(--tone-c));
+  --tile: oklch(var(--tint-l) var(--tint-c) var(--h));
+  --tile2: oklch(calc(var(--tint-l) - 0.05) var(--tint-c) var(--h2));
+  /* words on the colour: white on deep colours, near-black on light ones (the palette keeps clear of the middle) */
+  --on-tile: oklch(clamp(0.2, calc((0.62 - var(--tint-l)) * 1000), 0.99) calc(var(--tint-c) * 0.3) var(--h));
   --jewel: linear-gradient(160deg, var(--tile), var(--tile2));
-  --jewel-glow: oklch(var(--tile-lc) var(--h) / 0.3);         /* coloured light cast below a mark; always used with an offset */
+  --jewel-glow: oklch(var(--tint-l) var(--tint-c) var(--h) / 0.35);         /* coloured light cast below a mark; always used with an offset */
   /* the same surfaces, as the material chosen in Settings */
   --card: oklch(var(--surface-lc) var(--h) / var(--sa));
   --chrome: oklch(var(--surface-hi-lc) var(--h) / var(--ca));
@@ -327,23 +331,23 @@ kbd { font: 600 0.8em var(--font-body); padding: 1px 6px; border-radius: 6px; ba
 .tile {
   --lx: 50%; --ly: 50%; --lit: 0;
   position: relative; display: flex; align-items: stretch; min-height: 68px; border-radius: var(--r-tile); overflow: hidden; isolation: isolate;
-  color: var(--ink);
+  --ink: var(--on-tile); --muted: var(--on-tile);
+  color: var(--on-tile);
   background:
-    radial-gradient(140% 160% at 0% 0%, oklch(var(--tile-lc) var(--h) / var(--wash-a)), transparent 62%),
-    linear-gradient(115deg, transparent 40%, oklch(var(--tile2-lc) calc(var(--h) + 24) / calc(var(--wash-a) * 0.5))),
-    oklch(var(--surface-lc) var(--h) / var(--sa));
-  border: 1px solid oklch(var(--tile-lc) var(--h) / var(--rim-a));
-  box-shadow: var(--shadow), 0 10px 26px -16px oklch(var(--tile-lc) var(--h) / 0.9);
+    radial-gradient(120% 140% at 0% 0%, oklch(1 0 0 / 0.16), transparent 55%),
+    linear-gradient(150deg, var(--tile), var(--tile2));
+  border: 1px solid oklch(1 0 0 / 0.16);
+  box-shadow: inset 0 1px 0 oklch(1 0 0 / 0.28), 0 12px 26px -14px oklch(var(--tint-l) var(--tint-c) var(--h) / 0.75);
   touch-action: pan-y; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none;
   transition: transform 0.2s var(--ease-out), --lit 0.5s ease-out;
 }
 /* While a card is being swiped or carried, it is solid, so what is under it never shows through. */
 [data-swipe] > .card, .dragging .card { background: var(--surface-hi); }
-[data-swipe] > .tile, .dragging .tile { background: radial-gradient(140% 160% at 0% 0%, oklch(var(--tile-lc) var(--h) / var(--wash-a)), transparent 62%), oklch(var(--surface-hi-lc) var(--h)); }
+[data-swipe] > .tile, .dragging .tile { background: linear-gradient(150deg, var(--tile), var(--tile2)); }
 /* a bloom of the list's colour under the finger while pressed */
 .tile::before {
   content: ""; position: absolute; inset: 0; z-index: -1; pointer-events: none;
-  background: radial-gradient(190px circle at var(--lx) var(--ly), oklch(var(--tile-lc) var(--h) / calc(var(--lit) * 0.5)), transparent 72%);
+  background: radial-gradient(190px circle at var(--lx) var(--ly), oklch(1 0 0 / calc(var(--lit) * 0.28)), transparent 72%);
 }
 /* one soft pass of light when the Lists screen appears (see .glint) */
 .tile::after {
@@ -361,12 +365,15 @@ kbd { font: 600 0.8em var(--font-body); padding: 1px 6px; border-radius: 6px; ba
 .tile-mark .ring { position: absolute; inset: 0; width: 100%; height: 100%; transform: rotate(-90deg); overflow: visible; }
 .ring circle { fill: none; stroke-width: 3; }
 .ring-track { stroke: oklch(var(--ink-lc) var(--h) / 0.14); }
+.tile .ring-track { stroke: var(--on-tile); stroke-opacity: 0.25; }
 .ring-arc { stroke: oklch(var(--accent-lc) var(--h)); stroke-linecap: round; stroke-dasharray: var(--p) 100; transition: stroke-dasharray 0.7s var(--ease-out); filter: drop-shadow(0 0 3px oklch(var(--accent-lc) var(--h) / 0.6)); }
 .ring-arc[style*="--p: 0;"] { opacity: 0; }
 .glint .ring-arc { animation: ring-fill 1.1s var(--ease-out) both; animation-delay: calc(min(var(--i, 0), 6) * 60ms + 150ms); }
 @keyframes ring-fill { from { stroke-dasharray: 0 100; } }
+.tile .ring-arc { stroke: var(--on-tile); filter: none; }
 .mark-dot { width: 13px; height: 13px; border-radius: 50%; background: var(--jewel); box-shadow: inset 0 1px 0 oklch(1 0 0 / 0.35), 0 3px 8px -2px var(--jewel-glow); }
 .mark-icon { font-size: 1.125rem; line-height: 1; }
+.tile .mark-dot, .tile .tile-mark[data-full] .mark-dot { background: var(--on-tile); box-shadow: none; }
 .tile-mark[data-full] .mark-dot { background: oklch(var(--accent-lc) var(--h)); box-shadow: 0 0 10px oklch(var(--accent-lc) var(--h) / 0.8); }
 .glint .tile-row:not([aria-current]) { animation: tile-in 0.55s var(--ease-out) both; animation-delay: calc(min(var(--i, 0), 8) * 45ms); }
 @keyframes tile-in { from { opacity: 0; transform: translateY(14px) scale(0.97); } }
@@ -378,6 +385,7 @@ kbd { font: 600 0.8em var(--font-body); padding: 1px 6px; border-radius: 6px; ba
   position: relative; width: 48px; display: grid; place-items: center; flex: none; touch-action: none; cursor: grab;
   color: var(--muted); opacity: 0.55; border-radius: 12px;
 }
+.tile-row .handle { color: var(--on-tile); opacity: 0.7; }
 .handle svg { width: 22px; height: 22px; }
 @media (hover: hover) { .handle:hover, .handle:focus-visible { opacity: 1; } }
 .ghost-btn {
@@ -1076,8 +1084,8 @@ dialog.stage::backdrop { background: var(--bg); }
 .agenda-group[data-when="late"] > h3 { color: var(--danger); }
 .agenda-item {
   width: 100%; display: grid; gap: 3px; padding: 12px 16px 12px 18px; min-height: 60px; text-align: left; border-radius: var(--r-row); position: relative; overflow: hidden;
-  background: radial-gradient(120% 140% at 0% 0%, oklch(var(--tile-lc) var(--h) / calc(var(--wash-a) * 0.7)), transparent 60%), var(--card);
-  border: 1px solid oklch(var(--tile-lc) var(--h) / var(--rim-a)); box-shadow: var(--shadow);
+  background: radial-gradient(120% 140% at 0% 0%, oklch(var(--tint-l) var(--tint-c) var(--h) / calc(var(--wash-a) * 0.7)), transparent 60%), var(--card);
+  border: 1px solid oklch(var(--tint-l) var(--tint-c) var(--h) / var(--rim-a)); box-shadow: var(--shadow);
 }
 .agenda-item::before { content: ""; position: absolute; left: 0; top: 10px; bottom: 10px; width: 4px; border-radius: 0 3px 3px 0; background: var(--jewel); }
 .agenda-text { font-weight: 650; overflow-wrap: anywhere; }

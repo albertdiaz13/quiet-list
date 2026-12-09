@@ -1431,7 +1431,7 @@ const colourPreview = async page => {
   assert.equal(await page.textContent('#preview-name'), 'Gaming', 'the name is previewed as it is typed');
   const look = sel => page.evaluate(s => { const t = document.querySelector(s); const c = getComputedStyle(t); return { bg: c.backgroundImage, border: c.borderColor, color: c.color, radius: c.borderRadius, name: getComputedStyle(t.querySelector('.tile-name')).font }; }, sel);   // the list's colour washes the whole card
   const seen = new Set();
-  for (const [colour, gem, hue] of [['sky', 'Sapphire', '258'], ['rose', 'Ruby', '12'], ['sage', 'Emerald', '158'], ['teal', 'Lagoon', '200']]) {
+  for (const [colour, gem, hue] of [['sky', 'Sky', '240'], ['rose', 'Ruby', '25'], ['sage', 'Sage', '150'], ['teal', 'Lagoon', '195']]) {
     await page.check('#color-' + colour, { force: true }); await page.waitForTimeout(350);
     assert.equal(await page.textContent('#colour-name'), gem, 'the colour is named');
     assert.equal(await page.evaluate(() => document.getElementById('list-preview').style.getPropertyValue('--h')), hue);
@@ -1452,13 +1452,13 @@ const colourPreview = async page => {
   await page.check('#color-rose', { force: true }); await page.waitForTimeout(300);
   assert.equal(await page.textContent('#colour-name'), 'Ruby');
   await page.tap('#list-cancel'); await page.waitForTimeout(400);
-  assert.equal(await page.evaluate(() => document.documentElement.style.getPropertyValue('--h')), '62', 'cancelled: the list keeps its colour');
+  assert.equal(await page.evaluate(() => document.documentElement.style.getPropertyValue('--h')), '60', 'cancelled: the list keeps its colour');
   await page.tap('#list-more'); await page.waitForTimeout(500);
-  assert.equal(await page.textContent('#colour-name'), 'Amber', 'reopening shows the saved colour, not the abandoned pick');
+  assert.equal(await page.textContent('#colour-name'), 'Peach', 'reopening shows the saved colour, not the abandoned pick');
   await page.check('#color-teal', { force: true }); await page.tap('#list-save'); await page.waitForTimeout(400);
-  assert.equal(await page.evaluate(() => document.documentElement.style.getPropertyValue('--h')), '200', 'saved: the list takes the new colour');
+  assert.equal(await page.evaluate(() => document.documentElement.style.getPropertyValue('--h')), '195', 'saved: the list takes the new colour');
   await page.reload(); await page.waitForSelector('#open .row');
-  assert.equal(await page.evaluate(() => document.documentElement.style.getPropertyValue('--h')), '200');
+  assert.equal(await page.evaluate(() => document.documentElement.style.getPropertyValue('--h')), '195');
 };
 
 const noWaiting = async page => {
@@ -2173,18 +2173,59 @@ const cardStyles = async page => {
   await layoutChecks(page);
 };
 
+
+// ---- round 6: thirty colours, each solid and readable in every theme ----
+const everyColour = async page => {
+  const keys = await page.evaluate(() => [...document.querySelectorAll('#swatches input')].map(n => n.value));
+  assert.equal(keys.length, 30);
+  await page.evaluate(keys => {
+    const doc = JSON.parse(localStorage.getItem('quiet-list-v1'));
+    const base = doc.lists[0];
+    doc.lists = keys.map((color, i) => ({ ...JSON.parse(JSON.stringify(base)), id: 'c' + i, name: 'Sample ' + color, color,
+      tasks: base.tasks.slice(0, 1 + (i % 4)).map((t, j) => ({ ...t, id: `c${i}-${j}`, done: j < i % 3 })) }));
+    localStorage.setItem('quiet-list-v1', JSON.stringify(doc));
+  }, keys);
+  await page.reload(); await page.waitForSelector('#lists .tile-row', { state: 'attached' }); await page.waitForTimeout(400); if (await page.isVisible('#back')) await page.tap('#back'); await page.waitForTimeout(600);
+  // the colours really differ: no two tiles paint the same, and lemon is a light, saturated yellow
+  const paints = await page.$$eval('#lists .tile', n => n.map(t => getComputedStyle(t).backgroundImage));
+  assert.equal(new Set(paints).size, 30, 'thirty different tiles');
+  const worst = {};
+  for (const theme of ['jewel', 'noir', 'neon', 'aurora', 'sunset', 'light']) {
+    await setSurface(page, 'solid', 0, theme);
+    for (const start of [0, 8, 16, 24]) {
+      await page.evaluate(i => { const t = document.querySelectorAll('#lists .tile-row')[i]; t.scrollIntoView({ block: 'start' }); scrollBy(0, -90); }, start);
+      await page.waitForTimeout(250);
+      for (const t of await renderedContrast(page, '#lists .tile-name, #lists .tile-count')) if (t.worst < (worst[theme]?.worst ?? 99)) worst[theme] = t;
+    }
+    assert.ok(worst[theme].worst >= 4.5, `${theme}: ${worst[theme].name} ${worst[theme].worst.toFixed(2)}`);
+  }
+  console.log('   list colours, lowest text on a tile: ' + Object.entries(worst).map(([k, t]) => `${k} ${t.name} ${t.worst.toFixed(2)}`).join('; '));
+  // the button in the list sheet carries each colour and stays readable on it
+  await setSurface(page, 'solid', 0, 'jewel');
+  await page.tap('#home-add'); await page.waitForTimeout(450);
+  let low = { worst: 99 };
+  for (const key of keys) {
+    await page.check('#color-' + key, { force: true }); await page.waitForTimeout(80);
+    const [t] = await renderedContrast(page, '#list-save');
+    if (t && t.worst < low.worst) low = { ...t, key };
+  }
+  assert.ok(low.worst >= 4.5, `Create on ${low.key}: ${low.worst.toFixed(2)}`);
+  console.log(`   lowest Create button contrast: ${low.key} ${low.worst.toFixed(2)}`);
+};
+
 const coloursAndIcons = async page => {
   await page.tap('#back'); await page.waitForTimeout(400);
   await page.tap('#home-add'); await page.waitForTimeout(450);
-  assert.equal(await page.locator('#swatches input').count(), 12);
+  assert.equal(await page.locator('#swatches input').count(), 30);
   const names = await page.$$eval('#swatches input', n => n.map(x => x.getAttribute('aria-label')));
-  for (const gem of ['Coral', 'Citrine', 'Peridot', 'Jade', 'Tanzanite', 'Tourmaline']) assert.ok(names.includes(gem), gem);
+  for (const gem of ['Lemon', 'Tangerine', 'Garnet', 'Navy', 'Onyx', 'Pearl', 'Plum']) assert.ok(names.includes(gem), gem);
+  assert.equal(new Set(names).size, 30, 'every colour has its own name');
   const rows = await page.$$eval('#swatches .swatch', n => new Set(n.map(x => Math.round(x.getBoundingClientRect().top))).size);
-  assert.equal(rows, 2, 'two rows of six');
+  assert.equal(rows, 5, 'five rows of six');
   await page.keyboard.type('Garden sample');
   await page.check('#color-plum', { force: true });
   await page.check('#icons input[value="🌱"]', { force: true });
-  assert.equal(await page.textContent('#colour-name'), 'Tourmaline');
+  assert.equal(await page.textContent('#colour-name'), 'Plum');
   assert.equal(await page.textContent('#preview-mark .mark-icon'), '🌱', 'the preview shows the icon');
   const sideways = await page.$eval('#list-dialog .sheet-body', n => n.scrollWidth - n.clientWidth);
   assert.ok(sideways <= 1, `the icon row scrolls on its own, the sheet never sideways (${sideways}px)`);
@@ -2436,7 +2477,8 @@ const remindersFlow = async page => {
   await run('Top bar: actions top right, nothing over the rows (phone)', devices['iPhone 13'], topBar);
   await run('Top bar (desktop)', desktop, topBar);
   await run('Task card styles: seven looks, every theme and surface keeps contrast', { ...devices['iPhone 13'], viewport: { width: 390, height: 700 } }, cardStyles);
-  await run('Twelve colours, list icons, coloured tiles with progress rings', devices['Pixel 7'], coloursAndIcons);
+  await run('Thirty colours, list icons, coloured tiles with progress rings', devices['Pixel 7'], coloursAndIcons);
+  await run('Every list colour: thirty distinct solid tiles, readable in all six themes', { ...devices['iPhone 13'], fixture: existingData() }, everyColour);
   await run('Due dates: quick picks, time, overdue, agenda, remove, done', devices['iPhone 13'], dueDates);
   await run('Due dates (desktop)', desktop, dueDates);
   await run('Streak: done today, streak chip, milestone banner, combo wave', devices['iPhone 13'], streakAndCombo);

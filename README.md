@@ -69,8 +69,9 @@ unlock at 3, 10 and 25. The tally is stored with the lists, so it follows the ac
 of each other climbs a scale and shows a ×2, ×3… counter.
 
 **Look and motion.** Every action for a screen sits in its top bar, top right (back on the left), so nothing is ever drawn over
-the rows; the list's name has its own line underneath. On the Lists screen each list card is washed in its own colour, with a ring
-that fills as its tasks get done and its emoji, if it has one; above them sit today's count, the streak and anything due; a slow
+the rows; the list's name has its own line underneath. On the Lists screen each list card is painted solid in its own colour (its text switches between white and near-black to stay
+readable), with a ring
+that fills as its tasks get done and its emoji, if it has one; above them sit today's count, the streak and a Today tile listing what is due or overdue (tap it for the agenda); a slow
 drift of the lists' colours moves behind. Task text is the largest and heaviest thing on screen. Sheets rise from the bottom edge and can be closed with the X, a Done/Cancel
 button, a tap outside, Escape, or by dragging the handle down. They never enter the phone's status bar / Dynamic Island or
 home-indicator areas, and sit on top of the keyboard when it is open. Nothing waits on an animation. With Reduce Motion on, nothing
@@ -80,8 +81,20 @@ slides, scales or sweeps: screens swap at once, sheets use a short fade, and cel
 default), Candy, Ocean glass, Sunset, Mint, Midnight neon or Paper. Each style brings its own ink, so it keeps its contrast on every
 theme and surface (measured). It is a per-device choice.
 
-**Colours and icons.** Twelve list colours, each named after a stone (Coral, Citrine, Peridot, Jade, Tanzanite and Tourmaline are
-new), and an optional emoji per list, shown on its card, its title and in Focus.
+**Colours and icons.** Thirty list colours, from Garnet, Ruby and Coral through Tangerine, Marigold, Lemon and Butter to Emerald,
+Lagoon, Sapphire, Navy, Amethyst, Cocoa, Onyx and Pearl. Each has its own lightness and strength rather than one shared shade, so no
+two look alike and none turns brown on the dark themes. Opening a list paints its top bar in the list's colour, with a thin bar
+that fills as tasks get done. Settings → Harmonise list colours recolours every list you own as Rainbow, Warm, Cool or Pastel in
+one step, with Undo. Each list can also have an optional emoji, shown on its card, its title and in Focus.
+
+**Typed dates and repeats.** Typing "dentist fri 3pm", "call mum tomorrow", "pay rent in 2 weeks" or "on 12/24" while adding a task
+shows a date chip under the field; the task is added as "dentist" due Friday at 15:00. Tap the chip to keep the words as typed. In
+the date sheet, Repeat can be Daily, Weekdays, Weekly or Monthly: finishing a repeating task counts it and brings it back on its next
+date (the chip shows a ↻), with Undo.
+
+**Stars and the app badge.** Star a task from its toolbar and it moves to the top of its list with a gold star and a soft glow;
+Focus offers starred tasks first. On an installed app, the icon's badge shows how many open tasks are due today or overdue, where
+the phone supports badges (iPhone home-screen app on iOS 16.4+, Android, desktop installs).
 
 **Due dates and reminders.** Any task can have a date, optionally a time. The chip on the card says Today, Tomorrow, a weekday or
 a date, turns red once it is overdue, and opens the date sheet. With a time and "Remind me", the server sends a real notification
@@ -110,7 +123,8 @@ response to your own touches, never on load and never for changes arriving from 
 | Sync across devices | Working. Devices on one account see each other's changes within about 8 seconds; offline changes queue and send later. |
 | Sharing one list with one person | Working between two accounts on the same server. Tested with two emulated phones, not yet with two real ones. |
 | Installable home-screen app | Manifest, icons, shortcuts and offline shell are served. |
-| Due dates | Working, on every device and through sync. |
+| Due dates, typed dates, repeats, stars | Working, on every device and through sync. Typed dates are English only and apply to the add field and quick add, not Smart paste. |
+| App icon badge | Built; set on each device from its own copy of the lists. **Not yet tried on a real phone.** |
 | Reminders (push notifications) | Built and tested against the encryption standard's own example and a stand-in push service. Needs the one-time key setup below; **not yet tried on a real phone.** |
 | Assistant endpoint (MCP) | Working at `/mcp`, protected by OAuth 2.1 with PKCE. Tested with the official MCP client library. **Not tested with ChatGPT.** |
 | Data from earlier versions | Loads unchanged. A stored document without steps, sharing or suggestions is not rewritten by opening it; tests cover a 21-list, 205-task document byte for byte. |
@@ -210,11 +224,11 @@ npm test
 npm run test:e2e
 ```
 
-- `npm test`: 50 tests. Model (insert position, move, Recently deleted, cleared tally, steps, suggestions, list pointers), server (sign-up gate, lockout, two-device sync, retry safety, cross-account isolation, cross-site refusal, OAuth attack cases, revoke, sharing between two accounts including forged pointers and expiry, suggestions applied only on approval, the sharing table healing itself), and the official MCP client library end to end. Round 5 adds: twelve colours, list icons, due dates, the streak; Web Push
+- `npm test`: 55 tests. Model (insert position, move, Recently deleted, cleared tally, steps, suggestions, list pointers), server (sign-up gate, lockout, two-device sync, retry safety, cross-account isolation, cross-site refusal, OAuth attack cases, revoke, sharing between two accounts including forged pointers and expiry, suggestions applied only on approval, the sharing table healing itself), and the official MCP client library end to end. Round 5 adds: twelve colours, list icons, due dates, the streak; Web Push
 encryption reproducing RFC 8291's worked example byte for byte, a signed VAPID token, reminders sent once at their time and only
-to their owner, the reminder index following moves, completions and deletions, and dead devices being forgotten. A 21-list, 205-task document in the previous version's shape is checked to load byte for byte and to change only where it is edited.
-- `npm run test:e2e` (needs Playwright + Chromium): 72 scenarios at emulated iPhone and Android sizes with real one- and two-finger touch events, and at desktop size with mouse and keyboard. Everything the earlier versions tested (every gesture and its non-gesture twin, gesture conflicts, zoom, sound rules, trophies and finales, search, move, Recently deleted, safe areas, sheet dismissal, frame times with the processor slowed 4x, two phones syncing on one account, offline catch-up, the assistant flow), plus: steps by part-way swipe, chip, toolbar and keyboard, with the full swipe still deleting; Smart paste review, edit and undo; Focus sessions including the Reduce Motion version; the top-edge swipe (hint only at the edge, release, cancel, and scrolling / pull-to-add / swipes / paging unaffected); reward previews changing nothing; home-screen shortcut addresses; the old-shape 21-list document; the assistant's suggestions approved and dismissed across two phones; and one list shared between two accounts on separate devices. `ONLY=<pattern>` runs a subset.
-- Contrast is measured from rendered pixels, not from colour tokens: each scenario photographs the screen with and without its text and compares the text colour with what is really behind every glyph. Across six themes, Solid and Frosted glass at 10%, 55% and 100% transparency, at phone and desktop sizes, the lowest text contrast is 6.3:1 and the lowest icon contrast 14:1; across the seven task card styles the lowest is 5.1:1 (the targets are 4.5:1 and 3:1).
+to their owner, the reminder index following moves, completions and deletions, and dead devices being forgotten. Round 6 adds: thirty colours with the picker and model in step, the typed-date reader (twenty phrases that must parse, fourteen that must not, such as "1/2 cup" or "mondays"), repeat dates across month ends and weekends, stars, and the assistant completing a repeating task. A 21-list, 205-task document in the previous version's shape is checked to load byte for byte and to change only where it is edited.
+- `npm run test:e2e` (needs Playwright + Chromium): 75 scenarios at emulated iPhone and Android sizes with real one- and two-finger touch events, and at desktop size with mouse and keyboard. Everything the earlier versions tested (every gesture and its non-gesture twin, gesture conflicts, zoom, sound rules, trophies and finales, search, move, Recently deleted, safe areas, sheet dismissal, frame times with the processor slowed 4x, two phones syncing on one account, offline catch-up, the assistant flow), plus: steps by part-way swipe, chip, toolbar and keyboard, with the full swipe still deleting; Smart paste review, edit and undo; Focus sessions including the Reduce Motion version; the top-edge swipe (hint only at the edge, release, cancel, and scrolling / pull-to-add / swipes / paging unaffected); reward previews changing nothing; home-screen shortcut addresses; the old-shape 21-list document; the assistant's suggestions approved and dismissed across two phones; one list shared between two accounts on separate devices; and, new: every one of the thirty colours on every theme, typed dates, repeats, stars, the badge, the Today tile and Harmonise with Undo. `ONLY=<pattern>` runs a subset.
+- Contrast is measured from rendered pixels, not from colour tokens: each scenario photographs the screen with and without its text and compares the text colour with what is really behind every glyph. Across six themes, Solid and Frosted glass at 10%, 55% and 100% transparency, at phone and desktop sizes, the lowest text contrast is 4.58:1 (on a solid list tile) and the lowest icon contrast 14:1; every one of the thirty colours keeps its tile text at 4.6:1 or more on all six themes and its list header at 4.9:1 or more; across the seven task card styles the lowest is 5.1:1 (the targets are 4.5:1 and 3:1).
 - `tests/worker-smoke.mjs`: the same server in Cloudflare's local Workers runtime with a local D1 database (`npm run cf:dev`), including steps, suggestions and sharing.
 
 Not verified, needs real hardware: iPhone Safari and Android Chrome themselves (the two-finger spread, whether Safari honours the zoom opt-out over the rows, the part-way swipe distance under a real thumb, the top-edge swipe's reach and how it sits with the status bar and Dynamic Island), how frosted glass looks and performs on a real phone GPU, long-pressing the installed icon for shortcuts (Android only; iOS has no such menu for web apps), how the sounds actually sound, screen readers, two real people sharing a list, and ChatGPT as the connected assistant.

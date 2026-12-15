@@ -91,7 +91,7 @@ assert.equal((await ops(phone, { type: 'update_list', listId: privateId, icon: '
 const remindAt = Date.now() + 1500, dueTask = randomUUID();
 assert.deepEqual((await ops(phone, { type: 'add_item', listId: list.id, id: dueTask, text: 'Sample reminder' },
   { type: 'set_due', listId: list.id, itemId: dueTask, due: { date: '2031-01-01', time: '09:00', at: remindAt, remind: true } })).map(r => r.ok), [true, true]);
-assert.deepEqual((await call('get_list', { list_id: list.id })).structuredContent.tasks.find(t => t.id === dueTask).due, { date: '2031-01-01', time: '09:00' });
+assert.deepEqual((await call('get_list', { list_id: list.id })).structuredContent.tasks.find(t => t.id === dueTask).due, { date: '2031-01-01', time: '09:00', remind: true });
 const key = (await (await fetch(base + '/api/push/key')).json()).key;
 if (key) {
   const pair = await crypto.subtle.generateKey({ name: 'ECDH', namedCurve: 'P-256' }, true, ['deriveBits']);

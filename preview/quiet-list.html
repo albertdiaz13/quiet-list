@@ -12,15 +12,19 @@
   --h: 290;                         /* hue of the open list, set from script */
   --room-h: 285;                    /* the Lists screen's own neutral: list cards there carry their colour in the dot only */
   /* lightness + chroma pairs; the hue is supplied per list */
-  --bg-lc: 0.155 0.018;
+  --room-hue: 284;                  /* dark themes: the room keeps its own hue; lists bring colour on their own cards */
+  --bg-lc: 0.15 0.042;
   --glow-lc: 0.44 0.12;
-  --surface-lc: 0.245 0.022;
-  --surface-hi-lc: 0.275 0.024;
-  --surface-lo-lc: 0.225 0.02;
-  --sunk-lc: 0.195 0.018;
-  --line-lc: 0.42 0.03;
-  --ink-lc: 0.975 0.006;
-  --muted-lc: 0.79 0.022;
+  --surface-lc: 0.235 0.042;
+  --surface-hi-lc: 0.27 0.046;
+  --surface-lo-lc: 0.212 0.038;
+  --sunk-lc: 0.188 0.036;
+  --line-lc: 0.44 0.06;
+  --ink-lc: 0.975 0.008;
+  --muted-lc: 0.8 0.03;
+  /* the room's light, and the slow drift behind the lists on the Lists screen */
+  --glow-1: oklch(0.52 0.22 300 / 0.42); --glow-2: oklch(0.5 0.18 258 / 0.3);
+  --drift-1: oklch(0.55 0.22 302 / 0.55); --drift-2: oklch(0.55 0.17 250 / 0.45); --drift-3: oklch(0.6 0.2 345 / 0.32);
   --accent-lc: 0.84 0.11;
   --on-accent-lc: 0.17 0.04;
   /* A list's colour: its own lightness, chroma and hues (set from script, per colour), so a yellow
@@ -74,6 +78,7 @@
   --glow-strength: 0.5;             /* a little more light in the room, so the glass has something to hold */
 }
 :root[data-theme="light"] {
+  --room-hue: initial; --glow-1: initial; --glow-2: initial; --drift-1: initial; --drift-2: initial; --drift-3: initial;
   --bg-lc: 0.962 0.012;
   --glow-lc: 0.88 0.07;
   --surface-lc: 0.992 0.004;
@@ -103,23 +108,29 @@
 @property --far { syntax: "<number>"; inherits: true; initial-value: 0; }
 
 /* ----- more themes. Each keeps a hue per list; only the room, surfaces and finish change. ----- */
-:root[data-theme="noir"] {            /* Velvet Noir: near-black, warm gold marks */
-  --bg-lc: 0.115 0.006; --glow-lc: 0.4 0.06; --surface-lc: 0.2 0.008; --surface-hi-lc: 0.23 0.009; --surface-lo-lc: 0.18 0.007;
-  --sunk-lc: 0.155 0.006; --line-lc: 0.42 0.02; --ink-lc: 0.965 0.008; --muted-lc: 0.77 0.014;
-  --accent-lc: 0.85 0.11; --accent-h: 85; --on-accent-lc: 0.18 0.03; --tone-l: -0.02; --tone-c: 0.8;
+:root[data-theme="noir"] {            /* Velvet Noir: clean, cool near-black with gold marks */
+  --room-hue: 268; --bg-lc: 0.105 0.008; --glow-lc: 0.4 0.06; --surface-lc: 0.19 0.01; --surface-hi-lc: 0.22 0.012; --surface-lo-lc: 0.17 0.009;
+  --glow-1: oklch(0.42 0.07 275 / 0.3); --glow-2: oklch(0.5 0.1 300 / 0.14);
+  --drift-1: oklch(0.45 0.09 285 / 0.4); --drift-2: oklch(0.42 0.06 245 / 0.34); --drift-3: oklch(0.5 0.12 320 / 0.22);
+  --sunk-lc: 0.15 0.008; --line-lc: 0.42 0.02; --ink-lc: 0.965 0.008; --muted-lc: 0.77 0.014;
+  --accent-lc: 0.85 0.11; --accent-h: 85; --on-accent-lc: 0.18 0.03; --tone-l: 0; --tone-c: 0.94;
   --edge-lc: 0.85 0.08; --edge-h: 85; --edge-a: 0.16; --glow-strength: 0.22; --grain: 0.07;
 }
-:root[data-theme="neon"] {            /* Neon Arcade: black, electric marks, lit outlines */
-  --bg-lc: 0.075 0.01; --glow-lc: 0.55 0.24; --surface-lc: 0.15 0.022; --surface-hi-lc: 0.175 0.026; --surface-lo-lc: 0.13 0.02;
-  --sunk-lc: 0.11 0.016; --line-lc: 0.6 0.18; --ink-lc: 0.985 0.006; --muted-lc: 0.83 0.04;
+:root[data-theme="neon"] {            /* Neon Arcade: midnight indigo, electric magenta and cyan, lit outlines */
+  --room-hue: 290; --bg-lc: 0.105 0.05; --glow-lc: 0.55 0.24; --surface-lc: 0.17 0.06; --surface-hi-lc: 0.2 0.068; --surface-lo-lc: 0.15 0.055;
+  --glow-1: oklch(0.58 0.27 335 / 0.45); --glow-2: oklch(0.65 0.17 205 / 0.34);
+  --drift-1: oklch(0.6 0.27 335 / 0.6); --drift-2: oklch(0.7 0.16 200 / 0.5); --drift-3: oklch(0.55 0.25 295 / 0.45);
+  --sunk-lc: 0.13 0.05; --line-lc: 0.6 0.18; --ink-lc: 0.985 0.006; --muted-lc: 0.83 0.04;
   --accent-lc: 0.88 0.2; --on-accent-lc: 0.14 0.04; --tone-c: 1.12;
   --edge-lc: 0.82 0.2; --edge-a: 0.42; --glow-strength: 0.42; --grain: 0.03; --wash-a: 0.42; --rim-a: 0.85;
 }
-:root[data-theme="aurora"] {          /* Aurora: night sky with green and violet light */
-  --bg-lc: 0.16 0.03; --glow-lc: 0.5 0.14; --surface-lc: 0.255 0.03; --surface-hi-lc: 0.285 0.033; --surface-lo-lc: 0.23 0.028;
-  --sunk-lc: 0.2 0.026; --line-lc: 0.42 0.04; --muted-lc: 0.8 0.03; --accent-lc: 0.86 0.12;
+:root[data-theme="aurora"] {          /* Aurora: deep polar night with green, teal and violet light */
+  --room-hue: 235; --bg-lc: 0.165 0.045; --glow-lc: 0.5 0.14; --surface-lc: 0.25 0.045; --surface-hi-lc: 0.285 0.048; --surface-lo-lc: 0.225 0.042;
+  --drift-1: oklch(0.68 0.17 160 / 0.5); --drift-2: oklch(0.62 0.13 200 / 0.42); --drift-3: oklch(0.55 0.2 300 / 0.42);
+  --sunk-lc: 0.2 0.04; --line-lc: 0.42 0.04; --muted-lc: 0.8 0.03; --accent-lc: 0.86 0.12;
 }
 :root[data-theme="sunset"] {          /* Sunset Lacquer: warm dusk, bright and glossy */
+  --room-hue: initial; --glow-1: initial; --glow-2: initial; --drift-1: initial; --drift-2: initial; --drift-3: initial;
   --bg-lc: 0.94 0.035; --glow-lc: 0.84 0.1; --surface-lc: 0.992 0.006; --surface-hi-lc: 1 0; --surface-lo-lc: 0.975 0.012;
   --sunk-lc: 0.92 0.028; --line-lc: 0.8 0.05; --ink-lc: 0.2 0.04; --muted-lc: 0.4 0.045;
   --accent-lc: 0.45 0.19; --on-accent-lc: 0.99 0.008;
@@ -133,16 +144,16 @@
 }
 /* Colours are composed where the hue is known: the root, and anything with its own hue. */
 :root, .hue {
-  --bg: oklch(var(--bg-lc) var(--h));
-  --surface: oklch(var(--surface-lc) var(--h));
-  --surface-hi: oklch(var(--surface-hi-lc) var(--h));
-  --surface-lo: oklch(var(--surface-lo-lc) var(--h));
-  --sunk: oklch(var(--sunk-lc) var(--h));
-  --line: oklch(var(--line-lc) var(--h));
-  --ink: oklch(var(--ink-lc) var(--h));
-  --muted: oklch(var(--muted-lc) var(--h));
+  --bg: oklch(var(--bg-lc) var(--room-hue, var(--h)));
+  --surface: oklch(var(--surface-lc) var(--room-hue, var(--h)));
+  --surface-hi: oklch(var(--surface-hi-lc) var(--room-hue, var(--h)));
+  --surface-lo: oklch(var(--surface-lo-lc) var(--room-hue, var(--h)));
+  --sunk: oklch(var(--sunk-lc) var(--room-hue, var(--h)));
+  --line: oklch(var(--line-lc) var(--room-hue, var(--h)));
+  --ink: oklch(var(--ink-lc) var(--room-hue, var(--h)));
+  --muted: oklch(var(--muted-lc) var(--room-hue, var(--h)));
   --accent: oklch(var(--accent-lc) var(--accent-h, var(--h)));
-  --edge: oklch(var(--edge-lc) var(--edge-h, var(--h)) / var(--edge-a));
+  --edge: oklch(var(--edge-lc) var(--edge-h, var(--room-hue, var(--h))) / var(--edge-a));
   --on-accent: oklch(var(--on-accent-lc) var(--h));
   --tint-l: min(0.96, calc(var(--cl) + var(--tone-l)));
   --tint-c: calc(var(--cc) * var(--tone-c));
@@ -153,20 +164,20 @@
   --jewel: linear-gradient(160deg, var(--tile), var(--tile2));
   --jewel-glow: oklch(var(--tint-l) var(--tint-c) var(--h) / 0.35);         /* coloured light cast below a mark; always used with an offset */
   /* the same surfaces, as the material chosen in Settings */
-  --card: oklch(var(--surface-lc) var(--h) / var(--sa));
-  --chrome: oklch(var(--surface-hi-lc) var(--h) / var(--ca));
-  --panel: oklch(var(--surface-lc) var(--h) / var(--pa));
-  --well: oklch(var(--sunk-lc) var(--h) / var(--wa));
+  --card: oklch(var(--surface-lc) var(--room-hue, var(--h)) / var(--sa));
+  --chrome: oklch(var(--surface-hi-lc) var(--room-hue, var(--h)) / var(--ca));
+  --panel: oklch(var(--surface-lc) var(--room-hue, var(--h)) / var(--pa));
+  --well: oklch(var(--sunk-lc) var(--room-hue, var(--h)) / var(--wa));
   --room:
-    radial-gradient(120% 56% at 10% -8%, oklch(var(--glow-lc) var(--h) / var(--glow-strength)), transparent 66%),
-    radial-gradient(90% 46% at 108% 104%, oklch(var(--glow-lc) calc(var(--h) + 36) / calc(var(--glow-strength) * 0.5)), transparent 68%),
+    radial-gradient(120% 56% at 10% -8%, var(--glow-1, oklch(var(--glow-lc) var(--h) / var(--glow-strength))), transparent 66%),
+    radial-gradient(90% 46% at 108% 104%, var(--glow-2, oklch(var(--glow-lc) calc(var(--h) + 36) / calc(var(--glow-strength) * 0.5))), transparent 68%),
     var(--bg);
 }
 :root[data-theme="aurora"], :root[data-theme="aurora"] .hue {
   --room:
     radial-gradient(120% 55% at 0% 0%, oklch(0.55 0.14 165 / 0.36), transparent 62%),
     radial-gradient(110% 50% at 100% 16%, oklch(0.48 0.17 300 / 0.36), transparent 60%),
-    radial-gradient(90% 50% at 60% 110%, oklch(var(--glow-lc) var(--h) / var(--glow-strength)), transparent 65%),
+    radial-gradient(90% 50% at 60% 110%, oklch(0.55 0.12 200 / 0.3), transparent 65%),
     var(--bg);
 }
 :root[data-theme="sunset"], :root[data-theme="sunset"] .hue {
@@ -315,9 +326,9 @@ kbd { font: 600 0.8em var(--font-body); padding: 1px 6px; border-radius: 6px; ba
 #home::before {
   content: ""; position: absolute; inset: -25%; z-index: 0; pointer-events: none; opacity: var(--ambient, 0.55);
   background:
-    radial-gradient(32% 26% at 22% 30%, oklch(var(--glow-lc) var(--a1, 292) / 0.5), transparent 70%),
-    radial-gradient(30% 24% at 78% 52%, oklch(var(--glow-lc) var(--a2, 200) / 0.42), transparent 70%),
-    radial-gradient(34% 26% at 40% 82%, oklch(var(--glow-lc) var(--a3, 12) / 0.38), transparent 70%);
+    radial-gradient(32% 26% at 22% 30%, var(--drift-1, oklch(var(--glow-lc) var(--a1, 292) / 0.5)), transparent 70%),
+    radial-gradient(30% 24% at 78% 52%, var(--drift-2, oklch(var(--glow-lc) var(--a2, 200) / 0.42)), transparent 70%),
+    radial-gradient(34% 26% at 40% 82%, var(--drift-3, oklch(var(--glow-lc) var(--a3, 12) / 0.38)), transparent 70%);
   animation: drift 26s ease-in-out infinite alternate;
 }
 @keyframes drift { 0% { transform: translate(-4%, -3%) rotate(0deg); } 50% { transform: translate(4%, 2%) rotate(8deg); } 100% { transform: translate(-2%, 5%) rotate(-6deg); } }
@@ -936,17 +947,29 @@ dialog.stage::backdrop { background: var(--bg); }
 .tally span { font-weight: 700; color: var(--muted); }
 .trophy-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
 .trophy { position: relative; display: grid; justify-items: center; gap: 4px; padding: 16px 8px 6px; border-radius: 20px; text-align: center; background: var(--well); border: 1px solid var(--edge); }
-.trophy > svg { width: 40px; height: 40px; color: var(--muted); opacity: 0.5; }
+.trophy-badge { position: relative; display: grid; place-items: center; width: 56px; height: 56px; border-radius: 50%; color: var(--muted); background: oklch(var(--ink-lc) var(--h) / 0.07); }
+.trophy-badge svg { width: 32px; height: 32px; opacity: 0.5; }
+.trophy.earned .trophy-badge {
+  color: oklch(0.3 0.08 75);
+  background: radial-gradient(circle at 32% 28%, oklch(0.97 0.08 95), oklch(0.85 0.15 85) 45%, oklch(0.68 0.15 70));
+  box-shadow: inset 0 -3px 6px oklch(0.5 0.12 60 / 0.5), 0 6px 18px -6px oklch(0.8 0.16 80 / 0.8);
+  animation: badge-in 0.6s var(--spring) both; animation-delay: calc(var(--i, 0) * 70ms);
+}
+.trophy.earned .trophy-badge svg { opacity: 1; }
+.trophy.earned .trophy-badge::after { content: ""; position: absolute; inset: 0; border-radius: inherit; background: linear-gradient(115deg, transparent 35%, oklch(1 0 0 / 0.7) 50%, transparent 65%); background-size: 250% 100%; animation: badge-shine 3.2s var(--ease-out) infinite; animation-delay: calc(var(--i, 0) * 0.4s + 0.6s); }
+@keyframes badge-in { from { transform: scale(0.4) rotate(-30deg); opacity: 0; } }
+@keyframes badge-shine { 0% { background-position: 120% 0; } 35%, 100% { background-position: -30% 0; } }
+.trophy-meter { width: 70%; height: 4px; margin: 4px 0 6px; border-radius: 2px; background: oklch(var(--ink-lc) var(--h) / 0.12); overflow: hidden; }
+.trophy-meter::before { content: ""; display: block; height: 100%; width: calc(var(--p, 0) * 1%); border-radius: inherit; background: oklch(0.86 0.14 85); }
 .trophy b { font: 700 1rem/1.2 var(--font-display); }
 .trophy small { font-size: 0.8125rem; color: var(--muted); }
 .trophy.earned { background: linear-gradient(160deg, oklch(0.86 0.14 85 / 0.2), var(--well) 70%); border-color: oklch(0.86 0.14 85 / 0.5); }
-.trophy.earned > svg { color: oklch(0.86 0.14 85); opacity: 1; }
-:root[data-theme="light"] .trophy.earned > svg, :root[data-theme="sunset"] .trophy.earned > svg { color: oklch(0.55 0.15 70); }
 /* locked rewards say so in words and with a padlock, not by colour alone */
 .lock-tag { display: inline-flex; align-items: center; gap: 4px; padding: 2px 8px 2px 6px; border-radius: 9px; font-size: 0.75rem; font-weight: 700; letter-spacing: 0.02em; color: var(--ink); background: oklch(var(--ink-lc) var(--h) / 0.12); vertical-align: 1px; }
 .lock-tag svg { width: 14px; height: 14px; }
 .trophy .lock-tag { margin-top: 4px; }                    /* in the flow, under the name, so it never sits on the trophy itself */
-.preview-btn { min-height: 44px; padding: 0 14px; border-radius: 12px; font-size: 0.875rem; font-weight: 700; color: var(--accent); flex: none; }
+.preview-btn { display: inline-flex; align-items: center; gap: 6px; min-height: 44px; padding: 0 14px 0 11px; border-radius: 12px; font-size: 0.875rem; font-weight: 700; color: var(--accent); flex: none; }
+.preview-btn svg { width: 15px; height: 15px; }
 @media (hover: hover) { .preview-btn:hover { background: oklch(var(--ink-lc) var(--h) / 0.1); } }
 .choice-row { display: flex; align-items: center; gap: 4px; }
 .choice-row .choice { flex: 1; min-width: 0; }
@@ -1171,6 +1194,58 @@ dialog.stage::backdrop { background: var(--bg); }
 .harmony-picks button:active { transform: scale(0.96); }
 @media (hover: hover) { .harmony-picks button:hover { border-color: var(--accent); } }
 @media (prefers-reduced-motion: reduce) { .progress i { transition: none; } .today-tile, .when-chip, .card.starring, .card.starring .star-mark, .today-mark svg { animation: none !important; } }
+
+/* ---------- round 7: rename in place, tap below to add, sweep done ---------- */
+.title, .tile-name { -webkit-touch-callout: none; -webkit-user-select: none; user-select: none; }
+.tile-name { justify-self: start; max-width: 100%; transition: transform 0.35s var(--spring); }
+.title.holding, .tile-name.holding { animation: hold-swell 0.46s var(--ease-out) forwards; }
+@keyframes hold-swell { to { transform: scale(1.035); text-shadow: 0 0 18px color-mix(in oklch, currentColor 45%, transparent); } }
+.title.renaming { padding-bottom: 2px; }
+.rename-field {
+  display: block; width: 100%; min-width: 0; margin: 0; padding: 0 0 3px; border: 0; border-radius: 0; background: none; color: inherit;
+  font: inherit; letter-spacing: inherit; caret-color: currentColor; outline: none;
+  background-image: linear-gradient(currentColor, currentColor); background-repeat: no-repeat; background-position: 0 100%; background-size: 100% 2px;
+  animation: rename-in 0.42s var(--spring);
+}
+.rename-field::selection { background: color-mix(in oklch, currentColor 28%, transparent); }
+@keyframes rename-in { from { background-size: 0% 2px; transform: scale(1.06); filter: drop-shadow(0 0 10px color-mix(in oklch, currentColor 50%, transparent)); } }
+.tile.renaming .tile-name { visibility: hidden; }
+.tile .rename-field {
+  position: absolute; z-index: 2; top: var(--top); left: var(--left); right: 56px; width: auto;
+  font: 700 1.1875rem/1.2 var(--font-display); letter-spacing: -0.015em;
+}
+.renamed { animation: renamed 0.6s var(--spring); }
+@keyframes renamed { 30% { transform: scale(1.06); } }
+
+.tail { position: relative; min-height: max(120px, 22vh); margin-top: 6px; display: flex; justify-content: center; padding-top: 18px; cursor: text; }
+.tail-hint { display: inline-flex; align-items: center; gap: 6px; height: 28px; padding: 0 12px; border-radius: 14px; font-size: 0.8125rem; font-weight: 600; color: var(--muted); opacity: 0; transition: opacity 0.25s; pointer-events: none; }
+.tail-hint svg { width: 15px; height: 15px; }
+@media (hover: hover) { .tail:hover .tail-hint { opacity: 1; } }
+.tail:active .tail-hint { opacity: 1; }
+#content { position: relative; }
+.push { top: 100%; bottom: auto; margin-top: 4px; }
+.push.armed svg { transform: rotate(-18deg) scale(1.3); }
+
+.reveal .for-sweep { opacity: 0; }
+.tile-row[data-swipe="delete"][data-zone="sweep"]:not([data-armed]) { background: oklch(0.84 0.15 85); color: oklch(0.26 0.06 70); }
+.tile-row[data-zone="sweep"]:not([data-armed]) > .reveal .for-sweep { opacity: 1; transform: scale(1.3) rotate(-12deg); }
+.tile-row[data-zone="sweep"]:not([data-armed]) > .reveal .for-delete { opacity: 0; }
+.tile-row[data-swipe="delete"][data-can-sweep]:not([data-zone]):not([data-armed]) > .reveal .for-delete { opacity: 0.45; }
+.tile.swept::before {
+  content: ""; position: absolute; inset: 0; z-index: 1; pointer-events: none; border-radius: inherit;
+  background: linear-gradient(100deg, transparent 30%, oklch(1 0 0 / 0.55) 46%, oklch(0.95 0.12 90 / 0.5) 52%, transparent 68%);
+  animation: swept 0.9s var(--ease-out) both;
+}
+@keyframes swept { from { transform: translateX(-80%); } to { transform: translateX(80%); opacity: 0.2; } }
+
+#banner.trophy { padding-left: 12px; border-color: oklch(0.86 0.14 85 / 0.6); box-shadow: var(--lift), 0 0 0 1px oklch(0.86 0.14 85 / 0.25), 0 12px 40px -8px oklch(0.8 0.16 80 / 0.55); animation: banner-trophy 0.7s var(--spring); }
+#banner.trophy svg { animation: trophy-spin 0.9s var(--spring) 0.1s both; filter: drop-shadow(0 0 8px oklch(0.86 0.14 85 / 0.8)); }
+@keyframes banner-trophy { from { opacity: 0; transform: translate(-50%, -30px) scale(0.6); } 60% { transform: translate(-50%, 4px) scale(1.04); } }
+@keyframes trophy-spin { from { transform: rotateY(-540deg) scale(0.4); } }
+@media (prefers-reduced-motion: reduce) {
+  .trophy.earned .trophy-badge, .trophy.earned .trophy-badge::after,
+  .title.holding, .tile-name.holding, .rename-field, .renamed, .tile.swept::before, #banner.trophy, #banner.trophy svg { animation: none !important; }
+}
 </style>
 <svg class="sprite" aria-hidden="true" focusable="false">
   <defs>
@@ -1195,6 +1270,7 @@ dialog.stage::backdrop { background: var(--bg); }
   <symbol id="i-focus" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8" fill="none" stroke="currentColor" stroke-width="2.2"/><circle cx="12" cy="12" r="3" fill="currentColor"/></symbol>
   <symbol id="i-steps" viewBox="0 0 24 24"><path d="M5 5v9a3 3 0 003 3h3M5 9h6M15 9h4M15 17h4" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round"/></symbol>
   <symbol id="i-people" viewBox="0 0 24 24"><circle cx="9" cy="8.5" r="3.2" fill="none" stroke="currentColor" stroke-width="2.2"/><path d="M3.5 19c.6-3.3 2.7-5 5.5-5s4.9 1.7 5.5 5M15.5 5.6a3.1 3.1 0 010 5.8M17.5 14.4c1.7.7 2.7 2.3 3 4.6" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"/></symbol>
+  <symbol id="i-play" viewBox="0 0 24 24"><path d="M8 5.8v12.4a1 1 0 001.5.86l10-6.2a1 1 0 000-1.72l-10-6.2A1 1 0 008 5.8z" fill="currentColor"/></symbol>
   <symbol id="i-lock" viewBox="0 0 24 24"><rect x="5.5" y="10.5" width="13" height="9.5" rx="2.6" fill="none" stroke="currentColor" stroke-width="2.2"/><path d="M8.5 10.5V8a3.5 3.5 0 017 0v2.5" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"/></symbol>
   <symbol id="i-lists" viewBox="0 0 24 24"><path d="M5 7h14M5 12h14M5 17h9" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"/></symbol>
   <symbol id="i-wand" viewBox="0 0 24 24"><path d="M5 19L15.5 8.5M14 4.5v3M12.5 6h3M19 10.5v3M17.5 12h3M8 4.5v2M7 5.5h2" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"/></symbol>
@@ -1205,6 +1281,7 @@ dialog.stage::backdrop { background: var(--bg); }
   <symbol id="i-star" viewBox="0 0 24 24"><path d="M12 3.6l2.5 5.2 5.7.8-4.1 4 1 5.7L12 16.6l-5.1 2.7 1-5.7-4.1-4 5.7-.8z" fill="currentColor" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"/></symbol>
   <symbol id="i-repeat" viewBox="0 0 24 24"><path d="M5 11V9.5A3.5 3.5 0 0 1 8.5 6H18m-3-3 3 3-3 3M19 13v1.5a3.5 3.5 0 0 1-3.5 3.5H6m3 3-3-3 3-3" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"/></symbol>
   <symbol id="i-calendar" viewBox="0 0 24 24"><rect x="4" y="5.5" width="16" height="14.5" rx="3.2" fill="none" stroke="currentColor" stroke-width="2.1"/><path d="M8 3.5v4M16 3.5v4M4.5 10.5h15" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round"/></symbol>
+  <symbol id="i-sweep" viewBox="0 0 24 24"><path d="M19.5 3.5l-6.2 6.9M9.6 9.3l5.2 4.6M9.6 9.3c-2.3-.4-4.4 1.3-5.1 4.7L3 20.5l4.4-.9 1.6-3 .5 2.6 3.7-1.5c1.4-.6 2.1-2.4 1.6-3.8" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"/><path d="M18.5 14.5l.6 1.4 1.4.6-1.4.6-.6 1.4-.6-1.4-1.4-.6 1.4-.6z" fill="currentColor"/></symbol>
 </svg>
 
 <div id="app" data-view="list">
@@ -1282,6 +1359,8 @@ dialog.stage::backdrop { background: var(--bg); }
           </div>
           <ol id="done" class="rows" aria-label="Done" hidden></ol>
         </section>
+        <div id="tail" class="tail"><span class="tail-hint" aria-hidden="true"><svg><use href="#i-plus"/></svg>Tap to add</span></div>
+        <div id="push" class="pull push" aria-hidden="true"><svg><use href="#i-sweep"/></svg><span id="push-text">Pull up to clear done</span></div>
       </div>
     </div>
   </section>
@@ -1625,7 +1704,7 @@ dialog.stage::backdrop { background: var(--bg); }
       <button type="button" class="icon-btn" data-close aria-label="Close"><svg><use href="#i-close"/></svg></button>
     </header>
     <div class="sheet-body">
-      <p class="tally"><b id="tally-count">0</b><span id="tally-text">lists cleared</span></p>
+      <p class="tally"><b id="tally-count">0</b><span id="tally-text">clears</span></p>
       <p id="tally-next" class="note"></p>
       <div id="reward-preview" class="preview-strip" role="status" aria-live="polite" hidden><svg aria-hidden="true"><use href="#i-trophy"/></svg><span><b id="reward-preview-title"></b><small id="reward-preview-text"></small></span></div>
       <h3>Trophies</h3>
@@ -1745,7 +1824,7 @@ dialog.stage::backdrop { background: var(--bg); }
             <button type="button" id="logout" class="row-btn">Sign out on this device</button>
           </div>
           <h3>Assistants</h3>
-          <p class="note">To let an assistant read and add to your lists, give it this connector address. It will send you back here to approve it. It can never delete anything.</p>
+          <p class="note">To let an assistant work with your lists, give it this connector address. It will send you back here to approve it. It can add, edit, move and delete tasks and lists, but anything it deletes goes to Recently deleted, and it cannot change sharing or your account.</p>
           <div class="copy-row"><code id="mcp-url"></code><button type="button" id="copy-mcp" class="quiet-btn">Copy</button></div>
           <ul id="connections" class="connections" aria-label="Connected assistants"></ul>
         </div>
@@ -2468,6 +2547,15 @@ function applyOp(state, op, now = Date.now()) {
       target.fresh = false;
       return state;
     }
+    // Counts clearing a list's done tasks away, once per sweep that removes something. A list that
+    // already counted when its last task was ticked (and has nothing new) does not count twice.
+    case 'award_sweep': {
+      const target = list();
+      if (!target.tasks.some(t => t.done)) return state;
+      if (target.fresh === false && !target.tasks.some(t => !t.done)) return state;
+      state.stats = { ...cleanStats(state), cleared: clearedOf(state) + 1 };
+      return state;
+    }
     case 'import_lists': {
       // Adds whole lists (used to copy a browser's local lists into an account). Never overwrites.
       const incoming = validate({ version: SCHEMA_VERSION, lists: structuredClone(op.lists) }).lists;
@@ -2787,6 +2875,8 @@ function createSound({ enabled = true } = {}) {
     // A due date is set: a soft two-note bell.
     due: () => { chime([12, 19], { gap: 0.09, length: 0.3, level: 0.12 }); },
     pick: () => chime([15, 10, 12, 19], { gap: 0.06, length: 0.14, level: 0.11 }),
+    // A brush of air across the strings, then a bright little lift: done tasks swept away.
+    sweep: () => { air({ length: 0.34, from: 600, to: 5200, level: 0.06 }); chime([7, 12, 19], { at: 0.16, gap: 0.05, length: 0.22, level: 0.12 }); },
     trophy: () => { chime([3, 7, 10, 15, 19], { gap: 0.09, length: 0.34, level: 0.17 }); chime([22, 27], { at: 0.5, gap: 0.12, length: 0.7, level: 0.14 }); air({ at: 0.45, length: 0.7, from: 2500, to: 8000, level: 0.03 }); },
     clear: () => { chime([3, 7, 10, 15, 19, 22], { gap: 0.065, length: 0.3 }); chime([27], { at: 0.42, length: 0.6, level: 0.12 }); air({ at: 0.36, length: 0.5, from: 3000, to: 7000, level: 0.03 }); },
   };
@@ -2907,6 +2997,7 @@ let view = 'list';
 let doneOpen = !!prefs.doneOpen;
 let editingId = null;
 let enteringId = null;
+let renaming = null;        // { listId, input, where: 'title' | 'tile' } while a list's name is being typed in place
 let gesture = null;          // 'swipe' | 'drag' | 'pull' while a touch gesture owns the screen
 let undoSnapshot = null;
 let toastTimer = 0;
@@ -3273,7 +3364,7 @@ function renderList() {
   if (editingId && !openTasks.some(t => t.id === editingId)) editingId = null;
   if (expandedId && !openTasks.some(t => t.id === expandedId)) expandedId = null;
 
-  $('title').textContent = list.name;
+  if (renaming?.where !== 'title') $('title').textContent = list.name;
   $('title').dataset.icon = list.icon ?? '';
   $('title').classList.toggle('has-icon', !!list.icon);
   fillMeta($('count'), list, countText(list));
@@ -3369,6 +3460,7 @@ function renderHome() {
   renderPulse();
   // The room's slow drifting light takes its colours from the first few lists.
   state.lists.slice(0, 3).forEach((list, i) => home.style.setProperty('--a' + (i + 1), hueOf(list)));
+  if (renaming?.where === 'tile' && listsEl.contains(renaming.input)) return;      // leave the field being typed in alone
   listsEl.replaceChildren(...state.lists.map(list => {
     const li = el('li', 'tile-row hue');
     li.dataset.id = list.id;
@@ -3376,7 +3468,11 @@ function renderHome() {
     li.style.setProperty('--i', String(state.lists.indexOf(list)));
     if (list.id === activeId) li.setAttribute('aria-current', 'true');
     const left = el('span', 'reveal left'); left.append(icon('i-plus'));
-    const right = el('span', 'reveal right'); right.append(icon('i-trash'));
+    const right = el('span', 'reveal right');
+    const binIcon = icon('i-trash'); binIcon.classList.add('for-delete');
+    const sweepIcon = icon('i-sweep'); sweepIcon.classList.add('for-sweep');
+    right.append(sweepIcon, binIcon);
+    if (list.tasks.some(t => t.done)) li.setAttribute('data-can-sweep', '');
     const tile = el('div', 'tile');
     const open = el('button', 'tile-open'); open.type = 'button'; open.dataset.fk = 'l:' + list.id;
     const meta = el('span', 'tile-count'); fillMeta(meta, list, summary(list));
@@ -3845,7 +3941,7 @@ const inEdgeStrip = (x, width = listPane.offsetWidth) => {
   return (x >= 24 && x < strip) || (x <= width - 24 && x > width - strip);
 };
 const STEPS_AT = 40;              // px to the left where letting go opens a task's steps; further on, it deletes as before
-function watchItems(container, { scrollBox, itemSelector, onDrop, swipe, onSteps = null, cardSelector = '.card', fling = true, edges = false }) {
+function watchItems(container, { scrollBox, itemSelector, onDrop, swipe, onSteps = null, cardSelector = '.card', fling = true, edges = false, holdSkip = null, sweep = null }) {
   container.addEventListener('pointerdown', event => {
     if (event.button || gesture) return;
     const li = event.target.closest(itemSelector);
@@ -3881,8 +3977,8 @@ function watchItems(container, { scrollBox, itemSelector, onDrop, swipe, onSteps
       clearTimeout(hold);
       removeEventListener('pointermove', move); removeEventListener('pointerup', up); removeEventListener('pointercancel', cancel);
     };
-    // Press and hold with a finger or pen lifts the row for reordering.
-    const hold = event.pointerType !== 'mouse' && !isDone ? setTimeout(() => {
+    // Press and hold with a finger or pen lifts the row for reordering (holding a list's name renames it instead).
+    const hold = event.pointerType !== 'mouse' && !isDone && !(holdSkip && event.target.closest(holdSkip)) ? setTimeout(() => {
       if (mode || gesture) return;
       detach();
       startDrag(li, { pointerId: event.pointerId, clientY: lastY }, { scrollBox, onDrop });
@@ -3905,7 +4001,12 @@ function watchItems(container, { scrollBox, itemSelector, onDrop, swipe, onSteps
       ev.preventDefault();
       li.dataset.swipe = dx > 0 ? 'complete' : 'delete';
       card.style.transform = `translateX(${dx}px)`;
-      const now = Math.abs(dx) > Math.min(96, li.offsetWidth * 0.3);
+      const tiered = !!sweep && dx < 0 && li.hasAttribute('data-can-sweep');
+      const now = Math.abs(dx) > (tiered ? Math.min(240, li.offsetWidth * 0.62) : Math.min(96, li.offsetWidth * 0.3));
+      if (tiered || li.dataset.zone === 'sweep') {
+        const inSweep = tiered && dx <= -Math.min(96, li.offsetWidth * 0.3) && !now;
+        if (inSweep !== (li.dataset.zone === 'sweep')) { if (inSweep) { li.dataset.zone = 'sweep'; buzz(5); sound.play('tick'); } else delete li.dataset.zone; }
+      }
       if (now !== armed) { armed = now; li.toggleAttribute('data-armed', armed); if (armed) { buzz(6); sound.play('tick'); } }
       if (canStep) {
         const inZone = dx <= -STEPS_AT && !armed;
@@ -3927,7 +4028,9 @@ function watchItems(container, { scrollBox, itemSelector, onDrop, swipe, onSteps
       suppressClick(li);
       if (!armed) {
         const openSteps = canStep && dx <= -STEPS_AT && ev.type === 'pointerup';
+        const sweepNow = li.dataset.zone === 'sweep' && ev.type === 'pointerup';
         if (openSteps) { delete li.dataset.swipe; onSteps(li, dx); } else settle();
+        if (sweepNow) sweep(li);
         return;
       }
       const action = dx > 0 ? 'complete' : 'delete';
@@ -3962,6 +4065,8 @@ watchItems(listsEl, {
   itemSelector: '.tile-row',
   cardSelector: '.tile',
   fling: false,
+  holdSkip: '.tile-name',
+  sweep: li => sweepDone(li.dataset.id, { tile: true }),
   onDrop: (listId, beforeId) => { act({ type: 'move_list', listId, beforeId }); render(); },
   // Right: add to this list without opening it. Left: delete the whole list, after asking.
   swipe: (li, action) => { if (action === 'delete') askDeleteList(li.dataset.id); else openQuickAdd(li.dataset.id); },
@@ -4414,11 +4519,78 @@ content.addEventListener('focusout', event => {
 });
 
 $('done-toggle').addEventListener('click', () => { doneOpen = !doneOpen; sound.play('tick'); savePrefs(); render({ flip: false }); });
-$('clear-done').addEventListener('click', () => {
-  const list = current();
-  const count = list.tasks.filter(t => t.done).length;
-  if (act({ type: 'clear_done', listId: list.id }, { toast: `Cleared ${count} done`, undo: true })) { sound.play('delete'); render(); thought.focus({ preventScroll: true }); }
-});
+$('clear-done').addEventListener('click', () => { if (sweepDone(current().id)) thought.focus({ preventScroll: true }); });
+
+// Clearing a list's done tasks away. On your own lists each sweep that removes something counts
+// toward Trophies, the same tally as finishing a whole list (a list already counted is not counted twice).
+function sweepDone(listId, { tile = null } = {}) {
+  const list = state.lists.find(l => l.id === listId);
+  const count = list?.tasks.filter(t => t.done).length ?? 0;
+  if (!count) return false;
+  const before = clearedOf(state);
+  const ops = [{ type: 'clear_done', listId }];
+  if (!isGuest(list)) ops.unshift({ type: 'award_sweep', listId });
+  if (!act(ops, { toast: `Cleared ${plural(count, 'done task')}`, undo: true })) return false;
+  const total = clearedOf(state);
+  sound.play('sweep'); buzz([8, 50, 12]);
+  render({ flip: true });
+  if (tile) {
+    const fresh = listsEl.querySelector(`.tile-row[data-id="${CSS.escape(listId)}"] .tile`);
+    fresh?.classList.add('swept'); setTimeout(() => fresh?.classList.remove('swept'), 1000);
+  }
+  runFinale('sweep', hueOf(list));
+  document.dispatchEvent(new CustomEvent('quiet:sweep', { detail: { listId, count, counted: total > before, total } }));
+  if (total > before) announceReward(total, `Swept ${plural(count, 'done task')}`);
+  return true;
+}
+
+/* ---------- touch: at the bottom of a list, pull up to clear its done tasks ---------- */
+const PUSH_AT = 64;
+function watchPush() {
+  let push = null;
+  const hint = $('push'), label = $('push-text');
+  const atBottom = () => scroller.scrollTop + scroller.clientHeight >= scroller.scrollHeight - 2;
+  const words = armed => { const n = current().tasks.filter(t => t.done).length; return `${armed ? 'Release' : 'Pull up'} to clear ${n} done`; };
+  scroller.addEventListener('touchstart', event => {
+    push = event.touches.length === 1 && atBottom() && !editingId && !draft && !renaming && !gesture && current().tasks.some(t => t.done)
+      ? { x: event.touches[0].clientX, y: event.touches[0].clientY, active: false, distance: 0, armed: false } : null;
+  }, { passive: true });
+  scroller.addEventListener('touchmove', event => {
+    if (!push || (gesture && gesture !== 'push')) return;
+    if (event.touches.length !== 1) { if (push.active) end({ type: 'touchcancel' }); else push = null; return; }
+    const dx = event.touches[0].clientX - push.x, dy = push.y - event.touches[0].clientY;
+    if (!push.active) {
+      if (dy > 10 && dy > Math.abs(dx) * 1.5 && atBottom()) { push.active = true; gesture = 'push'; content.classList.remove('settle'); label.textContent = words(false); }
+      else if (dy < -4 || Math.abs(dx) > 12) { push = null; return; }
+      else return;
+    }
+    if (event.cancelable) event.preventDefault();
+    const raw = Math.max(0, (dy - 10) * 0.55);
+    push.distance = raw <= PUSH_AT ? raw : PUSH_AT + (raw - PUSH_AT) * 0.25;      // firm past the stop
+    content.style.transform = `translateY(${-push.distance}px)`;
+    hint.style.opacity = String(Math.min(1, push.distance / PUSH_AT));
+    const armed = push.distance >= PUSH_AT && releaseHint.hidden;               // carried on to the top edge: that is "all lists" instead
+    if (armed !== push.armed) {
+      push.armed = armed;
+      hint.classList.toggle('armed', armed);
+      label.textContent = words(armed);
+      if (armed) { buzz(8); sound.play('tick'); announce(words(true) + '.'); }
+    }
+  }, { passive: false });
+  const end = event => {
+    if (!push?.active) { push = null; return; }
+    const go = event.type === 'touchend' && push.armed;
+    push = null; gesture = null;
+    content.classList.add('settle');
+    content.style.transform = '';
+    hint.style.opacity = '0';
+    hint.classList.remove('armed');
+    if (go) { suppressClick(scroller); sweepDone(current().id); }
+  };
+  scroller.addEventListener('touchend', end);
+  scroller.addEventListener('touchcancel', end);
+}
+watchPush();
 $('back').addEventListener('click', () => { if (document.activeElement?.matches?.('input, textarea')) document.activeElement.blur(); sound.play('back'); showHome({ fold: true }); });
 $('back').addEventListener('mousedown', event => event.preventDefault());   // keeps the keyboard from bouncing before the pane leaves
 $('pager').addEventListener('click', event => {
@@ -4712,6 +4884,103 @@ $('home-scroll').addEventListener('click', event => {
   if (!last || event.clientY > last.bottom) openListDialog('new');
 });
 $('list-more').addEventListener('click', () => openListDialog('edit'));
+
+/* ---------- rename a list in place: hold its title (or its name on the Lists screen) ---------- */
+const canRename = list => !!list && !isGuest(list);
+function startRename(listId, where) {
+  const list = state.lists.find(l => l.id === listId);
+  if (!canRename(list) || renaming) return;
+  if (editingId) finishEdit({ refocus: false });
+  if (draft) cancelDraft();
+  const input = el('input', 'rename-field');
+  input.type = 'text'; input.maxLength = 80; input.value = list.name; input.spellcheck = false;
+  input.setAttribute('autocapitalize', 'sentences'); input.setAttribute('enterkeyhint', 'done'); input.setAttribute('autocomplete', 'off');
+  input.setAttribute('aria-label', `Rename list: ${list.name}`);
+  renaming = { listId, input, where };
+  placeRename();
+  buzz(12); sound.play('lift');
+  input.focus({ preventScroll: true });
+  input.select();
+  announce('Renaming. Type a new name, then press Done.');
+  input.addEventListener('keydown', event => {
+    if (event.key === 'Enter') { event.preventDefault(); endRename(true); }
+    else if (event.key === 'Escape') { event.preventDefault(); event.stopPropagation(); endRename(false); }
+  });
+  input.addEventListener('blur', () => setTimeout(() => { if (renaming?.input === input) endRename(true); }, 0));
+}
+// Puts the field where the name was (again after any redraw, keeping the same field so the caret stays).
+function placeRename() {
+  if (!renaming) return;
+  const { listId, input, where } = renaming;
+  if (where === 'title') {
+    if (current().id !== listId) { endRename(false); return; }
+    const title = $('title');
+    title.classList.add('renaming');
+    if (input.parentNode !== title) title.replaceChildren(input);
+    return;
+  }
+  const tile = listsEl.querySelector(`.tile-row[data-id="${CSS.escape(listId)}"] .tile`);
+  if (!tile) { renaming = null; return; }
+  const name = tile.querySelector('.tile-name');
+  tile.classList.add('renaming');
+  input.style.setProperty('--top', name.offsetTop + 'px');
+  input.style.setProperty('--left', name.offsetLeft + 'px');
+  if (input.parentNode !== tile) tile.append(input);
+}
+function endRename(save) {
+  if (!renaming) return;
+  const { listId, input, where } = renaming;
+  renaming = null;
+  const list = state.lists.find(l => l.id === listId);
+  const name = input.value.trim();
+  const node = where === 'title' ? $('title') : input.closest('.tile');
+  node?.classList.remove('renaming');
+  input.remove();
+  let changed = false;
+  if (save && list && name && name !== list.name) changed = !!act({ type: 'update_list', listId, name }, { toast: `Renamed to “${name}”`, undo: true });
+  render({ flip: false });
+  if (changed) {
+    sound.play('add'); buzz(8);
+    const landed = where === 'title' ? $('title') : listsEl.querySelector(`.tile-row[data-id="${CSS.escape(listId)}"] .tile-name`);
+    landed?.classList.add('renamed');
+    setTimeout(() => landed?.classList.remove('renamed'), 700);
+  }
+  if (where === 'title') $('title').focus({ preventScroll: true });
+  else listsEl.querySelector(`.tile-row[data-id="${CSS.escape(listId)}"] .tile-open`)?.focus({ preventScroll: true });
+}
+// Press and hold: a finger or pen held still on the name. A mouse uses a double click instead.
+function watchHold(node, { selector, run, ms = 460 }) {
+  node.addEventListener('pointerdown', event => {
+    if (event.button || event.pointerType === 'mouse' || gesture || renaming) return;
+    const target = event.target.closest(selector);
+    if (!target) return;
+    const x0 = event.clientX, y0 = event.clientY;
+    target.classList.add('holding');
+    const stop = () => { clearTimeout(timer); target.classList.remove('holding'); removeEventListener('pointermove', move); removeEventListener('pointerup', stop); removeEventListener('pointercancel', stop); };
+    const move = ev => { if (ev.pointerId === event.pointerId && Math.hypot(ev.clientX - x0, ev.clientY - y0) > 8) stop(); };
+    const timer = setTimeout(() => { stop(); if (gesture) return; suppressClick(node); run(target, event); }, ms);
+    addEventListener('pointermove', move); addEventListener('pointerup', stop); addEventListener('pointercancel', stop);
+  });
+  node.addEventListener('dblclick', event => { const target = event.target.closest(selector); if (target && !renaming) { event.preventDefault(); run(target, event); } });
+  node.addEventListener('contextmenu', event => { if (event.target.closest(selector)) event.preventDefault(); });
+}
+watchHold($('list-bar'), { selector: '#title', run: () => startRename(current().id, 'title') });
+watchHold(listsEl, { selector: '.tile-name', run: target => startRename(target.closest('.tile-row').dataset.id, 'tile') });
+$('title').addEventListener('keydown', event => { if (event.target === $('title') && (event.key === 'F2' || event.key === 'Enter')) { event.preventDefault(); startRename(current().id, 'title'); } });
+
+/* ---------- tap the empty space under the last task to add one at the end ---------- */
+let busyAtPress = false;
+scroller.addEventListener('pointerdown', () => { busyAtPress = !!(editingId || draft || renaming || document.activeElement?.matches?.('input, textarea')); }, true);
+scroller.addEventListener('click', event => {
+  if (gesture || busyAtPress) return;
+  const blank = [scroller, content, openEl, $('done-wrap'), $('tail'), $('empty')].includes(event.target)
+    || (event.target.closest('#tail, #empty') && !event.target.closest('button, a, input'));
+  if (!blank) return;
+  const below = [...openEl.querySelectorAll(':scope > .row')].at(-1)?.getBoundingClientRect().bottom ?? $('capture').getBoundingClientRect().bottom;
+  if (event.clientY <= below) return;
+  sound.play('spread');
+  startDraft(null);
+});
 $('list-cancel').addEventListener('click', () => listDialog.close());
 $('list-cancel-x').addEventListener('click', () => listDialog.close());
 $('list-form').addEventListener('submit', event => {
@@ -4935,7 +5204,7 @@ async function loadConnections() {
     const items = result.data.connections.map(connection => {
       const li = el('li');
       const label = el('span', '', connection.name);
-      label.append(el('small', '', `${connection.canWrite ? 'Can read, add, edit and complete' : 'Can read only'} · returns to ${connection.site}`));
+      label.append(el('small', '', `${connection.canWrite ? 'Can read and change your lists' : 'Can read only'} · returns to ${connection.site}`));
       const remove = el('button', 'quiet-btn', 'Disconnect'); remove.type = 'button';
       remove.setAttribute('aria-label', `Disconnect ${connection.name}`);
       remove.addEventListener('click', async () => {
@@ -5416,16 +5685,18 @@ trashDialog.addEventListener('close', () => { $('open-trash').textContent = `Rec
 
 /* ---------- rewards: trophies and finales for clearing whole lists ---------- */
 const TROPHIES = [[1, 'First Sweep'], [5, 'High Five'], [10, 'Clear Head'], [25, 'Quiet Mind'], [50, 'Golden Hush'], [100, 'Hundred Hushes']];
-const FINALES = [['confetti', 'Confetti', 0], ['fireworks', 'Fireworks', 3], ['gems', 'Gem shower', 10], ['aurora', 'Aurora wave', 25]];
+const FINALES = [['confetti', 'Confetti', 0], ['fireworks', 'Fireworks', 3], ['balloons', 'Balloons', 5], ['petals', 'Petal storm', 10],
+  ['poppers', 'Party poppers', 15], ['stars', 'Shooting stars', 25], ['supernova', 'Supernova', 50]];
 const finaleChoice = () => {
   const mine = FINALES.find(([id, , at]) => id === prefs.finale && clearedOf(state) >= at);
   return mine ? mine[0] : 'confetti';
 };
 let bannerTimer = 0;
-function showBanner(title, text) {
+function showBanner(title, text, { trophy = false } = {}) {
   $('banner-title').textContent = title;
   $('banner-text').textContent = text;
   const banner = $('banner');
+  banner.classList.toggle('trophy', trophy);
   banner.hidden = true; void banner.offsetWidth; banner.hidden = false;
   clearTimeout(bannerTimer);
   bannerTimer = setTimeout(() => { banner.hidden = true; }, 4200);
@@ -5434,36 +5705,37 @@ function showBanner(title, text) {
 function celebrate(list, reward) {
   cheer();
   runFinale(finaleChoice(), hueOf(list));
-  if (!reward?.counted) return;
-  const total = reward.total;
+  if (reward?.counted) announceReward(reward.total, `“${list.name}” cleared`);
+}
+// A new trophy or finale gets its own moment; otherwise a quiet line about the next one.
+function announceReward(total, title) {
   const trophy = TROPHIES.find(([at]) => at === total);
   const unlocked = FINALES.find(([, , at]) => at === total && at > 0);
   const next = TROPHIES.find(([at]) => at > total);
-  if (trophy) { sound.play('trophy'); showBanner(`Trophy: ${trophy[1]}`, `${plural(total, 'list')} cleared${unlocked ? `. New finale unlocked: ${unlocked[1]}` : ''}`); }
-  else if (unlocked) { sound.play('trophy'); showBanner(`New finale: ${unlocked[1]}`, 'Choose it under Trophies.'); }
-  else showBanner(`“${list.name}” cleared`, next ? `${plural(total, 'list')} so far. ${next[0] - total} more for ${next[1]}.` : `${plural(total, 'list')} so far.`);
+  if (trophy) { sound.play('trophy'); showBanner(`Trophy: ${trophy[1]}`, `${plural(total, 'clear')}${unlocked ? `. New finale unlocked: ${unlocked[1]}` : ''}`, { trophy: true }); }
+  else if (unlocked) { sound.play('trophy'); showBanner(`New finale: ${unlocked[1]}`, 'Choose it under Trophies.', { trophy: true }); }
+  else showBanner(title, next ? `${plural(total, 'clear')} so far. ${next[0] - total} more for ${next[1]}.` : `${plural(total, 'clear')} so far.`);
 }
 const trophyDialog = $('trophy-dialog');
 function renderTrophies() {
   const total = clearedOf(state);
   $('tally-count').textContent = String(total);
-  $('tally-text').textContent = total === 1 ? 'list cleared' : 'lists cleared';
+  $('tally-text').textContent = total === 1 ? 'clear' : 'clears';
   const next = TROPHIES.find(([at]) => at > total);
   $('tally-next').textContent = next
-    ? `Finish every task on a list to clear it. ${next[0] - total} more for ${next[1]}.`
+    ? `Finish a list, or clear its done tasks, to earn a clear. ${next[0] - total} more for ${next[1]}.`
     : 'Every trophy earned. Still counting.';
   const lockTag = () => { const tag = el('span', 'lock-tag'); tag.append(icon('i-lock'), el('span', '', 'Locked')); return tag; };
-  const previewButton = (kind, id, name) => {
-    const button = el('button', 'preview-btn', 'Preview'); button.type = 'button';
-    button.dataset.kind = kind; button.dataset.id = String(id);
-    button.setAttribute('aria-label', `Preview, still locked: ${name}`);
-    return button;
-  };
-  $('trophy-grid').replaceChildren(...TROPHIES.map(([at, name]) => {
+  $('trophy-grid').replaceChildren(...TROPHIES.map(([at, name], i) => {
     const earned = total >= at;
     const li = el('li', 'trophy' + (earned ? ' earned' : ' locked'));
-    li.append(icon('i-trophy'), el('b', '', name), el('small', '', earned ? `Earned at ${at}` : `At ${plural(at, 'cleared list')}`));
-    if (!earned) li.append(lockTag(), previewButton('trophy', at, name));
+    li.style.setProperty('--i', String(i));
+    const badge = el('span', 'trophy-badge'); badge.append(icon('i-trophy'));
+    li.append(badge, el('b', '', name), el('small', '', earned ? `Earned at ${at}` : `At ${plural(at, 'clear')}`));
+    if (!earned) {
+      const meter = el('span', 'trophy-meter'); meter.style.setProperty('--p', String(Math.round(100 * total / at)));
+      li.append(lockTag(), meter);
+    }
     return li;
   }));
   const chosen = finaleChoice();
@@ -5475,39 +5747,32 @@ function renderTrophies() {
     radio.checked = id === chosen; radio.disabled = !open;
     const text = el('span', '', name + (open ? '' : ' '));
     if (!open) text.append(lockTag());
-    text.append(el('small', '', open ? (at ? `Unlocked at ${at}` : 'Yours from the start') : `Unlocks at ${plural(at, 'cleared list')}`));
+    text.append(el('small', '', open ? (at ? `Unlocked at ${at}` : 'Yours from the start') : `Unlocks at ${plural(at, 'clear')}`));
     label.append(radio, text);
-    row.append(label);
-    if (!open) row.append(previewButton('finale', id, name));
+    const play = el('button', 'preview-btn'); play.type = 'button'; play.dataset.id = id;
+    play.append(icon('i-play'), el('span', '', 'Preview'));
+    play.setAttribute('aria-label', `Preview ${name}${open ? '' : ', still locked'}`);
+    row.append(label, play);
     return row;
   }));
 }
-// A look at a reward that is still locked. Nothing is unlocked, chosen or counted by previewing.
-function previewReward(kind, id) {
+// Plays a finale in the Trophies sheet. Nothing is unlocked, chosen or counted by previewing.
+function previewReward(id) {
   const total = clearedOf(state);
+  const [finale, name, at] = FINALES.find(([key]) => key === id);
+  const open = total >= at;
+  $('reward-preview-title').textContent = `Preview: ${name}`;
+  $('reward-preview-text').textContent = (open ? (finale === finaleChoice() ? 'Your finale.' : 'Unlocked: choose it above to make it yours.') : `Locked. Unlocks at ${plural(at, 'clear')}, ${at - total} to go.`)
+    + (calm.matches ? ' Reduce Motion is on, so the animation is not played.' : '');
+  sound.play('clear');
+  runFinale(finale, hueOf(current()), $('trophy-canvas'));
   const strip = $('reward-preview');
-  let title = '', text = '';
-  if (kind === 'trophy') {
-    const [at, name] = TROPHIES.find(([n]) => String(n) === id);
-    title = `Preview: ${name}`;
-    text = `Locked. Yours at ${plural(at, 'cleared list')}, ${at - total} to go. This is how it will be announced.`;
-    sound.play('trophy');
-  } else {
-    const [finale, name, at] = FINALES.find(([key]) => key === id);
-    title = `Preview: ${name}`;
-    text = `Locked. Unlocks at ${plural(at, 'cleared list')}, ${at - total} to go. Your finale is still ${FINALES.find(([key]) => key === finaleChoice())[1]}.`
-      + (calm.matches ? ' Reduce Motion is on, so the animation is not played.' : '');
-    sound.play('clear');
-    runFinale(finale, hueOf(current()), $('trophy-canvas'));
-  }
-  $('reward-preview-title').textContent = title;
-  $('reward-preview-text').textContent = text;
   strip.hidden = true; void strip.offsetWidth; strip.hidden = false;
   strip.scrollIntoView({ block: 'nearest' });
 }
 trophyDialog.addEventListener('click', event => {
   const button = event.target.closest('.preview-btn');
-  if (button) previewReward(button.dataset.kind, button.dataset.id);
+  if (button) previewReward(button.dataset.id);
 });
 $('open-trophies').addEventListener('click', () => { $('reward-preview').hidden = true; renderTrophies(); openSheet(trophyDialog); });
 $('finale-choice').addEventListener('change', event => {
@@ -5529,8 +5794,11 @@ function runFinale(kind, hue, canvas = $('finale')) {
   const ctx = canvas.getContext('2d');
   ctx.setTransform(scale, 0, 0, scale, 0, 0);
   const rand = (a, b) => a + Math.random() * (b - a);
-  const tint = (shift, light = 62) => `hsl(${(hue + shift + 360) % 360} 92% ${light}%)`;
+  const pick = list => list[Math.floor(Math.random() * list.length)];
+  const tint = (shift, light = 62, sat = 92) => `hsl(${(hue + shift + 360) % 360} ${sat}% ${light}%)`;
+  const GOLD = ['hsl(46 96% 66%)', 'hsl(40 100% 74%)', 'hsl(50 100% 86%)'];
   const bits = [];
+  let length = 2300;
   const burst = (x, y, count, speed, delay = 0) => { for (let i = 0; i < count; i++) { const angle = rand(0, Math.PI * 2), v = rand(speed * 0.4, speed); bits.push({ x, y, vx: Math.cos(angle) * v, vy: Math.sin(angle) * v, g: 0.06, size: rand(2, 4), color: tint(rand(-40, 60), rand(58, 78)), life: rand(0.7, 1.1), delay, shape: 'dot', trail: true }); } };
   if (kind === 'focus') {                 // three rings open from the middle, one per task, then a ring of light flies outward
     const cx = width / 2, cy = height * 0.4, reach = Math.hypot(width, height) * 0.62;
@@ -5538,10 +5806,57 @@ function runFinale(kind, hue, canvas = $('finale')) {
     for (let i = 0; i < 48; i++) { const angle = (i / 48) * Math.PI * 2, v = rand(5.5, 8.5); bits.push({ x: cx, y: cy, vx: Math.cos(angle) * v, vy: Math.sin(angle) * v, g: 0.02, size: rand(2, 3.6), color: i % 3 ? tint(rand(-30, 30), rand(66, 82)) : 'hsl(46 95% 74%)', life: rand(0.9, 1.4), delay: 0.42, shape: 'dot', trail: true }); }
   }
   else if (kind === 'fireworks') { burst(width * 0.3, height * 0.32, 46, 6); burst(width * 0.72, height * 0.24, 46, 6, 0.28); burst(width * 0.5, height * 0.45, 60, 7, 0.56); }
-  else if (kind === 'gems') { for (let i = 0; i < 44; i++) bits.push({ x: rand(0, width), y: rand(-height * 0.5, -10), vx: rand(-0.5, 0.5), vy: rand(3, 6.5), g: 0.05, size: rand(8, 15), color: i % 4 ? tint(rand(-25, 25), rand(60, 76)) : 'hsl(46 95% 68%)', life: 1.6, delay: rand(0, 0.5), shape: 'gem', spin: rand(-0.1, 0.1), turn: rand(0, 6) }); }
-  else if (kind === 'aurora') { for (let i = 0; i < 4; i++) bits.push({ shape: 'wave', band: i, life: 1.5, delay: i * 0.12, color: `hsl(${[150, 175, 280, (hue + 360) % 360][i]} 85% 62%)` }); for (let i = 0; i < 36; i++) bits.push({ x: rand(0, width), y: rand(0, height * 0.7), vx: 0, vy: -0.15, g: 0, size: rand(1, 2.6), color: 'hsl(60 100% 92%)', life: rand(0.8, 1.5), delay: rand(0, 0.7), shape: 'dot' }); }
+  else if (kind === 'sweep') {            // a band of glitter brushes across, left to right, behind the swept list
+    length = 1300;
+    const y = height * 0.42;
+    for (let i = 0; i < 46; i++) { const t = i / 46; bits.push({ shape: 'sparkle', x: t * width + rand(-12, 12), y: y + rand(-70, 70), vx: rand(0.6, 1.6), vy: rand(-1.4, -0.3), g: 0.01, size: rand(3, 7.5), color: i % 3 ? GOLD[i % 3] : tint(rand(-20, 20), 80), life: rand(0.55, 0.85), delay: t * 0.38, spin: rand(-0.08, 0.08), turn: rand(0, 1) }); }
+  }
+  else if (kind === 'balloons') {        // glossy balloons float up on wobbling strings; the high ones pop into confetti
+    length = 3200;
+    const colours = ['hsl(352 90% 60%)', 'hsl(330 90% 70%)', 'hsl(205 92% 62%)', 'hsl(160 75% 52%)', 'hsl(270 85% 68%)', 'hsl(18 95% 62%)', GOLD[0], tint(0, 64, 90)];
+    for (let i = 0; i < 15; i++) {
+      const size = rand(22, 34), x = rand(size, width - size), pops = i % 3 === 0;
+      bits.push({ shape: 'balloon', x, y: height + size * 2 + rand(0, 140), vx: 0, vy: -rand(3.4, 5.2), g: 0, size, color: pick(colours), life: pops ? rand(1.3, 1.7) : 3.1, delay: rand(0, 0.7), sway: rand(0, 6), pops });
+    }
+  }
+  else if (kind === 'petals') {          // a gust of petals tumbling across the screen
+    length = 3300;
+    const colours = [tint(0, 84, 80), tint(-25, 88, 75), 'hsl(340 82% 88%)', 'hsl(350 90% 80%)', 'hsl(10 95% 86%)', 'hsl(50 100% 92%)'];
+    for (let i = 0; i < 70; i++) bits.push({ shape: 'petal', x: rand(-width * 0.6, width * 0.4), y: rand(-height * 0.4, height * 0.5), vx: rand(2.4, 4.6), vy: rand(0.8, 2.2), g: 0.004, size: rand(7, 13), color: pick(colours), life: rand(2.4, 3.1), delay: rand(0, 0.8), spin: rand(0.03, 0.09), turn: rand(0, 6), flip: rand(0, 6), sway: rand(0, 6) });
+  }
+  else if (kind === 'poppers') {         // two party poppers fire curling streamers and confetti in from the bottom corners
+    length = 3000;
+    for (const side of [0, 1]) {
+      const x = side ? width + 6 : -6, y = height * 0.86, dir = side ? -1 : 1, delay = side * 0.14;
+      for (let i = 0; i < 9; i++) { const a = rand(0.95, 1.35), v = rand(13, 19); bits.push({ shape: 'ribbon', x, y, vx: Math.cos(a) * v * dir, vy: -Math.sin(a) * v, g: 0.32, drag: 0.972, width: rand(5, 8), color: i % 3 === 2 ? GOLD[0] : tint(rand(-60, 160), rand(58, 70)), life: rand(1.9, 2.5), delay, curl: rand(0.18, 0.32) * (Math.random() < 0.5 ? -1 : 1), sway: rand(0, 6), points: [] }); }
+      for (let i = 0; i < 55; i++) { const a = rand(0.8, 1.45), v = rand(9, 20); bits.push({ shape: 'card', x, y, vx: Math.cos(a) * v * dir, vy: -Math.sin(a) * v, g: 0.3, drag: 0.975, size: rand(5, 9), color: i % 4 ? tint(i * 47, rand(58, 74)) : GOLD[i % 3], life: rand(1.7, 2.6), delay: delay + rand(0, 0.08), spin: rand(-0.35, 0.35), turn: rand(0, 6) }); }
+      bits.push({ shape: 'flash', x: side ? width : 0, y, size: 120, color: 'hsl(48 100% 80%)', life: 0.35, delay });
+    }
+  }
+  else if (kind === 'stars') {           // shooting stars streak across the sky and leave twinkles behind
+    length = 3000;
+    for (let i = 0; i < 8; i++) {
+      const y = rand(-40, height * 0.35), v = rand(13, 18), a = rand(0.38, 0.62);
+      bits.push({ shape: 'meteor', x: rand(-width * 0.5, width * 0.45), y, vx: Math.cos(a) * v, vy: Math.sin(a) * v, g: 0, size: rand(2.2, 3.4), color: i % 2 ? GOLD[2] : tint(rand(-30, 30), 82), life: rand(0.9, 1.25), delay: i * 0.17 + rand(0, 0.08), points: [] });
+    }
+    for (let i = 0; i < 40; i++) bits.push({ shape: 'sparkle', x: rand(0, width), y: rand(0, height * 0.7), vx: 0, vy: 0, g: 0, size: rand(2.5, 6.5), color: i % 3 ? GOLD[2] : tint(rand(-30, 30), 84), life: rand(0.8, 1.4), delay: rand(0.5, 1.6), spin: rand(-0.05, 0.05), turn: 0, twinkle: true });
+  }
+  else if (kind === 'supernova') {       // a flash, two shockwaves, slow rays of light, and glitter spiralling out
+    length = 3200;
+    const cx = width / 2, cy = height * 0.42, reach = Math.hypot(width, height) * 0.7;
+    bits.push({ shape: 'flash', x: cx, y: cy, size: Math.min(width, height) * 0.6, color: 'hsl(48 100% 88%)', life: 0.7, delay: 0.05 });
+    bits.push({ shape: 'rays', x: cx, y: cy, size: reach, color: tint(0, 78), life: 2.2, delay: 0.05, count: 14 });
+    for (let i = 0; i < 2; i++) bits.push({ shape: 'ring', x: cx, y: cy, reach: reach * (0.7 + i * 0.3), width: 14 - i * 6, life: 1.3, delay: 0.08 + i * 0.22, color: i ? tint(30, 72) : 'hsl(46 100% 76%)' });
+    for (let i = 0; i < 120; i++) { const a = rand(0, Math.PI * 2), v = rand(2.5, 9.5); bits.push({ shape: i % 4 ? 'dot' : 'sparkle', x: cx, y: cy, vx: Math.cos(a) * v, vy: Math.sin(a) * v, g: 0.025, swirl: 0.018, size: i % 4 ? rand(1.4, 3.2) : rand(4, 8), color: i % 3 ? tint(rand(-50, 50), rand(66, 84)) : pick(GOLD), life: rand(1.2, 2.3), delay: rand(0.08, 0.3), trail: true, spin: 0.05, turn: 0 }); }
+  }
   else { for (let i = 0; i < 96; i++) bits.push({ x: width / 2 + rand(-40, 40), y: height * 0.34, vx: rand(-7, 7), vy: rand(-12, -3), g: 0.28, size: rand(6, 11), color: tint(i * 37, rand(58, 74)), life: rand(1.1, 1.7), delay: rand(0, 0.12), shape: 'card', spin: rand(-0.3, 0.3), turn: rand(0, 6) }); }
-  const start = performance.now(), length = 2300;
+  const sparkle = (size, glow) => {       // a four-pointed star
+    ctx.beginPath();
+    for (let k = 0; k < 8; k++) { const r = k % 2 ? size * 0.28 : size; const a = (k / 8) * Math.PI * 2; ctx.lineTo(Math.cos(a) * r, Math.sin(a) * r); }
+    ctx.closePath(); ctx.fill();
+    if (glow) { ctx.globalAlpha *= 0.35; ctx.beginPath(); ctx.arc(0, 0, size * 0.9, 0, Math.PI * 2); ctx.fill(); }
+  };
+  const start = performance.now();
   let last = start;
   const frame = now => {
     const t = (now - start) / 1000, step = Math.min(2.5, (now - last) / 16.7);
@@ -5559,20 +5874,64 @@ function runFinale(kind, hue, canvas = $('finale')) {
         ctx.beginPath(); ctx.arc(b.x, b.y, 12 + b.reach * eased, 0, Math.PI * 2); ctx.stroke();
         continue;
       }
-      if (b.shape === 'wave') {
-        const rise = height * (0.75 - age / b.life * 0.75);
-        ctx.globalAlpha = fade * 0.32;
-        ctx.beginPath(); ctx.moveTo(0, height);
-        for (let x = 0; x <= width; x += 12) ctx.lineTo(x, rise + Math.sin(x / 70 + b.band * 1.7 + age * 3) * 34 + b.band * 34);
-        ctx.lineTo(width, height); ctx.closePath(); ctx.fill();
+      if (b.shape === 'flash') {
+        const p = age / b.life, glow = ctx.createRadialGradient(b.x, b.y, 0, b.x, b.y, b.size * (0.6 + p));
+        glow.addColorStop(0, b.color); glow.addColorStop(1, 'hsla(48, 100%, 80%, 0)');
+        ctx.globalAlpha = (1 - p) ** 2; ctx.fillStyle = glow; ctx.fillRect(0, 0, width, height);
         continue;
       }
+      if (b.shape === 'rays') {
+        const p = age / b.life;
+        ctx.save(); ctx.translate(b.x, b.y); ctx.rotate(age * 0.35); ctx.globalCompositeOperation = 'lighter';
+        ctx.globalAlpha = Math.sin(Math.PI * Math.min(1, p * 1.4)) * 0.15;
+        for (let k = 0; k < b.count; k++) { ctx.rotate((Math.PI * 2) / b.count); ctx.beginPath(); ctx.moveTo(0, 0); ctx.lineTo(b.size, -b.size * 0.06); ctx.lineTo(b.size, b.size * 0.06); ctx.closePath(); ctx.fill(); }
+        ctx.restore();
+        continue;
+      }
+      if (b.drag) { b.vx *= b.drag ** step; b.vy *= b.drag ** step; }
+      if (b.swirl) { const vx = b.vx; b.vx -= b.vy * b.swirl * step; b.vy += vx * b.swirl * step; }
       b.vy += b.g * step; b.x += b.vx * step; b.y += b.vy * step; if (b.turn != null) b.turn += (b.spin || 0) * step;
       if (b.trail) { b.vx *= 0.985; b.vy *= 0.985; }
+      if (b.shape === 'ribbon' || b.shape === 'meteor') {
+        b.points.push(b.x, b.y);
+        if (b.points.length > (b.shape === 'meteor' ? 28 : 36)) b.points.splice(0, 2);
+        if (b.shape === 'ribbon') {           // a streamer: its tail follows the head, curling as it slows
+          b.vx += Math.sin(age * 9 + b.sway) * b.curl * step;
+          ctx.lineWidth = b.width; ctx.lineCap = 'round'; ctx.lineJoin = 'round';
+          ctx.beginPath(); for (let k = 0; k < b.points.length; k += 2) ctx.lineTo(b.points[k], b.points[k + 1]); ctx.stroke();
+        } else {                             // a shooting star: a fading tail and a bright head
+          ctx.save(); ctx.globalCompositeOperation = 'lighter';
+          const n = b.points.length / 2;
+          for (let k = 1; k < n; k++) { ctx.globalAlpha = fade * (k / n) * 0.8; ctx.lineWidth = b.size * (k / n) * 1.4; ctx.beginPath(); ctx.moveTo(b.points[k * 2 - 2], b.points[k * 2 - 1]); ctx.lineTo(b.points[k * 2], b.points[k * 2 + 1]); ctx.stroke(); }
+          ctx.globalAlpha = fade; ctx.translate(b.x, b.y); ctx.fillStyle = '#fff'; sparkle(b.size * 2.6, true);
+          ctx.restore();
+        }
+        continue;
+      }
       ctx.save(); ctx.translate(b.x, b.y);
-      if (b.shape === 'card') { ctx.rotate(b.turn); ctx.fillRect(-b.size / 2, -b.size / 3, b.size, b.size * 0.66); }
-      else if (b.shape === 'gem') { ctx.rotate(b.turn); ctx.shadowColor = b.color; ctx.shadowBlur = 12; ctx.beginPath(); ctx.moveTo(0, -b.size); ctx.lineTo(b.size * 0.72, -b.size * 0.2); ctx.lineTo(0, b.size); ctx.lineTo(-b.size * 0.72, -b.size * 0.2); ctx.closePath(); ctx.fill(); ctx.globalAlpha = fade * 0.5; ctx.fillStyle = '#fff'; ctx.beginPath(); ctx.moveTo(0, -b.size); ctx.lineTo(b.size * 0.3, -b.size * 0.25); ctx.lineTo(-b.size * 0.3, -b.size * 0.25); ctx.closePath(); ctx.fill(); }
-      else { ctx.shadowColor = b.color; ctx.shadowBlur = 8; ctx.beginPath(); ctx.arc(0, 0, b.size, 0, Math.PI * 2); ctx.fill(); }
+      if (b.shape === 'card') { ctx.rotate(b.turn); ctx.scale(1, Math.cos(b.turn * 1.7)); ctx.fillRect(-b.size / 2, -b.size / 3, b.size, b.size * 0.66); }
+      else if (b.shape === 'sparkle') { if (b.twinkle) ctx.globalAlpha = fade * (0.55 + 0.45 * Math.sin(age * 14)); ctx.rotate(b.turn); ctx.globalCompositeOperation = 'lighter'; sparkle(b.size, true); }
+      else if (b.shape === 'petal') {
+        ctx.translate(Math.sin(age * 2.2 + b.sway) * 10, 0); ctx.rotate(b.turn); ctx.scale(1, Math.cos(age * 3 + b.flip));
+        ctx.beginPath(); ctx.moveTo(0, -b.size); ctx.bezierCurveTo(b.size * 0.75, -b.size * 0.55, b.size * 0.6, b.size * 0.6, 0, b.size); ctx.bezierCurveTo(-b.size * 0.6, b.size * 0.6, -b.size * 0.75, -b.size * 0.55, 0, -b.size); ctx.fill();
+        ctx.globalAlpha = fade * 0.35; ctx.fillStyle = '#fff'; ctx.beginPath(); ctx.ellipse(-b.size * 0.15, -b.size * 0.3, b.size * 0.16, b.size * 0.4, 0.3, 0, Math.PI * 2); ctx.fill();
+      }
+      else if (b.shape === 'balloon') {
+        const s = b.size, wobble = Math.sin(age * 2.4 + b.sway) * 0.12;
+        b.x += Math.sin(age * 1.6 + b.sway) * 0.5 * step;
+        const popping = b.pops && b.life - age < 0.12;
+        if (popping && !b.popped) { b.popped = true; for (let k = 0; k < 18; k++) { const a = rand(0, Math.PI * 2), v = rand(2, 6); bits.push({ shape: 'card', x: b.x, y: b.y, vx: Math.cos(a) * v, vy: Math.sin(a) * v - 1, g: 0.2, size: rand(4, 7), color: k % 3 ? b.color : GOLD[0], life: rand(0.7, 1.1), delay: t, spin: rand(-0.3, 0.3), turn: rand(0, 6) }); } }
+        ctx.rotate(wobble);
+        ctx.globalAlpha = Math.min(1, fade * 1.4) * 0.6; ctx.strokeStyle = 'hsla(0, 0%, 100%, 0.7)'; ctx.lineWidth = 1.2;
+        ctx.beginPath(); ctx.moveTo(0, s * 1.2); ctx.bezierCurveTo(s * 0.35, s * 1.8, -s * 0.35, s * 2.4, Math.sin(age * 3 + b.sway) * s * 0.3, s * 3); ctx.stroke();
+        ctx.globalAlpha = Math.min(1, fade * 1.4);
+        const body = ctx.createRadialGradient(-s * 0.35, -s * 0.45, s * 0.1, 0, 0, s * 1.25);
+        body.addColorStop(0, 'hsla(0, 0%, 100%, 0.95)'); body.addColorStop(0.22, b.color); body.addColorStop(1, b.color);
+        ctx.fillStyle = body;
+        ctx.beginPath(); ctx.ellipse(0, 0, s * 0.86, s * 1.05, 0, 0, Math.PI * 2); ctx.fill();
+        ctx.fillStyle = b.color; ctx.beginPath(); ctx.moveTo(0, s * 1.0); ctx.lineTo(s * 0.16, s * 1.22); ctx.lineTo(-s * 0.16, s * 1.22); ctx.closePath(); ctx.fill();
+      }
+      else { ctx.globalCompositeOperation = 'lighter'; ctx.beginPath(); ctx.arc(0, 0, b.size, 0, Math.PI * 2); ctx.fill(); ctx.globalAlpha = fade * 0.3; ctx.beginPath(); ctx.arc(0, 0, b.size * 2.4, 0, Math.PI * 2); ctx.fill(); }
       ctx.restore();
     }
     ctx.globalAlpha = 1;
@@ -5767,14 +6126,14 @@ function armRise(armed) {
 function dropRise() { if (rise) { armRise(false); rise = null; } }
 listPane.addEventListener('touchstart', event => {
   dropRise();
-  if (event.touches.length !== 1 || wide.matches || view !== 'list' || gesture || navBusy || editingId || draft || document.querySelector('dialog[open]')) return;
+  if (event.touches.length !== 1 || wide.matches || view !== 'list' || (gesture && gesture !== 'push') || navBusy || editingId || draft || document.querySelector('dialog[open]')) return;
   const touch = event.touches[0];
   if (touch.clientY < innerHeight * 0.4 || event.target.closest('.dock, input, textarea')) return;
   rise = { x: touch.clientX, y: touch.clientY, armed: false, since: 0, edge: topInset() + 34 };
 }, { passive: true });
 listPane.addEventListener('touchmove', event => {
   if (!rise) return;
-  if (event.touches.length !== 1 || gesture) { dropRise(); return; }       // a second finger, or a reorder / swipe / pull took over
+  if (event.touches.length !== 1 || (gesture && gesture !== 'push')) { dropRise(); return; }       // a second finger, or a reorder / swipe / pull took over
   const touch = event.touches[0];
   if (!rise.armed) { if (touch.clientY <= rise.edge && Math.abs(touch.clientX - rise.x) < (rise.y - touch.clientY) * 0.6) armRise(true); }
   else if (touch.clientY > rise.edge + 44) armRise(false);                 // came back down: cancelled (going up again re-arms)

@@ -668,6 +668,15 @@ export function applyOp(state, op, now = Date.now()) {
       target.fresh = false;
       return state;
     }
+    // Counts clearing a list's done tasks away, once per sweep that removes something. A list that
+    // already counted when its last task was ticked (and has nothing new) does not count twice.
+    case 'award_sweep': {
+      const target = list();
+      if (!target.tasks.some(t => t.done)) return state;
+      if (target.fresh === false && !target.tasks.some(t => !t.done)) return state;
+      state.stats = { ...cleanStats(state), cleared: clearedOf(state) + 1 };
+      return state;
+    }
     case 'import_lists': {
       // Adds whole lists (used to copy a browser's local lists into an account). Never overwrites.
       const incoming = validate({ version: SCHEMA_VERSION, lists: structuredClone(op.lists) }).lists;

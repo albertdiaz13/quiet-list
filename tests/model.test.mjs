@@ -232,6 +232,26 @@ test('clearing a list counts once per fill, and only when it is really clear', (
   assert.equal(validate(JSON.parse(JSON.stringify(s))).stats.cleared, 2);
 });
 
+test('sweeping done tasks away counts toward trophies, but a list already counted does not count twice', () => {
+  const s = initial(), l = s.lists[0];
+  const [a, b, c] = ids(3);
+  const sweep = () => { applyOp(s, { type: 'award_sweep', listId: l.id }); applyOp(s, { type: 'clear_done', listId: l.id }); };
+  sweep(); assert.equal(clearedOf(s), 0, 'nothing done: nothing earned');
+  applyOp(s, { type: 'add_item', listId: l.id, id: a, text: 'a' });
+  applyOp(s, { type: 'add_item', listId: l.id, id: b, text: 'b' });
+  applyOp(s, { type: 'update_item', listId: l.id, itemId: a, done: true });
+  sweep(); assert.equal(clearedOf(s), 1, 'one done task swept off a list that is still going');
+  assert.deepEqual(texts(l), ['b']);
+  applyOp(s, { type: 'update_item', listId: l.id, itemId: b, done: true });
+  applyOp(s, { type: 'award_clear', listId: l.id }); assert.equal(clearedOf(s), 2, 'finishing the list counts');
+  sweep(); assert.equal(clearedOf(s), 2, 'clearing that finished list away does not count again');
+  assert.equal(l.tasks.length, 0);
+  applyOp(s, { type: 'add_item', listId: l.id, id: c, text: 'c' });
+  applyOp(s, { type: 'update_item', listId: l.id, itemId: c, done: true });
+  sweep(); assert.equal(clearedOf(s), 3, 'a list that was never counted (no award_clear) counts when swept');
+  assert.equal(s.trash.filter(e => e.kind === 'task').length, 3, 'swept tasks wait in Recently deleted');
+});
+
 // ---- sub-steps and assistant suggestions ----
 import { stepsOf, proposalsOf, proposalFits, STEP_MAX } from '../dist/model.js';
 

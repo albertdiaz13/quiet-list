@@ -12,15 +12,19 @@
   --h: 290;                         /* hue of the open list, set from script */
   --room-h: 285;                    /* the Lists screen's own neutral: list cards there carry their colour in the dot only */
   /* lightness + chroma pairs; the hue is supplied per list */
-  --bg-lc: 0.155 0.018;
+  --room-hue: 284;                  /* dark themes: the room keeps its own hue; lists bring colour on their own cards */
+  --bg-lc: 0.15 0.042;
   --glow-lc: 0.44 0.12;
-  --surface-lc: 0.245 0.022;
-  --surface-hi-lc: 0.275 0.024;
-  --surface-lo-lc: 0.225 0.02;
-  --sunk-lc: 0.195 0.018;
-  --line-lc: 0.42 0.03;
-  --ink-lc: 0.975 0.006;
-  --muted-lc: 0.79 0.022;
+  --surface-lc: 0.235 0.042;
+  --surface-hi-lc: 0.27 0.046;
+  --surface-lo-lc: 0.212 0.038;
+  --sunk-lc: 0.188 0.036;
+  --line-lc: 0.44 0.06;
+  --ink-lc: 0.975 0.008;
+  --muted-lc: 0.8 0.03;
+  /* the room's light, and the slow drift behind the lists on the Lists screen */
+  --glow-1: oklch(0.52 0.22 300 / 0.42); --glow-2: oklch(0.5 0.18 258 / 0.3);
+  --drift-1: oklch(0.55 0.22 302 / 0.55); --drift-2: oklch(0.55 0.17 250 / 0.45); --drift-3: oklch(0.6 0.2 345 / 0.32);
   --accent-lc: 0.84 0.11;
   --on-accent-lc: 0.17 0.04;
   /* A list's colour: its own lightness, chroma and hues (set from script, per colour), so a yellow
@@ -74,6 +78,7 @@
   --glow-strength: 0.5;             /* a little more light in the room, so the glass has something to hold */
 }
 :root[data-theme="light"] {
+  --room-hue: initial; --glow-1: initial; --glow-2: initial; --drift-1: initial; --drift-2: initial; --drift-3: initial;
   --bg-lc: 0.962 0.012;
   --glow-lc: 0.88 0.07;
   --surface-lc: 0.992 0.004;
@@ -103,23 +108,29 @@
 @property --far { syntax: "<number>"; inherits: true; initial-value: 0; }
 
 /* ----- more themes. Each keeps a hue per list; only the room, surfaces and finish change. ----- */
-:root[data-theme="noir"] {            /* Velvet Noir: near-black, warm gold marks */
-  --bg-lc: 0.115 0.006; --glow-lc: 0.4 0.06; --surface-lc: 0.2 0.008; --surface-hi-lc: 0.23 0.009; --surface-lo-lc: 0.18 0.007;
-  --sunk-lc: 0.155 0.006; --line-lc: 0.42 0.02; --ink-lc: 0.965 0.008; --muted-lc: 0.77 0.014;
-  --accent-lc: 0.85 0.11; --accent-h: 85; --on-accent-lc: 0.18 0.03; --tone-l: -0.02; --tone-c: 0.8;
+:root[data-theme="noir"] {            /* Velvet Noir: clean, cool near-black with gold marks */
+  --room-hue: 268; --bg-lc: 0.105 0.008; --glow-lc: 0.4 0.06; --surface-lc: 0.19 0.01; --surface-hi-lc: 0.22 0.012; --surface-lo-lc: 0.17 0.009;
+  --glow-1: oklch(0.42 0.07 275 / 0.3); --glow-2: oklch(0.5 0.1 300 / 0.14);
+  --drift-1: oklch(0.45 0.09 285 / 0.4); --drift-2: oklch(0.42 0.06 245 / 0.34); --drift-3: oklch(0.5 0.12 320 / 0.22);
+  --sunk-lc: 0.15 0.008; --line-lc: 0.42 0.02; --ink-lc: 0.965 0.008; --muted-lc: 0.77 0.014;
+  --accent-lc: 0.85 0.11; --accent-h: 85; --on-accent-lc: 0.18 0.03; --tone-l: 0; --tone-c: 0.94;
   --edge-lc: 0.85 0.08; --edge-h: 85; --edge-a: 0.16; --glow-strength: 0.22; --grain: 0.07;
 }
-:root[data-theme="neon"] {            /* Neon Arcade: black, electric marks, lit outlines */
-  --bg-lc: 0.075 0.01; --glow-lc: 0.55 0.24; --surface-lc: 0.15 0.022; --surface-hi-lc: 0.175 0.026; --surface-lo-lc: 0.13 0.02;
-  --sunk-lc: 0.11 0.016; --line-lc: 0.6 0.18; --ink-lc: 0.985 0.006; --muted-lc: 0.83 0.04;
+:root[data-theme="neon"] {            /* Neon Arcade: midnight indigo, electric magenta and cyan, lit outlines */
+  --room-hue: 290; --bg-lc: 0.105 0.05; --glow-lc: 0.55 0.24; --surface-lc: 0.17 0.06; --surface-hi-lc: 0.2 0.068; --surface-lo-lc: 0.15 0.055;
+  --glow-1: oklch(0.58 0.27 335 / 0.45); --glow-2: oklch(0.65 0.17 205 / 0.34);
+  --drift-1: oklch(0.6 0.27 335 / 0.6); --drift-2: oklch(0.7 0.16 200 / 0.5); --drift-3: oklch(0.55 0.25 295 / 0.45);
+  --sunk-lc: 0.13 0.05; --line-lc: 0.6 0.18; --ink-lc: 0.985 0.006; --muted-lc: 0.83 0.04;
   --accent-lc: 0.88 0.2; --on-accent-lc: 0.14 0.04; --tone-c: 1.12;
   --edge-lc: 0.82 0.2; --edge-a: 0.42; --glow-strength: 0.42; --grain: 0.03; --wash-a: 0.42; --rim-a: 0.85;
 }
-:root[data-theme="aurora"] {          /* Aurora: night sky with green and violet light */
-  --bg-lc: 0.16 0.03; --glow-lc: 0.5 0.14; --surface-lc: 0.255 0.03; --surface-hi-lc: 0.285 0.033; --surface-lo-lc: 0.23 0.028;
-  --sunk-lc: 0.2 0.026; --line-lc: 0.42 0.04; --muted-lc: 0.8 0.03; --accent-lc: 0.86 0.12;
+:root[data-theme="aurora"] {          /* Aurora: deep polar night with green, teal and violet light */
+  --room-hue: 235; --bg-lc: 0.165 0.045; --glow-lc: 0.5 0.14; --surface-lc: 0.25 0.045; --surface-hi-lc: 0.285 0.048; --surface-lo-lc: 0.225 0.042;
+  --drift-1: oklch(0.68 0.17 160 / 0.5); --drift-2: oklch(0.62 0.13 200 / 0.42); --drift-3: oklch(0.55 0.2 300 / 0.42);
+  --sunk-lc: 0.2 0.04; --line-lc: 0.42 0.04; --muted-lc: 0.8 0.03; --accent-lc: 0.86 0.12;
 }
 :root[data-theme="sunset"] {          /* Sunset Lacquer: warm dusk, bright and glossy */
+  --room-hue: initial; --glow-1: initial; --glow-2: initial; --drift-1: initial; --drift-2: initial; --drift-3: initial;
   --bg-lc: 0.94 0.035; --glow-lc: 0.84 0.1; --surface-lc: 0.992 0.006; --surface-hi-lc: 1 0; --surface-lo-lc: 0.975 0.012;
   --sunk-lc: 0.92 0.028; --line-lc: 0.8 0.05; --ink-lc: 0.2 0.04; --muted-lc: 0.4 0.045;
   --accent-lc: 0.45 0.19; --on-accent-lc: 0.99 0.008;
@@ -133,16 +144,16 @@
 }
 /* Colours are composed where the hue is known: the root, and anything with its own hue. */
 :root, .hue {
-  --bg: oklch(var(--bg-lc) var(--h));
-  --surface: oklch(var(--surface-lc) var(--h));
-  --surface-hi: oklch(var(--surface-hi-lc) var(--h));
-  --surface-lo: oklch(var(--surface-lo-lc) var(--h));
-  --sunk: oklch(var(--sunk-lc) var(--h));
-  --line: oklch(var(--line-lc) var(--h));
-  --ink: oklch(var(--ink-lc) var(--h));
-  --muted: oklch(var(--muted-lc) var(--h));
+  --bg: oklch(var(--bg-lc) var(--room-hue, var(--h)));
+  --surface: oklch(var(--surface-lc) var(--room-hue, var(--h)));
+  --surface-hi: oklch(var(--surface-hi-lc) var(--room-hue, var(--h)));
+  --surface-lo: oklch(var(--surface-lo-lc) var(--room-hue, var(--h)));
+  --sunk: oklch(var(--sunk-lc) var(--room-hue, var(--h)));
+  --line: oklch(var(--line-lc) var(--room-hue, var(--h)));
+  --ink: oklch(var(--ink-lc) var(--room-hue, var(--h)));
+  --muted: oklch(var(--muted-lc) var(--room-hue, var(--h)));
   --accent: oklch(var(--accent-lc) var(--accent-h, var(--h)));
-  --edge: oklch(var(--edge-lc) var(--edge-h, var(--h)) / var(--edge-a));
+  --edge: oklch(var(--edge-lc) var(--edge-h, var(--room-hue, var(--h))) / var(--edge-a));
   --on-accent: oklch(var(--on-accent-lc) var(--h));
   --tint-l: min(0.96, calc(var(--cl) + var(--tone-l)));
   --tint-c: calc(var(--cc) * var(--tone-c));
@@ -153,20 +164,20 @@
   --jewel: linear-gradient(160deg, var(--tile), var(--tile2));
   --jewel-glow: oklch(var(--tint-l) var(--tint-c) var(--h) / 0.35);         /* coloured light cast below a mark; always used with an offset */
   /* the same surfaces, as the material chosen in Settings */
-  --card: oklch(var(--surface-lc) var(--h) / var(--sa));
-  --chrome: oklch(var(--surface-hi-lc) var(--h) / var(--ca));
-  --panel: oklch(var(--surface-lc) var(--h) / var(--pa));
-  --well: oklch(var(--sunk-lc) var(--h) / var(--wa));
+  --card: oklch(var(--surface-lc) var(--room-hue, var(--h)) / var(--sa));
+  --chrome: oklch(var(--surface-hi-lc) var(--room-hue, var(--h)) / var(--ca));
+  --panel: oklch(var(--surface-lc) var(--room-hue, var(--h)) / var(--pa));
+  --well: oklch(var(--sunk-lc) var(--room-hue, var(--h)) / var(--wa));
   --room:
-    radial-gradient(120% 56% at 10% -8%, oklch(var(--glow-lc) var(--h) / var(--glow-strength)), transparent 66%),
-    radial-gradient(90% 46% at 108% 104%, oklch(var(--glow-lc) calc(var(--h) + 36) / calc(var(--glow-strength) * 0.5)), transparent 68%),
+    radial-gradient(120% 56% at 10% -8%, var(--glow-1, oklch(var(--glow-lc) var(--h) / var(--glow-strength))), transparent 66%),
+    radial-gradient(90% 46% at 108% 104%, var(--glow-2, oklch(var(--glow-lc) calc(var(--h) + 36) / calc(var(--glow-strength) * 0.5))), transparent 68%),
     var(--bg);
 }
 :root[data-theme="aurora"], :root[data-theme="aurora"] .hue {
   --room:
     radial-gradient(120% 55% at 0% 0%, oklch(0.55 0.14 165 / 0.36), transparent 62%),
     radial-gradient(110% 50% at 100% 16%, oklch(0.48 0.17 300 / 0.36), transparent 60%),
-    radial-gradient(90% 50% at 60% 110%, oklch(var(--glow-lc) var(--h) / var(--glow-strength)), transparent 65%),
+    radial-gradient(90% 50% at 60% 110%, oklch(0.55 0.12 200 / 0.3), transparent 65%),
     var(--bg);
 }
 :root[data-theme="sunset"], :root[data-theme="sunset"] .hue {
@@ -315,9 +326,9 @@ kbd { font: 600 0.8em var(--font-body); padding: 1px 6px; border-radius: 6px; ba
 #home::before {
   content: ""; position: absolute; inset: -25%; z-index: 0; pointer-events: none; opacity: var(--ambient, 0.55);
   background:
-    radial-gradient(32% 26% at 22% 30%, oklch(var(--glow-lc) var(--a1, 292) / 0.5), transparent 70%),
-    radial-gradient(30% 24% at 78% 52%, oklch(var(--glow-lc) var(--a2, 200) / 0.42), transparent 70%),
-    radial-gradient(34% 26% at 40% 82%, oklch(var(--glow-lc) var(--a3, 12) / 0.38), transparent 70%);
+    radial-gradient(32% 26% at 22% 30%, var(--drift-1, oklch(var(--glow-lc) var(--a1, 292) / 0.5)), transparent 70%),
+    radial-gradient(30% 24% at 78% 52%, var(--drift-2, oklch(var(--glow-lc) var(--a2, 200) / 0.42)), transparent 70%),
+    radial-gradient(34% 26% at 40% 82%, var(--drift-3, oklch(var(--glow-lc) var(--a3, 12) / 0.38)), transparent 70%);
   animation: drift 26s ease-in-out infinite alternate;
 }
 @keyframes drift { 0% { transform: translate(-4%, -3%) rotate(0deg); } 50% { transform: translate(4%, 2%) rotate(8deg); } 100% { transform: translate(-2%, 5%) rotate(-6deg); } }
@@ -936,17 +947,29 @@ dialog.stage::backdrop { background: var(--bg); }
 .tally span { font-weight: 700; color: var(--muted); }
 .trophy-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
 .trophy { position: relative; display: grid; justify-items: center; gap: 4px; padding: 16px 8px 6px; border-radius: 20px; text-align: center; background: var(--well); border: 1px solid var(--edge); }
-.trophy > svg { width: 40px; height: 40px; color: var(--muted); opacity: 0.5; }
+.trophy-badge { position: relative; display: grid; place-items: center; width: 56px; height: 56px; border-radius: 50%; color: var(--muted); background: oklch(var(--ink-lc) var(--h) / 0.07); }
+.trophy-badge svg { width: 32px; height: 32px; opacity: 0.5; }
+.trophy.earned .trophy-badge {
+  color: oklch(0.3 0.08 75);
+  background: radial-gradient(circle at 32% 28%, oklch(0.97 0.08 95), oklch(0.85 0.15 85) 45%, oklch(0.68 0.15 70));
+  box-shadow: inset 0 -3px 6px oklch(0.5 0.12 60 / 0.5), 0 6px 18px -6px oklch(0.8 0.16 80 / 0.8);
+  animation: badge-in 0.6s var(--spring) both; animation-delay: calc(var(--i, 0) * 70ms);
+}
+.trophy.earned .trophy-badge svg { opacity: 1; }
+.trophy.earned .trophy-badge::after { content: ""; position: absolute; inset: 0; border-radius: inherit; background: linear-gradient(115deg, transparent 35%, oklch(1 0 0 / 0.7) 50%, transparent 65%); background-size: 250% 100%; animation: badge-shine 3.2s var(--ease-out) infinite; animation-delay: calc(var(--i, 0) * 0.4s + 0.6s); }
+@keyframes badge-in { from { transform: scale(0.4) rotate(-30deg); opacity: 0; } }
+@keyframes badge-shine { 0% { background-position: 120% 0; } 35%, 100% { background-position: -30% 0; } }
+.trophy-meter { width: 70%; height: 4px; margin: 4px 0 6px; border-radius: 2px; background: oklch(var(--ink-lc) var(--h) / 0.12); overflow: hidden; }
+.trophy-meter::before { content: ""; display: block; height: 100%; width: calc(var(--p, 0) * 1%); border-radius: inherit; background: oklch(0.86 0.14 85); }
 .trophy b { font: 700 1rem/1.2 var(--font-display); }
 .trophy small { font-size: 0.8125rem; color: var(--muted); }
 .trophy.earned { background: linear-gradient(160deg, oklch(0.86 0.14 85 / 0.2), var(--well) 70%); border-color: oklch(0.86 0.14 85 / 0.5); }
-.trophy.earned > svg { color: oklch(0.86 0.14 85); opacity: 1; }
-:root[data-theme="light"] .trophy.earned > svg, :root[data-theme="sunset"] .trophy.earned > svg { color: oklch(0.55 0.15 70); }
 /* locked rewards say so in words and with a padlock, not by colour alone */
 .lock-tag { display: inline-flex; align-items: center; gap: 4px; padding: 2px 8px 2px 6px; border-radius: 9px; font-size: 0.75rem; font-weight: 700; letter-spacing: 0.02em; color: var(--ink); background: oklch(var(--ink-lc) var(--h) / 0.12); vertical-align: 1px; }
 .lock-tag svg { width: 14px; height: 14px; }
 .trophy .lock-tag { margin-top: 4px; }                    /* in the flow, under the name, so it never sits on the trophy itself */
-.preview-btn { min-height: 44px; padding: 0 14px; border-radius: 12px; font-size: 0.875rem; font-weight: 700; color: var(--accent); flex: none; }
+.preview-btn { display: inline-flex; align-items: center; gap: 6px; min-height: 44px; padding: 0 14px 0 11px; border-radius: 12px; font-size: 0.875rem; font-weight: 700; color: var(--accent); flex: none; }
+.preview-btn svg { width: 15px; height: 15px; }
 @media (hover: hover) { .preview-btn:hover { background: oklch(var(--ink-lc) var(--h) / 0.1); } }
 .choice-row { display: flex; align-items: center; gap: 4px; }
 .choice-row .choice { flex: 1; min-width: 0; }
@@ -1171,3 +1194,55 @@ dialog.stage::backdrop { background: var(--bg); }
 .harmony-picks button:active { transform: scale(0.96); }
 @media (hover: hover) { .harmony-picks button:hover { border-color: var(--accent); } }
 @media (prefers-reduced-motion: reduce) { .progress i { transition: none; } .today-tile, .when-chip, .card.starring, .card.starring .star-mark, .today-mark svg { animation: none !important; } }
+
+/* ---------- round 7: rename in place, tap below to add, sweep done ---------- */
+.title, .tile-name { -webkit-touch-callout: none; -webkit-user-select: none; user-select: none; }
+.tile-name { justify-self: start; max-width: 100%; transition: transform 0.35s var(--spring); }
+.title.holding, .tile-name.holding { animation: hold-swell 0.46s var(--ease-out) forwards; }
+@keyframes hold-swell { to { transform: scale(1.035); text-shadow: 0 0 18px color-mix(in oklch, currentColor 45%, transparent); } }
+.title.renaming { padding-bottom: 2px; }
+.rename-field {
+  display: block; width: 100%; min-width: 0; margin: 0; padding: 0 0 3px; border: 0; border-radius: 0; background: none; color: inherit;
+  font: inherit; letter-spacing: inherit; caret-color: currentColor; outline: none;
+  background-image: linear-gradient(currentColor, currentColor); background-repeat: no-repeat; background-position: 0 100%; background-size: 100% 2px;
+  animation: rename-in 0.42s var(--spring);
+}
+.rename-field::selection { background: color-mix(in oklch, currentColor 28%, transparent); }
+@keyframes rename-in { from { background-size: 0% 2px; transform: scale(1.06); filter: drop-shadow(0 0 10px color-mix(in oklch, currentColor 50%, transparent)); } }
+.tile.renaming .tile-name { visibility: hidden; }
+.tile .rename-field {
+  position: absolute; z-index: 2; top: var(--top); left: var(--left); right: 56px; width: auto;
+  font: 700 1.1875rem/1.2 var(--font-display); letter-spacing: -0.015em;
+}
+.renamed { animation: renamed 0.6s var(--spring); }
+@keyframes renamed { 30% { transform: scale(1.06); } }
+
+.tail { position: relative; min-height: max(120px, 22vh); margin-top: 6px; display: flex; justify-content: center; padding-top: 18px; cursor: text; }
+.tail-hint { display: inline-flex; align-items: center; gap: 6px; height: 28px; padding: 0 12px; border-radius: 14px; font-size: 0.8125rem; font-weight: 600; color: var(--muted); opacity: 0; transition: opacity 0.25s; pointer-events: none; }
+.tail-hint svg { width: 15px; height: 15px; }
+@media (hover: hover) { .tail:hover .tail-hint { opacity: 1; } }
+.tail:active .tail-hint { opacity: 1; }
+#content { position: relative; }
+.push { top: 100%; bottom: auto; margin-top: 4px; }
+.push.armed svg { transform: rotate(-18deg) scale(1.3); }
+
+.reveal .for-sweep { opacity: 0; }
+.tile-row[data-swipe="delete"][data-zone="sweep"]:not([data-armed]) { background: oklch(0.84 0.15 85); color: oklch(0.26 0.06 70); }
+.tile-row[data-zone="sweep"]:not([data-armed]) > .reveal .for-sweep { opacity: 1; transform: scale(1.3) rotate(-12deg); }
+.tile-row[data-zone="sweep"]:not([data-armed]) > .reveal .for-delete { opacity: 0; }
+.tile-row[data-swipe="delete"][data-can-sweep]:not([data-zone]):not([data-armed]) > .reveal .for-delete { opacity: 0.45; }
+.tile.swept::before {
+  content: ""; position: absolute; inset: 0; z-index: 1; pointer-events: none; border-radius: inherit;
+  background: linear-gradient(100deg, transparent 30%, oklch(1 0 0 / 0.55) 46%, oklch(0.95 0.12 90 / 0.5) 52%, transparent 68%);
+  animation: swept 0.9s var(--ease-out) both;
+}
+@keyframes swept { from { transform: translateX(-80%); } to { transform: translateX(80%); opacity: 0.2; } }
+
+#banner.trophy { padding-left: 12px; border-color: oklch(0.86 0.14 85 / 0.6); box-shadow: var(--lift), 0 0 0 1px oklch(0.86 0.14 85 / 0.25), 0 12px 40px -8px oklch(0.8 0.16 80 / 0.55); animation: banner-trophy 0.7s var(--spring); }
+#banner.trophy svg { animation: trophy-spin 0.9s var(--spring) 0.1s both; filter: drop-shadow(0 0 8px oklch(0.86 0.14 85 / 0.8)); }
+@keyframes banner-trophy { from { opacity: 0; transform: translate(-50%, -30px) scale(0.6); } 60% { transform: translate(-50%, 4px) scale(1.04); } }
+@keyframes trophy-spin { from { transform: rotateY(-540deg) scale(0.4); } }
+@media (prefers-reduced-motion: reduce) {
+  .trophy.earned .trophy-badge, .trophy.earned .trophy-badge::after,
+  .title.holding, .tile-name.holding, .rename-field, .renamed, .tile.swept::before, #banner.trophy, #banner.trophy svg { animation: none !important; }
+}

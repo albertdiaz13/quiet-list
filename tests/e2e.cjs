@@ -549,7 +549,7 @@ async function accountFlows() {
       const tab = await iphone.context.newPage();
       await tab.goto(`${base}/oauth/authorize?${query}`);
       assert.match(await tab.textContent('h1'), /Connect Sample Assistant\?/);
-      assert.match(await tab.textContent('main'), /cannot delete/);
+      assert.match(await tab.textContent('main'), /cannot empty Recently deleted/);
       await tab.click('button[value=allow]');
       await tab.waitForURL(url => url.href.startsWith(redirectUri), { timeout: 8000 });
       const returned = new URL(tab.url());
@@ -640,7 +640,7 @@ async function accountFlows() {
     await step('Owner sees the connection and can cut it off', async () => {
       await A.evaluate(() => document.getElementById('open-settings').click());
       await A.waitForSelector('#connections button');
-      assert.match(await A.textContent('#connections'), /Sample Assistant.*Can read, add, edit and complete.*returns to 127\.0\.0\.1/s);
+      assert.match(await A.textContent('#connections'), /Sample Assistant.*Can read and change your lists.*returns to 127\.0\.0\.1/s);
       assert.equal(await A.textContent('#mcp-url'), base + '/mcp');
       await A.click('#connections button');
       await waitFor(async () => /No assistant is connected/.test(await A.textContent('#connections')), 'disconnected');
@@ -1183,7 +1183,7 @@ const runsAndRewards = async page => {
   await clearList(4, 'A candle');
   assert.deepEqual(await page.evaluate(() => window.__finales.splice(0)), ['confetti']);
   assert.equal(await page.textContent('#banner-title'), 'Trophy: First Sweep');
-  assert.match(await page.textContent('#banner-text'), /1 list cleared/);
+  assert.match(await page.textContent('#banner-text'), /^1 clear$/);
   assert.ok((await cues(page)).includes('trophy'));
   assert.equal(await page.textContent('#empty-title'), 'All clear');
   // un-ticking and re-ticking the same task does not count again
@@ -1978,30 +1978,28 @@ const rewardPreviews = (calm = false) => async page => {
   assert.equal(await page.textContent('#tally-count'), '0');
   assert.equal(await page.locator('#trophy-grid .trophy.locked').count(), 6);
   assert.equal(await page.locator('#trophy-grid .trophy.locked .lock-tag').count(), 6, 'each locked trophy says so in words');
-  assert.equal(await page.locator('#trophy-grid .preview-btn').count(), 6);
-  assert.equal(await page.locator('#finale-choice .preview-btn').count(), 3, 'three finales are still locked');
-  assert.equal(await page.locator('#finale-choice input:disabled').count(), 3);
+  assert.equal(await page.locator('#trophy-grid .preview-btn').count(), 0, 'trophies themselves are not previewed');
+  assert.equal(await page.locator('#finale-choice .preview-btn').count(), 7, 'every finale can be previewed');
+  assert.equal(await page.locator('#finale-choice input:disabled').count(), 6, 'six finales are still locked');
   assert.equal(await page.isVisible('#reward-preview'), false);
   await layoutChecks(page);
   const before = await page.evaluate(() => [localStorage.getItem('quiet-list-v1'), JSON.parse(localStorage.getItem('quiet-list-ui') ?? '{}').finale ?? null]);
   await page.evaluate(() => { window.__cues.splice(0); window.__finales.splice(0); });
-  // a locked trophy
-  await page.click('#trophy-grid .trophy:nth-child(3) .preview-btn'); await page.waitForTimeout(300);
-  assert.equal(await page.textContent('#reward-preview-title'), 'Preview: Clear Head');
-  assert.match(await page.textContent('#reward-preview-text'), /^Locked\. Yours at 10 cleared lists, 10 to go\./);
-  assert.deepEqual(await cues(page), ['trophy']);
-  assert.equal(await page.isVisible('#banner'), false, 'no real trophy banner');
   // a locked finale
-  await page.click('#finale-choice .choice-row:nth-child(3) .preview-btn'); await page.waitForTimeout(300);
-  assert.equal(await page.textContent('#reward-preview-title'), 'Preview: Gem shower');
-  assert.match(await page.textContent('#reward-preview-text'), /Locked\. Unlocks at 10 cleared lists, 10 to go\. Your finale is still Confetti\./);
-  assert.deepEqual(await page.evaluate(() => window.__finales.splice(0)), [calm ? 'gems:still' : 'gems']);
+  await page.click('#finale-choice .choice-row:nth-child(4) .preview-btn'); await page.waitForTimeout(300);
+  assert.equal(await page.textContent('#reward-preview-title'), 'Preview: Petal storm');
+  assert.match(await page.textContent('#reward-preview-text'), /^Locked\. Unlocks at 10 clears, 10 to go\./);
+  assert.deepEqual(await page.evaluate(() => window.__finales.splice(0)), [calm ? 'petals:still' : 'petals']);
   assert.equal(await page.isVisible('#trophy-canvas'), !calm, calm ? 'Reduce Motion: described, not animated' : 'played inside the sheet');
   if (calm) assert.match(await page.textContent('#reward-preview-text'), /Reduce Motion is on/);
   assert.equal(await page.isVisible('#finale'), false, 'never on the main screen');
+  assert.equal(await page.isVisible('#banner'), false, 'no real trophy banner');
+  // the one already yours
+  await page.click('#finale-choice .choice-row:nth-child(1) .preview-btn'); await page.waitForTimeout(300);
+  assert.match(await page.textContent('#reward-preview-text'), /^Your finale\./);
   // nothing was earned, chosen or counted
   assert.equal(await page.locator('#trophy-grid .trophy.locked').count(), 6);
-  assert.equal(await page.locator('#finale-choice input:disabled').count(), 3);
+  assert.equal(await page.locator('#finale-choice input:disabled').count(), 6);
   assert.equal(await page.isChecked('#finale-confetti'), true);
   assert.equal(await page.textContent('#tally-count'), '0');
   assert.deepEqual(await page.evaluate(() => [localStorage.getItem('quiet-list-v1'), JSON.parse(localStorage.getItem('quiet-list-ui') ?? '{}').finale ?? null]), before);
@@ -2016,8 +2014,8 @@ const rewardPreviews = (calm = false) => async page => {
   await page.click('#open-trophies'); await page.waitForTimeout(450);
   assert.equal(await page.textContent('#tally-count'), '1');
   assert.equal(await page.locator('#trophy-grid .trophy.earned').count(), 1);
-  assert.equal(await page.locator('#trophy-grid .trophy.earned .preview-btn, #trophy-grid .trophy.earned .lock-tag').count(), 0, 'earned ones are not marked locked');
-  assert.equal(await page.locator('#finale-choice input:disabled').count(), 3, 'finales still unlock at 3, 10 and 25');
+  assert.equal(await page.locator('#trophy-grid .trophy.earned .lock-tag').count(), 0, 'earned ones are not marked locked');
+  assert.equal(await page.locator('#finale-choice input:disabled').count(), 6, 'finales unlock at 3, 5, 10, 15, 25 and 50');
 };
 
 const shortcuts = async page => {
@@ -2078,7 +2076,7 @@ const existingDataFlow = async page => {
   await page.click('#open-trophies'); await page.waitForTimeout(400);
   assert.equal(await page.textContent('#tally-count'), '9', 'the cleared tally is the same');
   assert.equal(await page.locator('#trophy-grid .trophy.earned').count(), 2, 'trophies at 1 and 5 are still earned');
-  assert.equal(await page.locator('#finale-choice input:disabled').count(), 2, 'finales earned at 0 and 3 are still open');
+  assert.equal(await page.locator('#finale-choice input:disabled').count(), 4, 'finales earned at 0, 3 and 5 are open; 10 and up still locked');
   await page.evaluate(() => document.getElementById('trophy-dialog').close());
   await page.click('#open-settings'); await page.waitForTimeout(400);
   assert.equal(await page.textContent('#open-trash'), 'Recently deleted (3)');
@@ -2317,6 +2315,109 @@ const roundSix = async page => {
   await page.evaluate(() => document.getElementById('settings-dialog').close()); await page.waitForTimeout(300);
   await tapIt('#toast-undo'); await page.waitForTimeout(400);
   assert.deepEqual((await saved()).lists.map(x => x.color), before, 'Undo restores every colour');
+  await layoutChecks(page);
+};
+
+// Round 7: rename by holding the name, tap under the last task to add, sweep done tasks (two-tier swipe,
+// pull up), sweeps counted toward trophies, and finale previews only.
+const roundSeven = async page => {
+  const saved = () => page.evaluate(() => JSON.parse(localStorage.getItem('quiet-list-v1')));
+  const byName = async name => (await saved()).lists.find(l => l.name === name);
+  const tally = async () => (await saved()).stats?.cleared ?? 0;
+  await page.waitForSelector('#open .row');
+  // 1. hold the title of the open list: it turns into a field, already selected
+  const head = await center(page, '#title');
+  await finger(page, [head], { hold: 700 });
+  assert.equal(await page.locator('#title .rename-field').count(), 1, 'holding the title renames in place');
+  assert.equal(await page.evaluate(() => document.activeElement.classList.contains('rename-field')), true);
+  assert.equal(await page.evaluate(() => { const f = document.activeElement; return f.selectionEnd - f.selectionStart; }), 'Brain dump'.length, 'the old name is selected');
+  await page.keyboard.type('Sample inbox'); await page.keyboard.press('Enter'); await page.waitForTimeout(500);
+  assert.equal(await page.textContent('#title'), 'Sample inbox');
+  assert.ok(await byName('Sample inbox'), 'saved');
+  assert.match(await page.textContent('#toast-text'), /Renamed to/);
+  // Escape leaves the name as it was
+  await finger(page, [head], { hold: 700 });
+  await page.keyboard.type('Never mind'); await page.keyboard.press('Escape'); await page.waitForTimeout(300);
+  assert.equal(await page.textContent('#title'), 'Sample inbox');
+  // 2. tap the empty space under the last task: a new task at the end
+  await page.evaluate(() => { const s = document.getElementById('scroller'); s.scrollTop = s.scrollHeight; }); await page.waitForTimeout(200);
+  const tail = await page.locator('#tail').boundingBox();
+  await page.touchscreen.tap(tail.x + tail.width / 2, tail.y + 40); await page.waitForTimeout(400);
+  assert.equal(await page.locator('#open > .row.draft').count(), 1, 'a new card opens');
+  assert.equal(await page.evaluate(() => document.querySelector('#open > .row:last-child').classList.contains('draft')), true, 'as the last task');
+  await page.keyboard.type('Sample last thing'); await page.keyboard.press('Enter'); await page.waitForTimeout(400);
+  assert.equal((await openTexts(page)).at(-1), 'Sample last thing');
+  // tapping there while typing only closes the keyboard
+  await page.touchscreen.tap(tail.x + tail.width / 2, tail.y + 40); await page.waitForTimeout(300);
+  assert.equal(await page.locator('#open > .row.draft').count(), 0);
+  // 3. pull up past the bottom: clears the done tasks, and counts
+  await page.evaluate(() => { document.getElementById('scroller').scrollTop = 0; }); await page.waitForTimeout(200);
+  const first = await center(page, '#open .row:nth-child(1) .text');
+  await finger(page, [first, { x: first.x + 180, y: first.y }]); await page.waitForTimeout(500);
+  let list = await byName('Sample inbox');
+  const doneBefore = list.tasks.filter(t => t.done).length;
+  assert.ok(doneBefore >= 2);
+  let before = await tally();
+  await page.evaluate(() => { const s = document.getElementById('scroller'); s.scrollTop = s.scrollHeight; }); await page.waitForTimeout(200);
+  const box = await page.locator('#scroller').boundingBox();
+  const from = { x: box.x + box.width / 2, y: box.y + box.height * 0.6 };      // clear of the toast at the bottom
+  await page.evaluate(() => window.__finales.splice(0));
+  await finger(page, [from, { x: from.x, y: from.y - 260 }], { steps: 16 });
+  list = await byName('Sample inbox');
+  assert.equal(list.tasks.filter(t => t.done).length, 0, 'done tasks cleared');
+  assert.equal(await tally(), before + 1, 'and it counts toward trophies');
+  assert.match(await page.textContent('#toast-text'), new RegExp(`Cleared ${doneBefore} done tasks`));
+  assert.deepEqual(await page.evaluate(() => window.__finales.splice(0)), ['sweep']);
+  assert.equal(await page.isVisible('#banner'), true);
+  // Undo takes the count back too
+  await page.tap('#toast-undo'); await page.waitForTimeout(400);
+  assert.equal(await tally(), before);
+  assert.equal((await byName('Sample inbox')).tasks.filter(t => t.done).length, doneBefore);
+  // 4. Lists screen: hold a list's name to rename it; holding elsewhere on the card still picks it up
+  await page.tap('#back'); await page.waitForTimeout(600);
+  const name = await center(page, '#lists .tile-row:nth-child(2) .tile-name');
+  await finger(page, [name], { hold: 700 });
+  assert.equal(await page.locator('#lists .tile-row:nth-child(2) .rename-field').count(), 1);
+  await page.keyboard.type('Sample weekend'); await page.keyboard.press('Enter'); await page.waitForTimeout(500);
+  assert.equal(await page.textContent('#lists .tile-row:nth-child(2) .tile-name'), 'Sample weekend');
+  const count = await center(page, '#lists .tile-row:nth-child(3) .tile-count');
+  const cdp = await page.context().newCDPSession(page);
+  await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x: count.x, y: count.y }] });
+  await page.waitForTimeout(650);
+  assert.equal(await page.locator('#lists .tile-row.dragging').count(), 1, 'holding the card (not its name) lifts it to reorder');
+  assert.equal(await page.locator('#lists .rename-field').count(), 0);
+  await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] }); await cdp.detach(); await page.waitForTimeout(500);
+  // 5. swipe a list left: first stop clears its done tasks, the full swipe still asks to delete it
+  const tile = await center(page, '#lists .tile-row:nth-child(1) .tile-open');
+  before = await tally();
+  await finger(page, [tile, { x: tile.x - 150, y: tile.y }]); await page.waitForTimeout(400);
+  assert.equal(await page.isVisible('#confirm-dialog'), false, 'the first stop does not delete');
+  assert.equal((await byName('Sample inbox')).tasks.filter(t => t.done).length, 0);
+  assert.equal(await tally(), before + 1);
+  assert.equal(await page.locator('#lists .tile-row:nth-child(1)[data-can-sweep]').count(), 0, 'nothing left to sweep');
+  await finger(page, [tile, { x: tile.x - 150, y: tile.y }]); await page.waitForTimeout(300);
+  assert.equal(await page.isVisible('#confirm-dialog'), true, 'with nothing done, the swipe is the delete one');
+  await page.tap('#confirm-no'); await page.waitForTimeout(300);
+  // a list with done tasks: the long swipe goes past the sweep to delete
+  const other = await byName('Sample weekend');
+  await page.evaluate(id => { document.querySelector(`#lists .tile-row[data-id="${id}"]`).setAttribute('data-can-sweep', ''); }, other.id);
+  const t2 = await center(page, '#lists .tile-row:nth-child(2) .tile-open');
+  await finger(page, [t2, { x: t2.x - 300, y: t2.y }], { steps: 14 }); await page.waitForTimeout(300);
+  assert.equal(await page.isVisible('#confirm-dialog'), true, 'the far stop still deletes, after asking');
+  await page.tap('#confirm-no'); await page.waitForTimeout(300);
+  // 6. Trophies: finales can all be previewed; trophies themselves are not previewed
+  await page.tap('#open-trophies'); await page.waitForTimeout(500);
+  assert.match(await page.textContent('#tally-text'), /clears?/);
+  assert.equal(await page.locator('#trophy-grid .preview-btn').count(), 0, 'no trophy previews');
+  assert.equal(await page.locator('#finale-choice .preview-btn').count(), 7, 'every finale can be previewed');
+  const ui = await page.evaluate(() => localStorage.getItem('quiet-list-ui'));
+  for (const kind of ['balloons', 'petals', 'poppers', 'stars', 'supernova']) {
+    await page.evaluate(k => document.querySelector(`#finale-choice .preview-btn[data-id="${k}"]`).click(), kind); await page.waitForTimeout(200);
+    assert.equal(await page.evaluate(() => window.__finales.at(-1)), kind);
+  }
+  assert.equal(await page.evaluate(() => localStorage.getItem('quiet-list-ui')), ui, 'previewing chooses nothing');
+  await page.waitForTimeout(3300);
+  assert.equal(await page.isVisible('#trophy-canvas'), false, 'the preview cleans up after itself');
   await layoutChecks(page);
 };
 
@@ -2589,6 +2690,7 @@ const remindersFlow = async page => {
   await run('Every list colour: thirty distinct solid tiles, readable in all six themes', { ...devices['iPhone 13'], fixture: existingData() }, everyColour);
   await run('Typed dates, repeating tasks, stars, badge, Today tile, harmonise (phone)', devices['iPhone 13'], roundSix);
   await run('Typed dates, repeating tasks, stars, badge, Today tile, harmonise (desktop)', desktop, roundSix);
+  await run('Rename by holding, tap below to add, sweep done tasks, finale previews (phone)', devices['iPhone 13'], roundSeven);
   await run('Due dates: quick picks, time, overdue, agenda, remove, done', devices['iPhone 13'], dueDates);
   await run('Due dates (desktop)', desktop, dueDates);
   await run('Streak: done today, streak chip, milestone banner, combo wave', devices['iPhone 13'], streakAndCombo);

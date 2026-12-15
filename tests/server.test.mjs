@@ -36,8 +36,9 @@ const op = change => ({ opId: randomUUID(), op: change });
 async function firstList(device) { return (await device.json('GET', '/api/state')).body.doc.lists[0]; }
 
 // Walks the OAuth flow the way an assistant would, and returns its tokens.
-async function connect(device, { allowWrite = true, redirectUri = 'https://assistant.example/callback' } = {}) {
-  const reg = await (await fetch(base + '/oauth/register', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ client_name: 'Test Assistant', redirect_uris: [redirectUri] }) })).json();
+// Pass `reg` to reuse one registered app (registrations are rate-limited per address).
+async function connect(device, { allowWrite = true, redirectUri = 'https://assistant.example/callback', reg = null } = {}) {
+  reg ??= await (await fetch(base + '/oauth/register', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ client_name: 'Test Assistant', redirect_uris: [redirectUri] }) })).json();
   const verifier = b64url(randomBytes(32));
   const params = { response_type: 'code', client_id: reg.client_id, redirect_uri: redirectUri, code_challenge: b64url(createHash('sha256').update(verifier).digest()), code_challenge_method: 'S256', state: 'xyz', scope: 'lists:read lists:write', resource: base + '/mcp' };
   const consent = await device.call('GET', '/oauth/authorize?' + new URLSearchParams(params));
@@ -55,6 +56,8 @@ async function mcp(token, method, params) {
   return { status: res.status, headers: res.headers, body: res.status === 200 ? await res.json() : null };
 }
 const tool = async (token, name, args = {}) => (await mcp(token, 'tools/call', { name, arguments: args })).body.result;
+const TOOL_NAMES = ['list_lists', 'get_list', 'list_recently_deleted', 'add_task', 'edit_task', 'complete_task', 'star_task', 'move_task', 'delete_task',
+  'clear_done_tasks', 'add_step', 'edit_step', 'delete_step', 'create_list', 'edit_list', 'move_list', 'delete_list', 'restore_deleted', 'suggest_tidy_up'];
 
 test('sign-up needs the setup code and a real password; sign-in works; secrets are not echoed', async () => {
   const d = new Browser();
@@ -171,8 +174,8 @@ test('assistant flow: connect, list, add, edit, complete; the phone sees it', as
   const init = await mcp(t, 'initialize', { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 'test', version: '1' } });
   assert.equal(init.body.result.protocolVersion, '2025-06-18');
   const tools = (await mcp(t, 'tools/list')).body.result.tools;
-  assert.deepEqual(tools.map(x => x.name), ['list_lists', 'get_list', 'add_task', 'edit_task', 'complete_task', 'suggest_tidy_up']);
-  assert.ok(tools.every(x => x.inputSchema.additionalProperties === false && !('scope' in x)));
+  assert.deepEqual(tools.map(x => x.name), TOOL_NAMES);
+  assert.ok(tools.every(x => x.inputSchema.additionalProperties === false && !('scope' in x) && x.title && x.description && x.annotations));
   assert.match(tools.at(-1).description, /changes NOTHING/);
 
   const lists = (await tool(t, 'list_lists')).structuredContent.lists;
@@ -187,8 +190,8 @@ test('assistant flow: connect, list, add, edit, complete; the phone sees it', as
   const onPhone = (await phone.json('GET', '/api/state')).body.doc.lists[0].tasks;
   assert.deepEqual(onPhone.map(x => [x.text, x.done]), [['Book the bike tune-up for spring', true], ['Label the spice jars', false]]);
 
-  // narrow by design: no delete or list-management tools, strict arguments
-  assert.equal((await mcp(t, 'tools/call', { name: 'delete_task', arguments: {} })).body.error.code, -32602);
+  // no powers beyond the listed tools, and strict arguments
+  assert.equal((await mcp(t, 'tools/call', { name: 'empty_trash', arguments: {} })).body.error.code, -32602);
   assert.equal((await tool(t, 'add_task', { list_id: list.id, text: 'x', extra: 1 })).isError, true);
   assert.equal((await tool(t, 'add_task', { list_id: list.id, text: '' })).isError, true);
   assert.equal((await tool(t, 'add_task', { list_id: list.id, text: 'a'.repeat(2001) })).isError, true);
@@ -322,13 +325,16 @@ test('new changes sync through the server: insert position, move, bin and restor
   assert.deepEqual((await phone.json('GET', '/api/state')).body.doc.stats, { cleared: 1 });
 });
 
-test('the assistant connector stays narrow: five task tools plus suggest-only, and none of the other powers', async () => {
+test('the assistant connector has the everyday tools and none of the account, sharing or reward powers', async () => {
   const phone = await account('toolcheck');
   const list = await firstList(phone);
   const { tokens } = await connect(phone);
-  const tools = (await mcp(tokens.access_token, 'tools/list')).body.result.tools.map(t => t.name);
-  assert.deepEqual(tools, ['list_lists', 'get_list', 'add_task', 'edit_task', 'complete_task', 'suggest_tidy_up']);
-  for (const name of ['delete_task', 'move_task', 'restore_trash', 'empty_trash', 'award_clear', 'transfer_item']) {
+  const tools = (await mcp(tokens.access_token, 'tools/list')).body.result.tools;
+  assert.deepEqual(tools.map(t => t.name), TOOL_NAMES);
+  const readOnly = tools.filter(t => t.annotations.readOnlyHint).map(t => t.name);
+  assert.deepEqual(readOnly, ['list_lists', 'get_list', 'list_recently_deleted']);
+  assert.deepEqual(tools.filter(t => t.annotations.destructiveHint).map(t => t.name), ['delete_task', 'clear_done_tasks', 'delete_step', 'delete_list']);
+  for (const name of ['empty_trash', 'restore_trash', 'award_clear', 'award_sweep', 'count_done', 'transfer_item', 'replace_all', 'import_lists', 'resolve_proposal', 'share_list', 'unlink_list']) {
     assert.equal((await mcp(tokens.access_token, 'tools/call', { name, arguments: { list_id: list.id } })).body.error.code, -32602, name);
   }
   // completing the last task through the assistant does not hand out a trophy
@@ -495,7 +501,7 @@ test('assistant suggestions: queued for the owner, applied only on approval, own
   assert.deepEqual(v.doc.trash.map(e => e.task.text), ['milk!!'], 'the merged duplicate is recoverable');
   // steps are visible to the assistant, read-only
   await phone.json('POST', '/api/ops', { ops: [op({ type: 'add_step', listId: list.id, itemId: a, id: randomUUID(), text: 'Oat, not soy' })] });
-  assert.deepEqual((await tool(t, 'get_list', { list_id: list.id })).structuredContent.tasks[0].steps, [{ text: 'Oat, not soy', done: false }]);
+  assert.deepEqual((await tool(t, 'get_list', { list_id: list.id })).structuredContent.tasks[0].steps.map(x => [x.text, x.done, typeof x.id]), [['Oat, not soy', false, 'string']]);
 });
 
 test('the sharing migration matches the schema, and a database without the table heals itself', async () => {
@@ -593,4 +599,233 @@ test('assistant: completing a repeating task brings it back on its next date', a
   // a task without a repeat closes as before
   const plain = JSON.parse((await tool(token, 'add_task', { list_id: list.id, text: 'Sample one-off' })).content[0].text).added;
   assert.equal(JSON.parse((await tool(token, 'complete_task', { list_id: list.id, task_id: plain.id })).content[0].text).updated.done, true);
+});
+
+// ---- the assistant's everyday tools: lists, tasks, steps, dates, Recently deleted ----
+const ok = async (token, name, args) => { const r = await tool(token, name, args); assert.equal(r.isError, false, `${name}: ${r.content[0].text}`); return r.structuredContent; };
+const refusal = async (token, name, args) => { const r = await tool(token, name, args); assert.equal(r.isError, true, `${name} should be refused`); return r.structuredContent.error; };
+const listOf = async (device, id) => (await view(device)).doc.lists.find(l => l.id === id);
+let toolsApp = null;                          // one registered assistant app shared by the tests below
+const connectTools = async (device, options = {}) => {
+  toolsApp ??= await (await fetch(base + '/oauth/register', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ client_name: 'Tools Assistant', redirect_uris: ['https://assistant.example/callback'] }) })).json();
+  return (await connect(device, { ...options, reg: toolsApp })).tokens.access_token;
+};
+
+test('assistant lists: create, rename, recolour, icon, reorder, delete to Recently deleted and restore; bad input refused', async () => {
+  const owner = await account('tools-lists');
+  const t = await connectTools(owner);
+  const brain = await firstList(owner);
+  const made = (await ok(t, 'create_list', { name: 'Groceries', color: 'sage', icon: '🛒' })).created;
+  assert.deepEqual([made.name, made.color, made.icon], ['Groceries', 'sage', '🛒']);
+  assert.deepEqual((await ok(t, 'list_lists')).lists.map(l => [l.name, l.color, l.icon ?? null, l.open]), [['Brain dump', 'lavender', null, 0], ['Groceries', 'sage', '🛒', 0]]);
+  // without a colour it takes one nobody is using yet
+  const third = (await ok(t, 'create_list', { name: 'Someday' })).created;
+  assert.equal(third.color, 'peach');
+  // refusals change nothing
+  assert.match(await refusal(t, 'create_list', { name: 'Bad colour', color: 'blurple' }), /color must be one of: lavender, sage/);
+  assert.match(await refusal(t, 'create_list', { name: 'Bad icon', icon: 'ab' }), /emoji/);
+  assert.match(await refusal(t, 'create_list', { name: '   ' }), /name/);
+  assert.match(await refusal(t, 'edit_list', { list_id: 'no-such-list', name: 'x' }), /List not found/);
+  assert.match(await refusal(t, 'edit_list', { list_id: made.id, color: 'blurple' }), /color must be one of/);
+  assert.match(await refusal(t, 'edit_list', { list_id: made.id }), /Give name, color and\/or icon/);
+  assert.deepEqual(namesOf(await view(owner)), ['Brain dump', 'Groceries', 'Someday']);
+  // rename, recolour, change and clear the icon: the phone sees each
+  assert.deepEqual((await ok(t, 'edit_list', { list_id: made.id, name: 'Shopping', color: 'teal', icon: '🧺' })).updated, { id: made.id, name: 'Shopping', color: 'teal', icon: '🧺' });
+  assert.deepEqual(await listOf(owner, made.id).then(l => [l.name, l.color, l.icon]), ['Shopping', 'teal', '🧺']);
+  await ok(t, 'edit_list', { list_id: made.id, icon: '' });
+  assert.equal('icon' in await listOf(owner, made.id), false);
+  // reorder
+  await ok(t, 'move_list', { list_id: third.id, position: 'top' });
+  assert.deepEqual(namesOf(await view(owner)), ['Someday', 'Brain dump', 'Shopping']);
+  await ok(t, 'move_list', { list_id: made.id, before_list_id: brain.id });
+  assert.deepEqual(namesOf(await view(owner)), ['Someday', 'Shopping', 'Brain dump']);
+  await ok(t, 'move_list', { list_id: third.id, position: 'bottom' });
+  assert.deepEqual(namesOf(await view(owner)), ['Shopping', 'Brain dump', 'Someday']);
+  assert.match(await refusal(t, 'move_list', { list_id: third.id }), /before_list_id or position/);
+  assert.match(await refusal(t, 'move_list', { list_id: third.id, before_list_id: 'ghost' }), /List not found/);
+  // delete: the list and its tasks go to Recently deleted, and come back
+  await ok(t, 'add_task', { list_id: made.id, text: 'Oat milk' });
+  const gone = await ok(t, 'delete_list', { list_id: made.id });
+  assert.deepEqual(gone.deleted, { id: made.id, name: 'Shopping', tasks: 1 });
+  assert.deepEqual(namesOf(await view(owner)), ['Brain dump', 'Someday']);
+  const bin = (await ok(t, 'list_recently_deleted')).deleted;
+  assert.deepEqual(bin, [{ trash_id: gone.trash_id, kind: 'list', name: 'Shopping', tasks: 1, days_left: 30 }]);
+  assert.deepEqual((await view(owner)).doc.trash.map(e => e.id), [gone.trash_id], 'the phone sees the same bin');
+  const back = (await ok(t, 'restore_deleted', { trash_id: gone.trash_id })).restored;
+  assert.deepEqual([back.kind, back.name, back.color, back.tasks], ['list', 'Shopping', 'teal', 1]);
+  assert.deepEqual((await listOf(owner, back.id)).tasks.map(x => x.text), ['Oat milk']);
+  assert.match(await refusal(t, 'restore_deleted', { trash_id: gone.trash_id }), /Nothing with that trash_id/);
+  // the last list stays; a read-only connection changes nothing
+  const solo = await account('tools-solo');
+  const soloToken = await connectTools(solo);
+  assert.match(await refusal(soloToken, 'delete_list', { list_id: (await firstList(solo)).id }), /only list/);
+  const readOnly = await connectTools(owner, { allowWrite: false });
+  for (const [name, args] of [['create_list', { name: 'Nope' }], ['edit_list', { list_id: brain.id, name: 'Nope' }], ['delete_list', { list_id: third.id }], ['move_list', { list_id: third.id, position: 'top' }]]) {
+    assert.match(await refusal(readOnly, name, args), /reading only/, name);
+  }
+  assert.deepEqual(namesOf(await view(owner)), ['Brain dump', 'Someday', 'Shopping']);
+  assert.equal((await tool(readOnly, 'list_recently_deleted')).isError, false, 'reading the bin is a read');
+});
+
+test('assistant tasks: star pins to the top, move within and across lists, delete and restore, clear done', async () => {
+  const owner = await account('tools-tasks');
+  const t = await connectTools(owner);
+  const home = await firstList(owner);
+  const other = (await ok(t, 'create_list', { name: 'Later' })).created;
+  const add = async (text, listId = home.id) => (await ok(t, 'add_task', { list_id: listId, text, position: 'bottom' })).added.id;
+  const [a, b, c] = [await add('Alpha'), await add('Bravo'), await add('Charlie')];
+  const texts = async (listId = home.id) => (await listOf(owner, listId)).tasks.map(x => x.text);
+  // star: pinned to the top, as the app does; unstarring leaves it there
+  assert.equal((await ok(t, 'star_task', { list_id: home.id, task_id: c })).updated.star, true);
+  assert.deepEqual(await texts(), ['Charlie', 'Alpha', 'Bravo']);
+  assert.equal((await listOf(owner, home.id)).tasks[0].star, true);
+  assert.equal('star' in (await ok(t, 'star_task', { list_id: home.id, task_id: c, starred: false })).updated, false);
+  assert.deepEqual(await texts(), ['Charlie', 'Alpha', 'Bravo']);
+  assert.equal((await ok(t, 'get_list', { list_id: home.id })).tasks.some(x => x.star), false);
+  await ok(t, 'star_task', { list_id: home.id, task_id: b });
+  assert.deepEqual((await ok(t, 'get_list', { list_id: home.id })).tasks.map(x => [x.text, !!x.star]), [['Bravo', true], ['Charlie', false], ['Alpha', false]]);
+  // move within the list
+  await ok(t, 'move_task', { list_id: home.id, task_id: a, before_task_id: b });
+  assert.deepEqual(await texts(), ['Alpha', 'Bravo', 'Charlie']);
+  const moved = (await ok(t, 'move_task', { list_id: home.id, task_id: a, position: 'bottom' })).moved;
+  assert.deepEqual([moved.list_id, moved.position, moved.of], [home.id, 3, 3]);
+  assert.deepEqual(await texts(), ['Bravo', 'Charlie', 'Alpha']);
+  await ok(t, 'move_task', { list_id: home.id, task_id: a, position: 'top' });
+  assert.deepEqual(await texts(), ['Alpha', 'Bravo', 'Charlie']);
+  // and to another list: it lands at the top there, or at the bottom when asked
+  await add('Delta', other.id);
+  await ok(t, 'move_task', { list_id: home.id, task_id: a, to_list_id: other.id });
+  assert.deepEqual([await texts(), await texts(other.id)], [['Bravo', 'Charlie'], ['Alpha', 'Delta']]);
+  await ok(t, 'move_task', { list_id: home.id, task_id: c, to_list_id: other.id, position: 'bottom' });
+  assert.deepEqual([await texts(), await texts(other.id)], [['Bravo'], ['Alpha', 'Delta', 'Charlie']]);
+  assert.match(await refusal(t, 'move_task', { list_id: other.id, task_id: a }), /to_list_id, before_task_id or position/);
+  assert.match(await refusal(t, 'move_task', { list_id: other.id, task_id: a, before_task_id: b }), /not a task on this list/);
+  assert.match(await refusal(t, 'move_task', { list_id: other.id, task_id: a, to_list_id: 'ghost' }), /List not found/);
+  assert.match(await refusal(t, 'move_task', { list_id: other.id, task_id: 'ghost', position: 'top' }), /Task not found/);
+  assert.deepEqual(await texts(other.id), ['Alpha', 'Delta', 'Charlie'], 'refusals moved nothing');
+  // delete goes to Recently deleted and can come back, to the top of its list
+  const deleted = await ok(t, 'delete_task', { list_id: other.id, task_id: c });
+  assert.deepEqual(deleted.deleted, { id: c, text: 'Charlie' });
+  assert.deepEqual(await texts(other.id), ['Alpha', 'Delta']);
+  const bin = (await ok(t, 'list_recently_deleted')).deleted;
+  assert.deepEqual(bin.map(e => [e.trash_id, e.kind, e.text, e.from_list]), [[deleted.trash_id, 'task', 'Charlie', 'Later']]);
+  const back = (await ok(t, 'restore_deleted', { trash_id: deleted.trash_id })).restored;
+  assert.deepEqual([back.kind, back.list_id, back.task.text], ['task', other.id, 'Charlie']);
+  assert.deepEqual(await texts(other.id), ['Charlie', 'Alpha', 'Delta']);
+  assert.match(await refusal(t, 'delete_task', { list_id: other.id, task_id: 'ghost' }), /Task not found/);
+  // clear done: only finished tasks, into Recently deleted
+  await ok(t, 'complete_task', { list_id: other.id, task_id: a });
+  await ok(t, 'complete_task', { list_id: other.id, task_id: c });
+  assert.equal((await ok(t, 'clear_done_tasks', { list_id: other.id })).cleared, 2);
+  assert.deepEqual(await texts(other.id), ['Delta']);
+  assert.deepEqual((await ok(t, 'list_recently_deleted')).deleted.map(e => e.text).sort(), ['Alpha', 'Charlie']);
+  assert.equal((await ok(t, 'clear_done_tasks', { list_id: other.id })).cleared, 0);
+  assert.equal((await view(owner)).doc.stats, undefined, 'no trophies or streak from the assistant');
+});
+
+test('assistant steps: add up to three, tick, untick, reword and remove', async () => {
+  const owner = await account('tools-steps');
+  const t = await connectTools(owner);
+  const list = await firstList(owner);
+  const task = (await ok(t, 'add_task', { list_id: list.id, text: 'Plan the picnic' })).added.id;
+  const ids = [];
+  for (const text of ['Bread', 'Cheese', 'Blanket']) ids.push((await ok(t, 'add_step', { list_id: list.id, task_id: task, text })).step_id);
+  assert.match(await refusal(t, 'add_step', { list_id: list.id, task_id: task, text: 'A fourth' }), /up to 3 steps/);
+  assert.match(await refusal(t, 'add_step', { list_id: list.id, task_id: task, text: 'x'.repeat(201) }), /wrong length/);
+  assert.deepEqual((await ok(t, 'edit_step', { list_id: list.id, task_id: task, step_id: ids[0], done: true })).updated.steps.map(s => s.done), [true, false, false]);
+  await ok(t, 'edit_step', { list_id: list.id, task_id: task, step_id: ids[1], text: 'Two cheeses' });
+  await ok(t, 'edit_step', { list_id: list.id, task_id: task, step_id: ids[0], done: false });
+  await ok(t, 'delete_step', { list_id: list.id, task_id: task, step_id: ids[2] });
+  const steps = (await ok(t, 'get_list', { list_id: list.id })).tasks[0].steps;
+  assert.deepEqual(steps, [{ id: ids[0], text: 'Bread', done: false }, { id: ids[1], text: 'Two cheeses', done: false }]);
+  assert.deepEqual((await listOf(owner, list.id)).tasks[0].steps.map(s => s.text), ['Bread', 'Two cheeses'], 'the phone sees the same steps');
+  assert.match(await refusal(t, 'edit_step', { list_id: list.id, task_id: task, step_id: ids[2], done: true }), /Step not found/);
+  assert.match(await refusal(t, 'delete_step', { list_id: list.id, task_id: task, step_id: ids[2] }), /Step not found/);
+  assert.match(await refusal(t, 'edit_step', { list_id: list.id, task_id: task, step_id: ids[0] }), /done and\/or text/);
+});
+
+test('assistant dates: time, reminder and repeat, kept in step with the reminder index', async () => {
+  const owner = await account('tools-dates');
+  const t = await connectTools(owner);
+  const list = await firstList(owner);
+  const userId = (await running.db.get('SELECT id FROM users WHERE username = ?', 'tools-dates')).id;
+  const reminders = async () => (await running.db.all('SELECT task_id, at FROM reminders WHERE user_id = ? AND sent = 0', userId)).map(r => [r.task_id, r.at]);
+  const stored = async id => (await listOf(owner, list.id)).tasks.find(x => x.id === id).due;
+  const id = (await ok(t, 'add_task', { list_id: list.id, text: 'Call the sample garage' })).added.id;
+  // a time in the owner's zone becomes the right moment, and a time turns the reminder on as the app does
+  const set = (await ok(t, 'edit_task', { list_id: list.id, task_id: id, due_date: '2031-07-01', due_time: '18:30', time_zone: 'Europe/London' })).updated;
+  assert.deepEqual(set.due, { date: '2031-07-01', time: '18:30', remind: true });
+  const at = Date.UTC(2031, 6, 1, 17, 30);
+  assert.deepEqual(await stored(id), { date: '2031-07-01', time: '18:30', at, remind: true });
+  assert.deepEqual(await reminders(), [[id, at]]);
+  // moving only the date keeps the time, reminder and repeat, and the reminder follows
+  await ok(t, 'edit_task', { list_id: list.id, task_id: id, repeat: 'month' });
+  const later = (await ok(t, 'edit_task', { list_id: list.id, task_id: id, due_date: '2031-07-31' })).updated;
+  assert.deepEqual(later.due, { date: '2031-07-31', time: '18:30', remind: true, repeat: 'month' });
+  assert.deepEqual(await stored(id), { date: '2031-07-31', time: '18:30', at: at + 30 * 864e5, remind: true, repeat: 'month', day: 31 });
+  assert.deepEqual(await reminders(), [[id, at + 30 * 864e5]]);
+  // reminder off, then the time removed; the index empties
+  assert.deepEqual((await ok(t, 'edit_task', { list_id: list.id, task_id: id, remind: false })).updated.due, { date: '2031-07-31', time: '18:30', repeat: 'month' });
+  assert.deepEqual(await reminders(), []);
+  await ok(t, 'edit_task', { list_id: list.id, task_id: id, remind: true });
+  assert.equal((await reminders()).length, 1);
+  assert.deepEqual((await ok(t, 'edit_task', { list_id: list.id, task_id: id, due_time: '' })).updated.due, { date: '2031-07-31', repeat: 'month' });
+  assert.deepEqual(await reminders(), []);
+  assert.deepEqual((await ok(t, 'edit_task', { list_id: list.id, task_id: id, repeat: '' })).updated.due, { date: '2031-07-31' });
+  // refusals change nothing
+  assert.match(await refusal(t, 'edit_task', { list_id: list.id, task_id: id, due_time: '09:00' }), /time_zone/);
+  assert.match(await refusal(t, 'edit_task', { list_id: list.id, task_id: id, due_time: '9am', time_zone: 'UTC' }), /HH:MM/);
+  assert.match(await refusal(t, 'edit_task', { list_id: list.id, task_id: id, due_time: '09:00', time_zone: 'Mars/Olympus' }), /IANA/);
+  assert.match(await refusal(t, 'edit_task', { list_id: list.id, task_id: id, remind: true }), /needs a time/);
+  assert.match(await refusal(t, 'edit_task', { list_id: list.id, task_id: id, repeat: 'yearly' }), /repeat must be one of/);
+  assert.match(await refusal(t, 'edit_task', { list_id: list.id, task_id: id, due_date: '2031-02-30' }), /real date/);
+  assert.match(await refusal(t, 'edit_task', { list_id: list.id, task_id: id, due_date: '', repeat: 'day' }), /leave out/);
+  const undated = (await ok(t, 'add_task', { list_id: list.id, text: 'No date yet' })).added.id;
+  assert.match(await refusal(t, 'edit_task', { list_id: list.id, task_id: undated, repeat: 'week' }), /no due date yet/);
+  assert.deepEqual(await stored(id), { date: '2031-07-31' });
+  // add_task takes the same fields; an empty due_date removes everything
+  const weekday = (await ok(t, 'add_task', { list_id: list.id, text: 'Stand-up notes', due_date: '2031-07-04', due_time: '09:15', time_zone: 'America/New_York', remind: false, repeat: 'weekday' })).added;
+  assert.deepEqual(weekday.due, { date: '2031-07-04', time: '09:15', repeat: 'weekday' });
+  assert.equal((await stored(weekday.id)).at, Date.UTC(2031, 6, 4, 13, 15));
+  assert.deepEqual((await ok(t, 'get_list', { list_id: list.id })).tasks.find(x => x.id === weekday.id).due, { date: '2031-07-04', time: '09:15', repeat: 'weekday' });
+  assert.equal('due' in (await ok(t, 'edit_task', { list_id: list.id, task_id: weekday.id, due_date: '' })).updated, false);
+  // completing the repeating task through the assistant moves its reminder on
+  await ok(t, 'edit_task', { list_id: list.id, task_id: id, due_time: '07:00', time_zone: 'UTC', repeat: 'week' });
+  await ok(t, 'complete_task', { list_id: list.id, task_id: id });
+  assert.deepEqual(await reminders(), [[id, Date.UTC(2031, 7, 7, 7, 0)]]);
+});
+
+test('assistant and sharing: a guest\'s assistant cannot rename, delete or change a list shared with them; a shared list is not deleted from here', async () => {
+  const owner = await account('tools-share-owner');
+  const shared = randomUUID(), pending = randomUUID(), taskId = randomUUID();
+  await owner.json('POST', '/api/ops', { ops: [op({ type: 'add_list', id: shared, name: 'Shared chores', color: 'sky' }), op({ type: 'add_list', id: pending, name: 'Invited only', color: 'rose' }),
+    op({ type: 'add_item', listId: shared, id: taskId, text: 'Bins out' })] });
+  const { code } = (await owner.json('POST', '/api/shares', { listId: shared })).body;
+  await owner.json('POST', '/api/shares', { listId: pending });
+  const guest = new Browser();
+  assert.equal((await guest.json('POST', '/api/signup', { username: 'tools-share-guest', password: 'correct horse battery', inviteCode: code })).status, 201);
+  const guestOwn = (await view(guest)).doc.lists[0];
+  const g = await connectTools(guest);
+  for (const [name, args] of [
+    ['edit_list', { list_id: shared, name: 'Mine now' }], ['edit_list', { list_id: shared, color: 'rose' }], ['delete_list', { list_id: shared }], ['move_list', { list_id: shared, position: 'top' }],
+    ['get_list', { list_id: shared }], ['add_task', { list_id: shared, text: 'from the guest assistant' }], ['delete_task', { list_id: shared, task_id: taskId }],
+    ['star_task', { list_id: shared, task_id: taskId }], ['clear_done_tasks', { list_id: shared }], ['add_step', { list_id: shared, task_id: taskId, text: 'x' }],
+    ['move_task', { list_id: shared, task_id: taskId, to_list_id: guestOwn.id }],
+  ]) assert.match(await refusal(g, name, args), /shared with the owner by someone else/, name);
+  const intoShared = (await ok(g, 'add_task', { list_id: guestOwn.id, text: 'Guest private task' })).added.id;
+  assert.match(await refusal(g, 'move_task', { list_id: guestOwn.id, task_id: intoShared, to_list_id: shared }), /shared with the owner by someone else/);
+  let real = await listOf(owner, shared);
+  assert.deepEqual([real.name, real.color, real.tasks.map(x => x.text)], ['Shared chores', 'sky', ['Bins out']]);
+  assert.deepEqual(namesOf(await view(guest)), ['Brain dump', 'Shared chores'], 'the guest still has the shared list');
+  // the owner's assistant may rename it (the guest sees that) but not delete it while it is shared or invited
+  const o = await connectTools(owner);
+  await ok(o, 'edit_list', { list_id: shared, name: 'House chores' });
+  assert.deepEqual(namesOf(await view(guest)), ['Brain dump', 'House chores']);
+  assert.match(await refusal(o, 'delete_list', { list_id: shared }), /stop sharing/);
+  assert.match(await refusal(o, 'delete_list', { list_id: pending }), /open invitation/);
+  assert.deepEqual(namesOf(await view(owner)), ['Brain dump', 'House chores', 'Invited only']);
+  assert.ok((await running.db.get('SELECT member_id FROM shares WHERE list_id = ?', shared)).member_id, 'sharing is untouched');
+  // once sharing ends, it can go
+  await owner.json('DELETE', '/api/shares/' + shared);
+  assert.equal((await ok(o, 'delete_list', { list_id: shared })).deleted.name, 'House chores');
 });

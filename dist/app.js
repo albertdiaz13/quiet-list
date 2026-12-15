@@ -85,6 +85,7 @@ let view = 'list';
 let doneOpen = !!prefs.doneOpen;
 let editingId = null;
 let enteringId = null;
+let renaming = null;        // { listId, input, where: 'title' | 'tile' } while a list's name is being typed in place
 let gesture = null;          // 'swipe' | 'drag' | 'pull' while a touch gesture owns the screen
 let undoSnapshot = null;
 let toastTimer = 0;
@@ -451,7 +452,7 @@ function renderList() {
   if (editingId && !openTasks.some(t => t.id === editingId)) editingId = null;
   if (expandedId && !openTasks.some(t => t.id === expandedId)) expandedId = null;
 
-  $('title').textContent = list.name;
+  if (renaming?.where !== 'title') $('title').textContent = list.name;
   $('title').dataset.icon = list.icon ?? '';
   $('title').classList.toggle('has-icon', !!list.icon);
   fillMeta($('count'), list, countText(list));
@@ -547,6 +548,7 @@ function renderHome() {
   renderPulse();
   // The room's slow drifting light takes its colours from the first few lists.
   state.lists.slice(0, 3).forEach((list, i) => home.style.setProperty('--a' + (i + 1), hueOf(list)));
+  if (renaming?.where === 'tile' && listsEl.contains(renaming.input)) return;      // leave the field being typed in alone
   listsEl.replaceChildren(...state.lists.map(list => {
     const li = el('li', 'tile-row hue');
     li.dataset.id = list.id;
@@ -554,7 +556,11 @@ function renderHome() {
     li.style.setProperty('--i', String(state.lists.indexOf(list)));
     if (list.id === activeId) li.setAttribute('aria-current', 'true');
     const left = el('span', 'reveal left'); left.append(icon('i-plus'));
-    const right = el('span', 'reveal right'); right.append(icon('i-trash'));
+    const right = el('span', 'reveal right');
+    const binIcon = icon('i-trash'); binIcon.classList.add('for-delete');
+    const sweepIcon = icon('i-sweep'); sweepIcon.classList.add('for-sweep');
+    right.append(sweepIcon, binIcon);
+    if (list.tasks.some(t => t.done)) li.setAttribute('data-can-sweep', '');
     const tile = el('div', 'tile');
     const open = el('button', 'tile-open'); open.type = 'button'; open.dataset.fk = 'l:' + list.id;
     const meta = el('span', 'tile-count'); fillMeta(meta, list, summary(list));
@@ -1023,7 +1029,7 @@ const inEdgeStrip = (x, width = listPane.offsetWidth) => {
   return (x >= 24 && x < strip) || (x <= width - 24 && x > width - strip);
 };
 const STEPS_AT = 40;              // px to the left where letting go opens a task's steps; further on, it deletes as before
-function watchItems(container, { scrollBox, itemSelector, onDrop, swipe, onSteps = null, cardSelector = '.card', fling = true, edges = false }) {
+function watchItems(container, { scrollBox, itemSelector, onDrop, swipe, onSteps = null, cardSelector = '.card', fling = true, edges = false, holdSkip = null, sweep = null }) {
   container.addEventListener('pointerdown', event => {
     if (event.button || gesture) return;
     const li = event.target.closest(itemSelector);
@@ -1059,8 +1065,8 @@ function watchItems(container, { scrollBox, itemSelector, onDrop, swipe, onSteps
       clearTimeout(hold);
       removeEventListener('pointermove', move); removeEventListener('pointerup', up); removeEventListener('pointercancel', cancel);
     };
-    // Press and hold with a finger or pen lifts the row for reordering.
-    const hold = event.pointerType !== 'mouse' && !isDone ? setTimeout(() => {
+    // Press and hold with a finger or pen lifts the row for reordering (holding a list's name renames it instead).
+    const hold = event.pointerType !== 'mouse' && !isDone && !(holdSkip && event.target.closest(holdSkip)) ? setTimeout(() => {
       if (mode || gesture) return;
       detach();
       startDrag(li, { pointerId: event.pointerId, clientY: lastY }, { scrollBox, onDrop });
@@ -1083,7 +1089,12 @@ function watchItems(container, { scrollBox, itemSelector, onDrop, swipe, onSteps
       ev.preventDefault();
       li.dataset.swipe = dx > 0 ? 'complete' : 'delete';
       card.style.transform = `translateX(${dx}px)`;
-      const now = Math.abs(dx) > Math.min(96, li.offsetWidth * 0.3);
+      const tiered = !!sweep && dx < 0 && li.hasAttribute('data-can-sweep');
+      const now = Math.abs(dx) > (tiered ? Math.min(240, li.offsetWidth * 0.62) : Math.min(96, li.offsetWidth * 0.3));
+      if (tiered || li.dataset.zone === 'sweep') {
+        const inSweep = tiered && dx <= -Math.min(96, li.offsetWidth * 0.3) && !now;
+        if (inSweep !== (li.dataset.zone === 'sweep')) { if (inSweep) { li.dataset.zone = 'sweep'; buzz(5); sound.play('tick'); } else delete li.dataset.zone; }
+      }
       if (now !== armed) { armed = now; li.toggleAttribute('data-armed', armed); if (armed) { buzz(6); sound.play('tick'); } }
       if (canStep) {
         const inZone = dx <= -STEPS_AT && !armed;
@@ -1105,7 +1116,9 @@ function watchItems(container, { scrollBox, itemSelector, onDrop, swipe, onSteps
       suppressClick(li);
       if (!armed) {
         const openSteps = canStep && dx <= -STEPS_AT && ev.type === 'pointerup';
+        const sweepNow = li.dataset.zone === 'sweep' && ev.type === 'pointerup';
         if (openSteps) { delete li.dataset.swipe; onSteps(li, dx); } else settle();
+        if (sweepNow) sweep(li);
         return;
       }
       const action = dx > 0 ? 'complete' : 'delete';
@@ -1140,6 +1153,8 @@ watchItems(listsEl, {
   itemSelector: '.tile-row',
   cardSelector: '.tile',
   fling: false,
+  holdSkip: '.tile-name',
+  sweep: li => sweepDone(li.dataset.id, { tile: true }),
   onDrop: (listId, beforeId) => { act({ type: 'move_list', listId, beforeId }); render(); },
   // Right: add to this list without opening it. Left: delete the whole list, after asking.
   swipe: (li, action) => { if (action === 'delete') askDeleteList(li.dataset.id); else openQuickAdd(li.dataset.id); },
@@ -1592,11 +1607,77 @@ content.addEventListener('focusout', event => {
 });
 
 $('done-toggle').addEventListener('click', () => { doneOpen = !doneOpen; sound.play('tick'); savePrefs(); render({ flip: false }); });
-$('clear-done').addEventListener('click', () => {
-  const list = current();
-  const count = list.tasks.filter(t => t.done).length;
-  if (act({ type: 'clear_done', listId: list.id }, { toast: `Cleared ${count} done`, undo: true })) { sound.play('delete'); render(); thought.focus({ preventScroll: true }); }
-});
+$('clear-done').addEventListener('click', () => { if (sweepDone(current().id)) thought.focus({ preventScroll: true }); });
+
+// Clearing a list's done tasks away. On your own lists each sweep that removes something counts
+// toward Trophies, the same tally as finishing a whole list (a list already counted is not counted twice).
+function sweepDone(listId, { tile = null } = {}) {
+  const list = state.lists.find(l => l.id === listId);
+  const count = list?.tasks.filter(t => t.done).length ?? 0;
+  if (!count) return false;
+  const before = clearedOf(state);
+  const ops = [{ type: 'clear_done', listId }];
+  if (!isGuest(list)) ops.unshift({ type: 'award_sweep', listId });
+  if (!act(ops, { toast: `Cleared ${plural(count, 'done task')}`, undo: true })) return false;
+  const total = clearedOf(state);
+  sound.play('sweep'); buzz([8, 50, 12]);
+  render({ flip: true });
+  if (tile) {
+    const fresh = listsEl.querySelector(`.tile-row[data-id="${CSS.escape(listId)}"] .tile`);
+    fresh?.classList.add('swept'); setTimeout(() => fresh?.classList.remove('swept'), 1000);
+  }
+  runFinale('sweep', hueOf(list));
+  document.dispatchEvent(new CustomEvent('quiet:sweep', { detail: { listId, count, counted: total > before, total } }));
+  if (total > before) announceReward(total, `Swept ${plural(count, 'done task')}`);
+  return true;
+}
+
+/* ---------- touch: at the bottom of a list, pull up to clear its done tasks ---------- */
+const PUSH_AT = 64;
+function watchPush() {
+  let push = null;
+  const hint = $('push'), label = $('push-text');
+  const atBottom = () => scroller.scrollTop + scroller.clientHeight >= scroller.scrollHeight - 2;
+  const words = armed => { const n = current().tasks.filter(t => t.done).length; return `${armed ? 'Release' : 'Pull up'} to clear ${n} done`; };
+  scroller.addEventListener('touchstart', event => {
+    push = event.touches.length === 1 && atBottom() && !editingId && !draft && !renaming && !gesture && current().tasks.some(t => t.done)
+      ? { x: event.touches[0].clientX, y: event.touches[0].clientY, active: false, distance: 0, armed: false } : null;
+  }, { passive: true });
+  scroller.addEventListener('touchmove', event => {
+    if (!push || (gesture && gesture !== 'push')) return;
+    if (event.touches.length !== 1) { if (push.active) end({ type: 'touchcancel' }); else push = null; return; }
+    const dx = event.touches[0].clientX - push.x, dy = push.y - event.touches[0].clientY;
+    if (!push.active) {
+      if (dy > 10 && dy > Math.abs(dx) * 1.5 && atBottom()) { push.active = true; gesture = 'push'; content.classList.remove('settle'); label.textContent = words(false); }
+      else if (dy < -4 || Math.abs(dx) > 12) { push = null; return; }
+      else return;
+    }
+    if (event.cancelable) event.preventDefault();
+    push.distance = Math.max(0, (dy - 10) * 0.55);
+    content.style.transform = `translateY(${-push.distance}px)`;
+    hint.style.opacity = String(Math.min(1, push.distance / PUSH_AT));
+    const armed = push.distance >= PUSH_AT;
+    if (armed !== push.armed) {
+      push.armed = armed;
+      hint.classList.toggle('armed', armed);
+      label.textContent = words(armed);
+      if (armed) { buzz(8); sound.play('tick'); announce(words(true) + '.'); }
+    }
+  }, { passive: false });
+  const end = event => {
+    if (!push?.active) { push = null; return; }
+    const go = event.type === 'touchend' && push.armed;
+    push = null; gesture = null;
+    content.classList.add('settle');
+    content.style.transform = '';
+    hint.style.opacity = '0';
+    hint.classList.remove('armed');
+    if (go) { suppressClick(scroller); sweepDone(current().id); }
+  };
+  scroller.addEventListener('touchend', end);
+  scroller.addEventListener('touchcancel', end);
+}
+watchPush();
 $('back').addEventListener('click', () => { if (document.activeElement?.matches?.('input, textarea')) document.activeElement.blur(); sound.play('back'); showHome({ fold: true }); });
 $('back').addEventListener('mousedown', event => event.preventDefault());   // keeps the keyboard from bouncing before the pane leaves
 $('pager').addEventListener('click', event => {
@@ -1890,6 +1971,103 @@ $('home-scroll').addEventListener('click', event => {
   if (!last || event.clientY > last.bottom) openListDialog('new');
 });
 $('list-more').addEventListener('click', () => openListDialog('edit'));
+
+/* ---------- rename a list in place: hold its title (or its name on the Lists screen) ---------- */
+const canRename = list => !!list && !isGuest(list);
+function startRename(listId, where) {
+  const list = state.lists.find(l => l.id === listId);
+  if (!canRename(list) || renaming) return;
+  if (editingId) finishEdit({ refocus: false });
+  if (draft) cancelDraft();
+  const input = el('input', 'rename-field');
+  input.type = 'text'; input.maxLength = 80; input.value = list.name; input.spellcheck = false;
+  input.setAttribute('autocapitalize', 'sentences'); input.setAttribute('enterkeyhint', 'done'); input.setAttribute('autocomplete', 'off');
+  input.setAttribute('aria-label', `Rename list: ${list.name}`);
+  renaming = { listId, input, where };
+  placeRename();
+  buzz(12); sound.play('lift');
+  input.focus({ preventScroll: true });
+  input.select();
+  announce('Renaming. Type a new name, then press Done.');
+  input.addEventListener('keydown', event => {
+    if (event.key === 'Enter') { event.preventDefault(); endRename(true); }
+    else if (event.key === 'Escape') { event.preventDefault(); event.stopPropagation(); endRename(false); }
+  });
+  input.addEventListener('blur', () => setTimeout(() => { if (renaming?.input === input) endRename(true); }, 0));
+}
+// Puts the field where the name was (again after any redraw, keeping the same field so the caret stays).
+function placeRename() {
+  if (!renaming) return;
+  const { listId, input, where } = renaming;
+  if (where === 'title') {
+    if (current().id !== listId) { endRename(false); return; }
+    const title = $('title');
+    title.classList.add('renaming');
+    if (input.parentNode !== title) title.replaceChildren(input);
+    return;
+  }
+  const tile = listsEl.querySelector(`.tile-row[data-id="${CSS.escape(listId)}"] .tile`);
+  if (!tile) { renaming = null; return; }
+  const name = tile.querySelector('.tile-name');
+  tile.classList.add('renaming');
+  input.style.setProperty('--top', name.offsetTop + 'px');
+  input.style.setProperty('--left', name.offsetLeft + 'px');
+  if (input.parentNode !== tile) tile.append(input);
+}
+function endRename(save) {
+  if (!renaming) return;
+  const { listId, input, where } = renaming;
+  renaming = null;
+  const list = state.lists.find(l => l.id === listId);
+  const name = input.value.trim();
+  const node = where === 'title' ? $('title') : input.closest('.tile');
+  node?.classList.remove('renaming');
+  input.remove();
+  let changed = false;
+  if (save && list && name && name !== list.name) changed = !!act({ type: 'update_list', listId, name }, { toast: `Renamed to “${name}”`, undo: true });
+  render({ flip: false });
+  if (changed) {
+    sound.play('add'); buzz(8);
+    const landed = where === 'title' ? $('title') : listsEl.querySelector(`.tile-row[data-id="${CSS.escape(listId)}"] .tile-name`);
+    landed?.classList.add('renamed');
+    setTimeout(() => landed?.classList.remove('renamed'), 700);
+  }
+  if (where === 'title') $('title').focus({ preventScroll: true });
+  else listsEl.querySelector(`.tile-row[data-id="${CSS.escape(listId)}"] .tile-open`)?.focus({ preventScroll: true });
+}
+// Press and hold: a finger or pen held still on the name. A mouse uses a double click instead.
+function watchHold(node, { selector, run, ms = 460 }) {
+  node.addEventListener('pointerdown', event => {
+    if (event.button || event.pointerType === 'mouse' || gesture || renaming) return;
+    const target = event.target.closest(selector);
+    if (!target) return;
+    const x0 = event.clientX, y0 = event.clientY;
+    target.classList.add('holding');
+    const stop = () => { clearTimeout(timer); target.classList.remove('holding'); removeEventListener('pointermove', move); removeEventListener('pointerup', stop); removeEventListener('pointercancel', stop); };
+    const move = ev => { if (ev.pointerId === event.pointerId && Math.hypot(ev.clientX - x0, ev.clientY - y0) > 8) stop(); };
+    const timer = setTimeout(() => { stop(); if (gesture) return; suppressClick(node); run(target, event); }, ms);
+    addEventListener('pointermove', move); addEventListener('pointerup', stop); addEventListener('pointercancel', stop);
+  });
+  node.addEventListener('dblclick', event => { const target = event.target.closest(selector); if (target && !renaming) { event.preventDefault(); run(target, event); } });
+  node.addEventListener('contextmenu', event => { if (event.target.closest(selector)) event.preventDefault(); });
+}
+watchHold($('list-bar'), { selector: '#title', run: () => startRename(current().id, 'title') });
+watchHold(listsEl, { selector: '.tile-name', run: target => startRename(target.closest('.tile-row').dataset.id, 'tile') });
+$('title').addEventListener('keydown', event => { if (event.target === $('title') && (event.key === 'F2' || event.key === 'Enter')) { event.preventDefault(); startRename(current().id, 'title'); } });
+
+/* ---------- tap the empty space under the last task to add one at the end ---------- */
+let busyAtPress = false;
+scroller.addEventListener('pointerdown', () => { busyAtPress = !!(editingId || draft || renaming || document.activeElement?.matches?.('input, textarea')); }, true);
+scroller.addEventListener('click', event => {
+  if (gesture || busyAtPress) return;
+  const blank = [scroller, content, openEl, $('done-wrap'), $('tail'), $('empty')].includes(event.target)
+    || (event.target.closest('#tail, #empty') && !event.target.closest('button, a, input'));
+  if (!blank) return;
+  const below = [...openEl.querySelectorAll(':scope > .row')].at(-1)?.getBoundingClientRect().bottom ?? $('capture').getBoundingClientRect().bottom;
+  if (event.clientY <= below) return;
+  sound.play('spread');
+  startDraft(null);
+});
 $('list-cancel').addEventListener('click', () => listDialog.close());
 $('list-cancel-x').addEventListener('click', () => listDialog.close());
 $('list-form').addEventListener('submit', event => {
@@ -2113,7 +2291,7 @@ async function loadConnections() {
     const items = result.data.connections.map(connection => {
       const li = el('li');
       const label = el('span', '', connection.name);
-      label.append(el('small', '', `${connection.canWrite ? 'Can read, add, edit and complete' : 'Can read only'} · returns to ${connection.site}`));
+      label.append(el('small', '', `${connection.canWrite ? 'Can read and change your lists' : 'Can read only'} · returns to ${connection.site}`));
       const remove = el('button', 'quiet-btn', 'Disconnect'); remove.type = 'button';
       remove.setAttribute('aria-label', `Disconnect ${connection.name}`);
       remove.addEventListener('click', async () => {
@@ -2594,16 +2772,18 @@ trashDialog.addEventListener('close', () => { $('open-trash').textContent = `Rec
 
 /* ---------- rewards: trophies and finales for clearing whole lists ---------- */
 const TROPHIES = [[1, 'First Sweep'], [5, 'High Five'], [10, 'Clear Head'], [25, 'Quiet Mind'], [50, 'Golden Hush'], [100, 'Hundred Hushes']];
-const FINALES = [['confetti', 'Confetti', 0], ['fireworks', 'Fireworks', 3], ['gems', 'Gem shower', 10], ['aurora', 'Aurora wave', 25]];
+const FINALES = [['confetti', 'Confetti', 0], ['fireworks', 'Fireworks', 3], ['balloons', 'Balloons', 5], ['petals', 'Petal storm', 10],
+  ['poppers', 'Party poppers', 15], ['stars', 'Shooting stars', 25], ['supernova', 'Supernova', 50]];
 const finaleChoice = () => {
   const mine = FINALES.find(([id, , at]) => id === prefs.finale && clearedOf(state) >= at);
   return mine ? mine[0] : 'confetti';
 };
 let bannerTimer = 0;
-function showBanner(title, text) {
+function showBanner(title, text, { trophy = false } = {}) {
   $('banner-title').textContent = title;
   $('banner-text').textContent = text;
   const banner = $('banner');
+  banner.classList.toggle('trophy', trophy);
   banner.hidden = true; void banner.offsetWidth; banner.hidden = false;
   clearTimeout(bannerTimer);
   bannerTimer = setTimeout(() => { banner.hidden = true; }, 4200);
@@ -2612,36 +2792,37 @@ function showBanner(title, text) {
 function celebrate(list, reward) {
   cheer();
   runFinale(finaleChoice(), hueOf(list));
-  if (!reward?.counted) return;
-  const total = reward.total;
+  if (reward?.counted) announceReward(reward.total, `“${list.name}” cleared`);
+}
+// A new trophy or finale gets its own moment; otherwise a quiet line about the next one.
+function announceReward(total, title) {
   const trophy = TROPHIES.find(([at]) => at === total);
   const unlocked = FINALES.find(([, , at]) => at === total && at > 0);
   const next = TROPHIES.find(([at]) => at > total);
-  if (trophy) { sound.play('trophy'); showBanner(`Trophy: ${trophy[1]}`, `${plural(total, 'list')} cleared${unlocked ? `. New finale unlocked: ${unlocked[1]}` : ''}`); }
-  else if (unlocked) { sound.play('trophy'); showBanner(`New finale: ${unlocked[1]}`, 'Choose it under Trophies.'); }
-  else showBanner(`“${list.name}” cleared`, next ? `${plural(total, 'list')} so far. ${next[0] - total} more for ${next[1]}.` : `${plural(total, 'list')} so far.`);
+  if (trophy) { sound.play('trophy'); showBanner(`Trophy: ${trophy[1]}`, `${plural(total, 'clear')}${unlocked ? `. New finale unlocked: ${unlocked[1]}` : ''}`, { trophy: true }); }
+  else if (unlocked) { sound.play('trophy'); showBanner(`New finale: ${unlocked[1]}`, 'Choose it under Trophies.', { trophy: true }); }
+  else showBanner(title, next ? `${plural(total, 'clear')} so far. ${next[0] - total} more for ${next[1]}.` : `${plural(total, 'clear')} so far.`);
 }
 const trophyDialog = $('trophy-dialog');
 function renderTrophies() {
   const total = clearedOf(state);
   $('tally-count').textContent = String(total);
-  $('tally-text').textContent = total === 1 ? 'list cleared' : 'lists cleared';
+  $('tally-text').textContent = total === 1 ? 'clear' : 'clears';
   const next = TROPHIES.find(([at]) => at > total);
   $('tally-next').textContent = next
-    ? `Finish every task on a list to clear it. ${next[0] - total} more for ${next[1]}.`
+    ? `Finish a list, or clear its done tasks, to earn a clear. ${next[0] - total} more for ${next[1]}.`
     : 'Every trophy earned. Still counting.';
   const lockTag = () => { const tag = el('span', 'lock-tag'); tag.append(icon('i-lock'), el('span', '', 'Locked')); return tag; };
-  const previewButton = (kind, id, name) => {
-    const button = el('button', 'preview-btn', 'Preview'); button.type = 'button';
-    button.dataset.kind = kind; button.dataset.id = String(id);
-    button.setAttribute('aria-label', `Preview, still locked: ${name}`);
-    return button;
-  };
-  $('trophy-grid').replaceChildren(...TROPHIES.map(([at, name]) => {
+  $('trophy-grid').replaceChildren(...TROPHIES.map(([at, name], i) => {
     const earned = total >= at;
     const li = el('li', 'trophy' + (earned ? ' earned' : ' locked'));
-    li.append(icon('i-trophy'), el('b', '', name), el('small', '', earned ? `Earned at ${at}` : `At ${plural(at, 'cleared list')}`));
-    if (!earned) li.append(lockTag(), previewButton('trophy', at, name));
+    li.style.setProperty('--i', String(i));
+    const badge = el('span', 'trophy-badge'); badge.append(icon('i-trophy'));
+    li.append(badge, el('b', '', name), el('small', '', earned ? `Earned at ${at}` : `At ${plural(at, 'clear')}`));
+    if (!earned) {
+      const meter = el('span', 'trophy-meter'); meter.style.setProperty('--p', String(Math.round(100 * total / at)));
+      li.append(lockTag(), meter);
+    }
     return li;
   }));
   const chosen = finaleChoice();
@@ -2653,39 +2834,32 @@ function renderTrophies() {
     radio.checked = id === chosen; radio.disabled = !open;
     const text = el('span', '', name + (open ? '' : ' '));
     if (!open) text.append(lockTag());
-    text.append(el('small', '', open ? (at ? `Unlocked at ${at}` : 'Yours from the start') : `Unlocks at ${plural(at, 'cleared list')}`));
+    text.append(el('small', '', open ? (at ? `Unlocked at ${at}` : 'Yours from the start') : `Unlocks at ${plural(at, 'clear')}`));
     label.append(radio, text);
-    row.append(label);
-    if (!open) row.append(previewButton('finale', id, name));
+    const play = el('button', 'preview-btn'); play.type = 'button'; play.dataset.id = id;
+    play.append(icon('i-play'), el('span', '', 'Preview'));
+    play.setAttribute('aria-label', `Preview ${name}${open ? '' : ', still locked'}`);
+    row.append(label, play);
     return row;
   }));
 }
-// A look at a reward that is still locked. Nothing is unlocked, chosen or counted by previewing.
-function previewReward(kind, id) {
+// Plays a finale in the Trophies sheet. Nothing is unlocked, chosen or counted by previewing.
+function previewReward(id) {
   const total = clearedOf(state);
+  const [finale, name, at] = FINALES.find(([key]) => key === id);
+  const open = total >= at;
+  $('reward-preview-title').textContent = `Preview: ${name}`;
+  $('reward-preview-text').textContent = (open ? (finale === finaleChoice() ? 'Your finale.' : 'Unlocked: choose it above to make it yours.') : `Locked. Unlocks at ${plural(at, 'clear')}, ${at - total} to go.`)
+    + (calm.matches ? ' Reduce Motion is on, so the animation is not played.' : '');
+  sound.play('clear');
+  runFinale(finale, hueOf(current()), $('trophy-canvas'));
   const strip = $('reward-preview');
-  let title = '', text = '';
-  if (kind === 'trophy') {
-    const [at, name] = TROPHIES.find(([n]) => String(n) === id);
-    title = `Preview: ${name}`;
-    text = `Locked. Yours at ${plural(at, 'cleared list')}, ${at - total} to go. This is how it will be announced.`;
-    sound.play('trophy');
-  } else {
-    const [finale, name, at] = FINALES.find(([key]) => key === id);
-    title = `Preview: ${name}`;
-    text = `Locked. Unlocks at ${plural(at, 'cleared list')}, ${at - total} to go. Your finale is still ${FINALES.find(([key]) => key === finaleChoice())[1]}.`
-      + (calm.matches ? ' Reduce Motion is on, so the animation is not played.' : '');
-    sound.play('clear');
-    runFinale(finale, hueOf(current()), $('trophy-canvas'));
-  }
-  $('reward-preview-title').textContent = title;
-  $('reward-preview-text').textContent = text;
   strip.hidden = true; void strip.offsetWidth; strip.hidden = false;
   strip.scrollIntoView({ block: 'nearest' });
 }
 trophyDialog.addEventListener('click', event => {
   const button = event.target.closest('.preview-btn');
-  if (button) previewReward(button.dataset.kind, button.dataset.id);
+  if (button) previewReward(button.dataset.id);
 });
 $('open-trophies').addEventListener('click', () => { $('reward-preview').hidden = true; renderTrophies(); openSheet(trophyDialog); });
 $('finale-choice').addEventListener('change', event => {
@@ -2707,8 +2881,11 @@ function runFinale(kind, hue, canvas = $('finale')) {
   const ctx = canvas.getContext('2d');
   ctx.setTransform(scale, 0, 0, scale, 0, 0);
   const rand = (a, b) => a + Math.random() * (b - a);
-  const tint = (shift, light = 62) => `hsl(${(hue + shift + 360) % 360} 92% ${light}%)`;
+  const pick = list => list[Math.floor(Math.random() * list.length)];
+  const tint = (shift, light = 62, sat = 92) => `hsl(${(hue + shift + 360) % 360} ${sat}% ${light}%)`;
+  const GOLD = ['hsl(46 96% 66%)', 'hsl(40 100% 74%)', 'hsl(50 100% 86%)'];
   const bits = [];
+  let length = 2300;
   const burst = (x, y, count, speed, delay = 0) => { for (let i = 0; i < count; i++) { const angle = rand(0, Math.PI * 2), v = rand(speed * 0.4, speed); bits.push({ x, y, vx: Math.cos(angle) * v, vy: Math.sin(angle) * v, g: 0.06, size: rand(2, 4), color: tint(rand(-40, 60), rand(58, 78)), life: rand(0.7, 1.1), delay, shape: 'dot', trail: true }); } };
   if (kind === 'focus') {                 // three rings open from the middle, one per task, then a ring of light flies outward
     const cx = width / 2, cy = height * 0.4, reach = Math.hypot(width, height) * 0.62;
@@ -2716,10 +2893,57 @@ function runFinale(kind, hue, canvas = $('finale')) {
     for (let i = 0; i < 48; i++) { const angle = (i / 48) * Math.PI * 2, v = rand(5.5, 8.5); bits.push({ x: cx, y: cy, vx: Math.cos(angle) * v, vy: Math.sin(angle) * v, g: 0.02, size: rand(2, 3.6), color: i % 3 ? tint(rand(-30, 30), rand(66, 82)) : 'hsl(46 95% 74%)', life: rand(0.9, 1.4), delay: 0.42, shape: 'dot', trail: true }); }
   }
   else if (kind === 'fireworks') { burst(width * 0.3, height * 0.32, 46, 6); burst(width * 0.72, height * 0.24, 46, 6, 0.28); burst(width * 0.5, height * 0.45, 60, 7, 0.56); }
-  else if (kind === 'gems') { for (let i = 0; i < 44; i++) bits.push({ x: rand(0, width), y: rand(-height * 0.5, -10), vx: rand(-0.5, 0.5), vy: rand(3, 6.5), g: 0.05, size: rand(8, 15), color: i % 4 ? tint(rand(-25, 25), rand(60, 76)) : 'hsl(46 95% 68%)', life: 1.6, delay: rand(0, 0.5), shape: 'gem', spin: rand(-0.1, 0.1), turn: rand(0, 6) }); }
-  else if (kind === 'aurora') { for (let i = 0; i < 4; i++) bits.push({ shape: 'wave', band: i, life: 1.5, delay: i * 0.12, color: `hsl(${[150, 175, 280, (hue + 360) % 360][i]} 85% 62%)` }); for (let i = 0; i < 36; i++) bits.push({ x: rand(0, width), y: rand(0, height * 0.7), vx: 0, vy: -0.15, g: 0, size: rand(1, 2.6), color: 'hsl(60 100% 92%)', life: rand(0.8, 1.5), delay: rand(0, 0.7), shape: 'dot' }); }
+  else if (kind === 'sweep') {            // a band of glitter brushes across, left to right, behind the swept list
+    length = 1300;
+    const y = height * 0.42;
+    for (let i = 0; i < 46; i++) { const t = i / 46; bits.push({ shape: 'sparkle', x: t * width + rand(-12, 12), y: y + rand(-70, 70), vx: rand(0.6, 1.6), vy: rand(-1.4, -0.3), g: 0.01, size: rand(3, 7.5), color: i % 3 ? GOLD[i % 3] : tint(rand(-20, 20), 80), life: rand(0.55, 0.85), delay: t * 0.38, spin: rand(-0.08, 0.08), turn: rand(0, 1) }); }
+  }
+  else if (kind === 'balloons') {        // glossy balloons float up on wobbling strings; the high ones pop into confetti
+    length = 3200;
+    const colours = ['hsl(352 90% 60%)', 'hsl(330 90% 70%)', 'hsl(205 92% 62%)', 'hsl(160 75% 52%)', 'hsl(270 85% 68%)', 'hsl(18 95% 62%)', GOLD[0], tint(0, 64, 90)];
+    for (let i = 0; i < 15; i++) {
+      const size = rand(22, 34), x = rand(size, width - size), pops = i % 3 === 0;
+      bits.push({ shape: 'balloon', x, y: height + size * 2 + rand(0, 140), vx: 0, vy: -rand(3.4, 5.2), g: 0, size, color: pick(colours), life: pops ? rand(1.3, 1.7) : 3.1, delay: rand(0, 0.7), sway: rand(0, 6), pops });
+    }
+  }
+  else if (kind === 'petals') {          // a gust of petals tumbling across the screen
+    length = 3300;
+    const colours = [tint(0, 84, 80), tint(-25, 88, 75), 'hsl(340 82% 88%)', 'hsl(350 90% 80%)', 'hsl(10 95% 86%)', 'hsl(50 100% 92%)'];
+    for (let i = 0; i < 70; i++) bits.push({ shape: 'petal', x: rand(-width * 0.6, width * 0.4), y: rand(-height * 0.4, height * 0.5), vx: rand(2.4, 4.6), vy: rand(0.8, 2.2), g: 0.004, size: rand(7, 13), color: pick(colours), life: rand(2.4, 3.1), delay: rand(0, 0.8), spin: rand(0.03, 0.09), turn: rand(0, 6), flip: rand(0, 6), sway: rand(0, 6) });
+  }
+  else if (kind === 'poppers') {         // two party poppers fire curling streamers and confetti in from the bottom corners
+    length = 3000;
+    for (const side of [0, 1]) {
+      const x = side ? width + 6 : -6, y = height * 0.86, dir = side ? -1 : 1, delay = side * 0.14;
+      for (let i = 0; i < 9; i++) { const a = rand(0.95, 1.35), v = rand(13, 19); bits.push({ shape: 'ribbon', x, y, vx: Math.cos(a) * v * dir, vy: -Math.sin(a) * v, g: 0.32, drag: 0.972, width: rand(5, 8), color: i % 3 === 2 ? GOLD[0] : tint(rand(-60, 160), rand(58, 70)), life: rand(1.9, 2.5), delay, curl: rand(0.18, 0.32) * (Math.random() < 0.5 ? -1 : 1), sway: rand(0, 6), points: [] }); }
+      for (let i = 0; i < 55; i++) { const a = rand(0.8, 1.45), v = rand(9, 20); bits.push({ shape: 'card', x, y, vx: Math.cos(a) * v * dir, vy: -Math.sin(a) * v, g: 0.3, drag: 0.975, size: rand(5, 9), color: i % 4 ? tint(i * 47, rand(58, 74)) : GOLD[i % 3], life: rand(1.7, 2.6), delay: delay + rand(0, 0.08), spin: rand(-0.35, 0.35), turn: rand(0, 6) }); }
+      bits.push({ shape: 'flash', x: side ? width : 0, y, size: 120, color: 'hsl(48 100% 80%)', life: 0.35, delay });
+    }
+  }
+  else if (kind === 'stars') {           // shooting stars streak across the sky and leave twinkles behind
+    length = 3000;
+    for (let i = 0; i < 8; i++) {
+      const y = rand(-40, height * 0.35), v = rand(13, 18), a = rand(0.38, 0.62);
+      bits.push({ shape: 'meteor', x: rand(-width * 0.5, width * 0.45), y, vx: Math.cos(a) * v, vy: Math.sin(a) * v, g: 0, size: rand(2.2, 3.4), color: i % 2 ? GOLD[2] : tint(rand(-30, 30), 82), life: rand(0.9, 1.25), delay: i * 0.17 + rand(0, 0.08), points: [] });
+    }
+    for (let i = 0; i < 40; i++) bits.push({ shape: 'sparkle', x: rand(0, width), y: rand(0, height * 0.7), vx: 0, vy: 0, g: 0, size: rand(2.5, 6.5), color: i % 3 ? GOLD[2] : tint(rand(-30, 30), 84), life: rand(0.8, 1.4), delay: rand(0.5, 1.6), spin: rand(-0.05, 0.05), turn: 0, twinkle: true });
+  }
+  else if (kind === 'supernova') {       // a flash, two shockwaves, slow rays of light, and glitter spiralling out
+    length = 3200;
+    const cx = width / 2, cy = height * 0.42, reach = Math.hypot(width, height) * 0.7;
+    bits.push({ shape: 'flash', x: cx, y: cy, size: Math.min(width, height) * 0.6, color: 'hsl(48 100% 88%)', life: 0.7, delay: 0.05 });
+    bits.push({ shape: 'rays', x: cx, y: cy, size: reach, color: tint(0, 78), life: 2.2, delay: 0.05, count: 14 });
+    for (let i = 0; i < 2; i++) bits.push({ shape: 'ring', x: cx, y: cy, reach: reach * (0.7 + i * 0.3), width: 14 - i * 6, life: 1.3, delay: 0.08 + i * 0.22, color: i ? tint(30, 72) : 'hsl(46 100% 76%)' });
+    for (let i = 0; i < 120; i++) { const a = rand(0, Math.PI * 2), v = rand(2.5, 9.5); bits.push({ shape: i % 4 ? 'dot' : 'sparkle', x: cx, y: cy, vx: Math.cos(a) * v, vy: Math.sin(a) * v, g: 0.025, swirl: 0.018, size: i % 4 ? rand(1.4, 3.2) : rand(4, 8), color: i % 3 ? tint(rand(-50, 50), rand(66, 84)) : pick(GOLD), life: rand(1.2, 2.3), delay: rand(0.08, 0.3), trail: true, spin: 0.05, turn: 0 }); }
+  }
   else { for (let i = 0; i < 96; i++) bits.push({ x: width / 2 + rand(-40, 40), y: height * 0.34, vx: rand(-7, 7), vy: rand(-12, -3), g: 0.28, size: rand(6, 11), color: tint(i * 37, rand(58, 74)), life: rand(1.1, 1.7), delay: rand(0, 0.12), shape: 'card', spin: rand(-0.3, 0.3), turn: rand(0, 6) }); }
-  const start = performance.now(), length = 2300;
+  const sparkle = (size, glow) => {       // a four-pointed star
+    ctx.beginPath();
+    for (let k = 0; k < 8; k++) { const r = k % 2 ? size * 0.28 : size; const a = (k / 8) * Math.PI * 2; ctx.lineTo(Math.cos(a) * r, Math.sin(a) * r); }
+    ctx.closePath(); ctx.fill();
+    if (glow) { ctx.globalAlpha *= 0.35; ctx.beginPath(); ctx.arc(0, 0, size * 0.9, 0, Math.PI * 2); ctx.fill(); }
+  };
+  const start = performance.now();
   let last = start;
   const frame = now => {
     const t = (now - start) / 1000, step = Math.min(2.5, (now - last) / 16.7);
@@ -2737,20 +2961,64 @@ function runFinale(kind, hue, canvas = $('finale')) {
         ctx.beginPath(); ctx.arc(b.x, b.y, 12 + b.reach * eased, 0, Math.PI * 2); ctx.stroke();
         continue;
       }
-      if (b.shape === 'wave') {
-        const rise = height * (0.75 - age / b.life * 0.75);
-        ctx.globalAlpha = fade * 0.32;
-        ctx.beginPath(); ctx.moveTo(0, height);
-        for (let x = 0; x <= width; x += 12) ctx.lineTo(x, rise + Math.sin(x / 70 + b.band * 1.7 + age * 3) * 34 + b.band * 34);
-        ctx.lineTo(width, height); ctx.closePath(); ctx.fill();
+      if (b.shape === 'flash') {
+        const p = age / b.life, glow = ctx.createRadialGradient(b.x, b.y, 0, b.x, b.y, b.size * (0.6 + p));
+        glow.addColorStop(0, b.color); glow.addColorStop(1, 'hsla(48, 100%, 80%, 0)');
+        ctx.globalAlpha = (1 - p) ** 2; ctx.fillStyle = glow; ctx.fillRect(0, 0, width, height);
         continue;
       }
+      if (b.shape === 'rays') {
+        const p = age / b.life;
+        ctx.save(); ctx.translate(b.x, b.y); ctx.rotate(age * 0.35); ctx.globalCompositeOperation = 'lighter';
+        ctx.globalAlpha = Math.sin(Math.PI * Math.min(1, p * 1.4)) * 0.15;
+        for (let k = 0; k < b.count; k++) { ctx.rotate((Math.PI * 2) / b.count); ctx.beginPath(); ctx.moveTo(0, 0); ctx.lineTo(b.size, -b.size * 0.06); ctx.lineTo(b.size, b.size * 0.06); ctx.closePath(); ctx.fill(); }
+        ctx.restore();
+        continue;
+      }
+      if (b.drag) { b.vx *= b.drag ** step; b.vy *= b.drag ** step; }
+      if (b.swirl) { const vx = b.vx; b.vx -= b.vy * b.swirl * step; b.vy += vx * b.swirl * step; }
       b.vy += b.g * step; b.x += b.vx * step; b.y += b.vy * step; if (b.turn != null) b.turn += (b.spin || 0) * step;
       if (b.trail) { b.vx *= 0.985; b.vy *= 0.985; }
+      if (b.shape === 'ribbon' || b.shape === 'meteor') {
+        b.points.push(b.x, b.y);
+        if (b.points.length > (b.shape === 'meteor' ? 28 : 36)) b.points.splice(0, 2);
+        if (b.shape === 'ribbon') {           // a streamer: its tail follows the head, curling as it slows
+          b.vx += Math.sin(age * 9 + b.sway) * b.curl * step;
+          ctx.lineWidth = b.width; ctx.lineCap = 'round'; ctx.lineJoin = 'round';
+          ctx.beginPath(); for (let k = 0; k < b.points.length; k += 2) ctx.lineTo(b.points[k], b.points[k + 1]); ctx.stroke();
+        } else {                             // a shooting star: a fading tail and a bright head
+          ctx.save(); ctx.globalCompositeOperation = 'lighter';
+          const n = b.points.length / 2;
+          for (let k = 1; k < n; k++) { ctx.globalAlpha = fade * (k / n) * 0.8; ctx.lineWidth = b.size * (k / n) * 1.4; ctx.beginPath(); ctx.moveTo(b.points[k * 2 - 2], b.points[k * 2 - 1]); ctx.lineTo(b.points[k * 2], b.points[k * 2 + 1]); ctx.stroke(); }
+          ctx.globalAlpha = fade; ctx.translate(b.x, b.y); ctx.fillStyle = '#fff'; sparkle(b.size * 2.6, true);
+          ctx.restore();
+        }
+        continue;
+      }
       ctx.save(); ctx.translate(b.x, b.y);
-      if (b.shape === 'card') { ctx.rotate(b.turn); ctx.fillRect(-b.size / 2, -b.size / 3, b.size, b.size * 0.66); }
-      else if (b.shape === 'gem') { ctx.rotate(b.turn); ctx.shadowColor = b.color; ctx.shadowBlur = 12; ctx.beginPath(); ctx.moveTo(0, -b.size); ctx.lineTo(b.size * 0.72, -b.size * 0.2); ctx.lineTo(0, b.size); ctx.lineTo(-b.size * 0.72, -b.size * 0.2); ctx.closePath(); ctx.fill(); ctx.globalAlpha = fade * 0.5; ctx.fillStyle = '#fff'; ctx.beginPath(); ctx.moveTo(0, -b.size); ctx.lineTo(b.size * 0.3, -b.size * 0.25); ctx.lineTo(-b.size * 0.3, -b.size * 0.25); ctx.closePath(); ctx.fill(); }
-      else { ctx.shadowColor = b.color; ctx.shadowBlur = 8; ctx.beginPath(); ctx.arc(0, 0, b.size, 0, Math.PI * 2); ctx.fill(); }
+      if (b.shape === 'card') { ctx.rotate(b.turn); ctx.scale(1, Math.cos(b.turn * 1.7)); ctx.fillRect(-b.size / 2, -b.size / 3, b.size, b.size * 0.66); }
+      else if (b.shape === 'sparkle') { if (b.twinkle) ctx.globalAlpha = fade * (0.55 + 0.45 * Math.sin(age * 14)); ctx.rotate(b.turn); ctx.globalCompositeOperation = 'lighter'; sparkle(b.size, true); }
+      else if (b.shape === 'petal') {
+        ctx.translate(Math.sin(age * 2.2 + b.sway) * 10, 0); ctx.rotate(b.turn); ctx.scale(1, Math.cos(age * 3 + b.flip));
+        ctx.beginPath(); ctx.moveTo(0, -b.size); ctx.bezierCurveTo(b.size * 0.75, -b.size * 0.55, b.size * 0.6, b.size * 0.6, 0, b.size); ctx.bezierCurveTo(-b.size * 0.6, b.size * 0.6, -b.size * 0.75, -b.size * 0.55, 0, -b.size); ctx.fill();
+        ctx.globalAlpha = fade * 0.35; ctx.fillStyle = '#fff'; ctx.beginPath(); ctx.ellipse(-b.size * 0.15, -b.size * 0.3, b.size * 0.16, b.size * 0.4, 0.3, 0, Math.PI * 2); ctx.fill();
+      }
+      else if (b.shape === 'balloon') {
+        const s = b.size, wobble = Math.sin(age * 2.4 + b.sway) * 0.12;
+        b.x += Math.sin(age * 1.6 + b.sway) * 0.5 * step;
+        const popping = b.pops && b.life - age < 0.12;
+        if (popping && !b.popped) { b.popped = true; for (let k = 0; k < 18; k++) { const a = rand(0, Math.PI * 2), v = rand(2, 6); bits.push({ shape: 'card', x: b.x, y: b.y, vx: Math.cos(a) * v, vy: Math.sin(a) * v - 1, g: 0.2, size: rand(4, 7), color: k % 3 ? b.color : GOLD[0], life: rand(0.7, 1.1), delay: t, spin: rand(-0.3, 0.3), turn: rand(0, 6) }); } }
+        ctx.rotate(wobble);
+        ctx.globalAlpha = Math.min(1, fade * 1.4) * 0.6; ctx.strokeStyle = 'hsla(0, 0%, 100%, 0.7)'; ctx.lineWidth = 1.2;
+        ctx.beginPath(); ctx.moveTo(0, s * 1.2); ctx.bezierCurveTo(s * 0.35, s * 1.8, -s * 0.35, s * 2.4, Math.sin(age * 3 + b.sway) * s * 0.3, s * 3); ctx.stroke();
+        ctx.globalAlpha = Math.min(1, fade * 1.4);
+        const body = ctx.createRadialGradient(-s * 0.35, -s * 0.45, s * 0.1, 0, 0, s * 1.25);
+        body.addColorStop(0, 'hsla(0, 0%, 100%, 0.95)'); body.addColorStop(0.22, b.color); body.addColorStop(1, b.color);
+        ctx.fillStyle = body;
+        ctx.beginPath(); ctx.ellipse(0, 0, s * 0.86, s * 1.05, 0, 0, Math.PI * 2); ctx.fill();
+        ctx.fillStyle = b.color; ctx.beginPath(); ctx.moveTo(0, s * 1.0); ctx.lineTo(s * 0.16, s * 1.22); ctx.lineTo(-s * 0.16, s * 1.22); ctx.closePath(); ctx.fill();
+      }
+      else { ctx.globalCompositeOperation = 'lighter'; ctx.beginPath(); ctx.arc(0, 0, b.size, 0, Math.PI * 2); ctx.fill(); ctx.globalAlpha = fade * 0.3; ctx.beginPath(); ctx.arc(0, 0, b.size * 2.4, 0, Math.PI * 2); ctx.fill(); }
       ctx.restore();
     }
     ctx.globalAlpha = 1;

@@ -1,7 +1,11 @@
 {
+  "id": "./",
   "name": "Quiet List",
   "short_name": "Quiet List",
-  "description": "Undated brain-dump lists.",
+  "description": "Calm, colourful lists you can clear with a swipe.",
+  "lang": "en",
+  "dir": "ltr",
+  "categories": ["productivity", "lifestyle"],
   "start_url": "./",
   "scope": "./",
   "display": "standalone",

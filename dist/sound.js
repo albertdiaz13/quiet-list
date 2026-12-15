@@ -106,6 +106,8 @@ export function createSound({ enabled = true } = {}) {
     // A due date is set: a soft two-note bell.
     due: () => { chime([12, 19], { gap: 0.09, length: 0.3, level: 0.12 }); },
     pick: () => chime([15, 10, 12, 19], { gap: 0.06, length: 0.14, level: 0.11 }),
+    // A brush of air across the strings, then a bright little lift: done tasks swept away.
+    sweep: () => { air({ length: 0.34, from: 600, to: 5200, level: 0.06 }); chime([7, 12, 19], { at: 0.16, gap: 0.05, length: 0.22, level: 0.12 }); },
     trophy: () => { chime([3, 7, 10, 15, 19], { gap: 0.09, length: 0.34, level: 0.17 }); chime([22, 27], { at: 0.5, gap: 0.12, length: 0.7, level: 0.14 }); air({ at: 0.45, length: 0.7, from: 2500, to: 8000, level: 0.03 }); },
     clear: () => { chime([3, 7, 10, 15, 19, 22], { gap: 0.065, length: 0.3 }); chime([27], { at: 0.42, length: 0.6, level: 0.12 }); air({ at: 0.36, length: 0.5, from: 3000, to: 7000, level: 0.03 }); },
   };

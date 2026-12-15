@@ -126,7 +126,7 @@ response to your own touches, never on load and never for changes arriving from 
 | Due dates, typed dates, repeats, stars | Working, on every device and through sync. Typed dates are English only and apply to the add field and quick add, not Smart paste. |
 | App icon badge | Built; set on each device from its own copy of the lists. **Not yet tried on a real phone.** |
 | Reminders (push notifications) | Built and tested against the encryption standard's own example and a stand-in push service. Needs the one-time key setup below; **not yet tried on a real phone.** |
-| Assistant endpoint (MCP) | Working at `/mcp`, protected by OAuth 2.1 with PKCE. Tested with the official MCP client library. **Not tested with ChatGPT.** |
+| Assistant endpoint (MCP) | Working at `/mcp`, protected by OAuth 2.1 with PKCE. Nineteen tools covering lists, tasks, steps, dates and Recently deleted. Tested with the official MCP client library. **Not tested with ChatGPT.** |
 | Data from earlier versions | Loads unchanged. A stored document without steps, sharing or suggestions is not rewritten by opening it; tests cover a 21-list, 205-task document byte for byte. |
 
 ## Run it on this computer
@@ -187,9 +187,30 @@ After deploying, the connector address is shown under **Account and backup → A
 The assistant is sent to a consent page on your server where you sign in and approve. You can untick write access there,
 and disconnect any assistant later from the same screen.
 
-Tools: `list_lists`, `get_list`, `add_task`, `edit_task`, `complete_task`, and `suggest_tidy_up`, which only queues
-suggestions for you to approve in the app. There is deliberately no tool to delete anything, or to create, rename or delete
-lists, and the assistant sees only your own lists, never one that someone else shares with you.
+With write access approved, the assistant can do what you do with lists and tasks every day. Every change goes through the
+same steps the app uses, so it syncs to your devices and to anyone you share a list with.
+
+| Tool | What it does |
+| --- | --- |
+| `list_lists` | Your lists in order, with colour, emoji and open and done counts. |
+| `get_list` | One list's tasks in order, with stars, due dates (time, reminder, repeat) and steps. |
+| `list_recently_deleted` | What was deleted in the last 30 days. |
+| `add_task`, `edit_task` | Add a task, or change its text, date, time, reminder or repeat (day, weekday, week, month). |
+| `complete_task` | Mark done or not done. A repeating task moves to its next date instead. |
+| `star_task` | Star or unstar. Starring moves the task to the top, as in the app. |
+| `move_task` | Reorder within a list, or move to another of your lists. |
+| `delete_task`, `clear_done_tasks` | Move one task, or a list's finished tasks, to Recently deleted. |
+| `add_step`, `edit_step`, `delete_step` | Add up to three steps, tick, untick, reword or remove one. |
+| `create_list`, `edit_list`, `move_list` | Make a list, rename it, change its colour or emoji, reorder your lists. |
+| `delete_list` | Move a list and its tasks to Recently deleted. Refused for your last list and for a list you are sharing. |
+| `restore_deleted` | Bring a task or list back from Recently deleted. |
+| `suggest_tidy_up` | Only queues merges or a new order for you to approve in the app. |
+
+Read-only approval allows the first three only. Deleting always goes to Recently deleted, and the tool descriptions tell the
+assistant to delete only when you ask. A time on a task needs your time zone (for example `Europe/London`) so the reminder
+comes at the right moment; the assistant passes it with the time. The assistant cannot empty Recently deleted, share a list or
+change who it is shared with, sign in, change your account, approve its own suggestions, or add to your trophies and streak.
+It sees only your own lists, never one that someone else shares with you, so it cannot change those at all.
 
 **ChatGPT:** not verified. OpenAI's documentation could not be reached from the build environment. Public descriptions say
 ChatGPT's developer mode accepts remote MCP servers that use OAuth with discovery and client registration, which is what this
@@ -224,9 +245,9 @@ npm test
 npm run test:e2e
 ```
 
-- `npm test`: 55 tests. Model (insert position, move, Recently deleted, cleared tally, steps, suggestions, list pointers), server (sign-up gate, lockout, two-device sync, retry safety, cross-account isolation, cross-site refusal, OAuth attack cases, revoke, sharing between two accounts including forged pointers and expiry, suggestions applied only on approval, the sharing table healing itself), and the official MCP client library end to end. Round 5 adds: twelve colours, list icons, due dates, the streak; Web Push
+- `npm test`: 60 tests. Model (insert position, move, Recently deleted, cleared tally, steps, suggestions, list pointers), server (sign-up gate, lockout, two-device sync, retry safety, cross-account isolation, cross-site refusal, OAuth attack cases, revoke, sharing between two accounts including forged pointers and expiry, suggestions applied only on approval, the sharing table healing itself), and the official MCP client library end to end. Round 5 adds: twelve colours, list icons, due dates, the streak; Web Push
 encryption reproducing RFC 8291's worked example byte for byte, a signed VAPID token, reminders sent once at their time and only
-to their owner, the reminder index following moves, completions and deletions, and dead devices being forgotten. Round 6 adds: thirty colours with the picker and model in step, the typed-date reader (twenty phrases that must parse, fourteen that must not, such as "1/2 cup" or "mondays"), repeat dates across month ends and weekends, stars, and the assistant completing a repeating task. A 21-list, 205-task document in the previous version's shape is checked to load byte for byte and to change only where it is edited.
+to their owner, the reminder index following moves, completions and deletions, and dead devices being forgotten. Round 6 adds: thirty colours with the picker and model in step, the typed-date reader (twenty phrases that must parse, fourteen that must not, such as "1/2 cup" or "mondays"), repeat dates across month ends and weekends, stars, and the assistant completing a repeating task. A 21-list, 205-task document in the previous version's shape is checked to load byte for byte and to change only where it is edited. Round 7 adds the assistant's full set of tools, each through the endpoint and through the official MCP client library: lists created, renamed, recoloured, reordered, deleted and restored; tasks starred, moved within and across lists, deleted, restored and cleared; steps; times turned into the right moment for a time zone, with the reminder index following; and refusals (an unknown colour or list, a guest's assistant on a shared list, deleting a shared or last list, a read-only connection).
 - `npm run test:e2e` (needs Playwright + Chromium): 75 scenarios at emulated iPhone and Android sizes with real one- and two-finger touch events, and at desktop size with mouse and keyboard. Everything the earlier versions tested (every gesture and its non-gesture twin, gesture conflicts, zoom, sound rules, trophies and finales, search, move, Recently deleted, safe areas, sheet dismissal, frame times with the processor slowed 4x, two phones syncing on one account, offline catch-up, the assistant flow), plus: steps by part-way swipe, chip, toolbar and keyboard, with the full swipe still deleting; Smart paste review, edit and undo; Focus sessions including the Reduce Motion version; the top-edge swipe (hint only at the edge, release, cancel, and scrolling / pull-to-add / swipes / paging unaffected); reward previews changing nothing; home-screen shortcut addresses; the old-shape 21-list document; the assistant's suggestions approved and dismissed across two phones; one list shared between two accounts on separate devices; and, new: every one of the thirty colours on every theme, typed dates, repeats, stars, the badge, the Today tile and Harmonise with Undo. `ONLY=<pattern>` runs a subset.
 - Contrast is measured from rendered pixels, not from colour tokens: each scenario photographs the screen with and without its text and compares the text colour with what is really behind every glyph. Across six themes, Solid and Frosted glass at 10%, 55% and 100% transparency, at phone and desktop sizes, the lowest text contrast is 4.58:1 (on a solid list tile) and the lowest icon contrast 14:1; every one of the thirty colours keeps its tile text at 4.6:1 or more on all six themes and its list header at 4.9:1 or more; across the seven task card styles the lowest is 5.1:1 (the targets are 4.5:1 and 3:1).
 - `tests/worker-smoke.mjs`: the same server in Cloudflare's local Workers runtime with a local D1 database (`npm run cf:dev`), including steps, suggestions and sharing.

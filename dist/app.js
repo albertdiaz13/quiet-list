@@ -1653,10 +1653,11 @@ function watchPush() {
       else return;
     }
     if (event.cancelable) event.preventDefault();
-    push.distance = Math.max(0, (dy - 10) * 0.55);
+    const raw = Math.max(0, (dy - 10) * 0.55);
+    push.distance = raw <= PUSH_AT ? raw : PUSH_AT + (raw - PUSH_AT) * 0.25;      // firm past the stop
     content.style.transform = `translateY(${-push.distance}px)`;
     hint.style.opacity = String(Math.min(1, push.distance / PUSH_AT));
-    const armed = push.distance >= PUSH_AT;
+    const armed = push.distance >= PUSH_AT && releaseHint.hidden;               // carried on to the top edge: that is "all lists" instead
     if (armed !== push.armed) {
       push.armed = armed;
       hint.classList.toggle('armed', armed);
@@ -3213,14 +3214,14 @@ function armRise(armed) {
 function dropRise() { if (rise) { armRise(false); rise = null; } }
 listPane.addEventListener('touchstart', event => {
   dropRise();
-  if (event.touches.length !== 1 || wide.matches || view !== 'list' || gesture || navBusy || editingId || draft || document.querySelector('dialog[open]')) return;
+  if (event.touches.length !== 1 || wide.matches || view !== 'list' || (gesture && gesture !== 'push') || navBusy || editingId || draft || document.querySelector('dialog[open]')) return;
   const touch = event.touches[0];
   if (touch.clientY < innerHeight * 0.4 || event.target.closest('.dock, input, textarea')) return;
   rise = { x: touch.clientX, y: touch.clientY, armed: false, since: 0, edge: topInset() + 34 };
 }, { passive: true });
 listPane.addEventListener('touchmove', event => {
   if (!rise) return;
-  if (event.touches.length !== 1 || gesture) { dropRise(); return; }       // a second finger, or a reorder / swipe / pull took over
+  if (event.touches.length !== 1 || (gesture && gesture !== 'push')) { dropRise(); return; }       // a second finger, or a reorder / swipe / pull took over
   const touch = event.touches[0];
   if (!rise.armed) { if (touch.clientY <= rise.edge && Math.abs(touch.clientX - rise.x) < (rise.y - touch.clientY) * 0.6) armRise(true); }
   else if (touch.clientY > rise.edge + 44) armRise(false);                 // came back down: cancelled (going up again re-arms)

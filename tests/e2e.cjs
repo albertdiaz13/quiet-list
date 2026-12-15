@@ -918,7 +918,7 @@ const listSwipes = async page => {
   assert.deepEqual(await openTexts(page), ['Good socks', 'A candle']);
   // vertical scrolling over the tiles and hold-to-drag reordering still work
   await page.tap('#back'); await page.waitForTimeout(500);
-  const a = await tile(1), c = await tile(3);
+  const a = { ...(await tile(1)), x: 300 }, c = await tile(3);         // the card, not its name (holding the name renames)
   await finger(page, [a, { x: a.x, y: c.y + 20 }], { hold: 560 });
   assert.deepEqual(await page.$$eval('#lists .tile-name', n => n.map(x => x.textContent)), ['Weekend', 'Someday', 'Brain dump', 'Gift ideas']);
   assert.equal(await page.isVisible('#confirm-dialog') || await page.isVisible('#quick-dialog'), false);
@@ -1783,6 +1783,7 @@ const topEdgeSwipe = async page => {
   await page.evaluate(() => window.__cues.splice(0));
   f = await liveFinger(page);
   await f.down({ x, y: low }); await f.to({ x: x - 8, y: 64 }, 22);
+  await page.waitForSelector('#release-hint', { state: 'visible', timeout: 1500 }).catch(() => {});   // the last move can arrive a frame late
   assert.equal(await hint(), true);
   await page.waitForTimeout(120);
   await f.up();
@@ -2305,7 +2306,7 @@ const roundSix = async page => {
   // 6. the Today tile, then harmonise all lists and undo it
   if (!wideScreen) { await page.tap('#back'); await page.waitForTimeout(600); }
   assert.equal(await page.isVisible('#due-open'), true);
-  assert.match(await page.textContent('#due-open .today-count'), /due today/);
+  assert.match(await page.textContent('#due-open .today-count'), /due today|overdue/);        // late in the day a task with a time is already overdue
   const before = (await saved()).lists.map(x => x.color);
   await tapIt('#open-settings'); await page.waitForTimeout(400);
   await page.evaluate(() => document.getElementById('harmony').scrollIntoView({ block: 'center' }));

@@ -124,7 +124,6 @@
   --spring-pop: linear(0, 0.029 2.3%, 0.128 5%, 0.268 7.8%, 0.683 15%, 0.794 17.3%, 0.89 19.5%, 0.969 21.8%, 1.03 24%, 1.075 26.3%, 1.104 28.5%, 1.125 32%, 1.121 36%, 1.018 52%, 0.988 61.3%, 1);
 } }
 @property --lit { syntax: "<number>"; inherits: true; initial-value: 0; }
-@property --dim { syntax: "<number>"; inherits: false; initial-value: 1; }      /* a sheet's dimming under a drag: read by its backdrop only, so the sheet's own contents are not restyled each frame */
 @property --far { syntax: "<number>"; inherits: false; initial-value: 0; }      /* not inherited: see .pane */
 
 /* ----- more themes. Each keeps a hue per list; only the room, surfaces and finish change. ----- */
@@ -479,8 +478,6 @@ kbd { font: 600 0.8em var(--font-body); padding: 1px 6px; border-radius: 6px; ba
   transform: translateX(-120%); animation: shimmer 6s var(--ease) 1.5s 2;       /* twice as the screen arrives, then still */
 }
 @keyframes shimmer { 0%, 78% { transform: translateX(-120%); } 100% { transform: translateX(120%); } }
-.dock-btn.primary.relit::before { animation-name: shimmer-again; }      /* lit again as its screen arrives (script toggles the class) */
-@keyframes shimmer-again { 0%, 78% { transform: translateX(-120%); } 100% { transform: translateX(120%); } }
 @media (hover: hover) and (pointer: fine) { .dock-btn.primary:hover { background: var(--jewel); filter: brightness(1.08); } }
 .dock-btn[data-on]::after { content: ""; position: absolute; top: 7px; right: 7px; width: 9px; height: 9px; border-radius: 50%; background: var(--accent); box-shadow: 0 0 0 2px var(--room); animation: beat 1.6s ease-in-out 3; }
 @keyframes beat { 50% { transform: scale(1.3); } }
@@ -494,7 +491,6 @@ kbd { font: 600 0.8em var(--font-body); padding: 1px 6px; border-radius: 6px; ba
   font-size: 0.8125rem; font-weight: 700; font-variant-numeric: tabular-nums; color: var(--ink);
   background: oklch(var(--ink-lc) var(--h) / 0.08); border: 1px solid oklch(var(--ink-lc) var(--h) / 0.1);
 }
-.pulse-chip.fresh { animation: chip-in var(--t-pop) var(--spring-pop) both; }      /* one that has just been earned (script): never on a redraw */
 @keyframes chip-in { from { opacity: 0; transform: translateY(-6px) scale(0.9); } 40% { opacity: 1; } }
 .pulse-chip svg { width: 17px; height: 17px; }
 .pulse-chip.done svg { color: var(--accent); }
@@ -693,7 +689,6 @@ kbd { font: 600 0.8em var(--font-body); padding: 1px 6px; border-radius: 6px; ba
 }
 .check input:checked { background: var(--jewel); border-color: transparent; }
 .check input:checked::after { clip-path: inset(0 0 0 0); }
-.check input:not(:checked)::after { transition-duration: 0s; }       /* un-ticking simply clears */
 @media (hover: hover) and (pointer: fine) { .check input:hover { border-color: var(--accent); box-shadow: 0 0 0 4px oklch(var(--accent-lc) var(--accent-h, var(--h)) / 0.16); } }
 .row.completing .check input { animation: pop var(--t-move) var(--ease-out); }
 @keyframes pop { from { transform: scale(0.86); } 45% { transform: scale(1.18); } }
@@ -715,10 +710,6 @@ kbd { font: 600 0.8em var(--font-body); padding: 1px 6px; border-radius: 6px; ba
 .row .handle { height: 58px; width: 44px; }
 /* a new task drops into place */
 .row.entering { animation: arrive var(--t-move) var(--ease-out); }
-/* a draft opened in place (tap below, Insert, spread) grows out of its own top edge, opaque almost at once, so
-   nothing behind it can be read through it */
-.row.draft.entering { position: relative; z-index: 2; animation: draft-in 200ms var(--ease-out); transform-origin: 50% 0; }
-@keyframes draft-in { from { opacity: 0.85; transform: scale(0.96); } 30% { opacity: 1; } }
 /* spread-to-insert: the rows part and a slot appears */
 .spreading > li { transition: transform 0.12s linear; }
 .spread-slot {
@@ -862,8 +853,6 @@ dialog.sheet.dragging { transition: none; }
 dialog.sheet::backdrop { background: var(--scrim); --dim: inherit; opacity: var(--dim, 1); animation: scrim-in var(--t-move) var(--ease-out); }
 @keyframes scrim-in { from { opacity: 0; } }
 @keyframes fade-in { from { opacity: 0; } }
-/* A sheet that has closed and is on its way out: already out of the way of every touch and of the keyboard. */
-dialog.sheet.leaving { z-index: 60; pointer-events: none; }
 .sheet-scrim { position: fixed; inset: 0; z-index: 59; pointer-events: none; background: var(--scrim); }
 .sheet-frame { flex: 1; min-width: 0; min-height: 0; display: flex; flex-direction: column; position: relative; }
 .sheet-grab { flex: none; height: 24px; display: grid; place-items: center; touch-action: none; cursor: grab; }
@@ -1093,7 +1082,9 @@ dialog.stage::backdrop { background: var(--bg); animation: scrim-in var(--t-quic
   box-shadow: inset 0 1px 0 oklch(1 0 0 / 0.35), 0 12px 22px -10px oklch(0 0 0 / 0.55);
   transform: rotate(6deg);
 }
-#combo.leave { transition: opacity var(--t-quick), transform var(--t-quick) var(--ease-out); opacity: 0; transform: rotate(6deg) translateY(-12px) scale(0.9); }
+#combo.bump { animation: combo 0.34s var(--spring); }
+#combo.leave { transition: opacity 0.4s, transform 0.4s; opacity: 0; transform: rotate(6deg) translateY(-12px) scale(0.9); }
+@keyframes combo { from { transform: rotate(-8deg) scale(0.5); } 60% { transform: rotate(10deg) scale(1.25); } }
 #finale { position: absolute; inset: 0; z-index: 30; width: 100%; height: 100%; pointer-events: none; }
 #banner, .preview-strip {
   display: flex; align-items: center; gap: 12px; padding: 12px 18px 12px 14px; border-radius: 22px;
@@ -1105,7 +1096,7 @@ dialog.stage::backdrop { background: var(--bg); animation: scrim-in var(--t-quic
   position: absolute; z-index: 31; left: 50%; top: calc(18px + var(--sat)); transform: translateX(-50%); width: max-content; max-width: calc(100% - 28px); pointer-events: none;
   background: oklch(var(--surface-hi-lc) var(--room-hue, var(--h)) / max(var(--ca), 0.9));
   -webkit-backdrop-filter: var(--frost); backdrop-filter: var(--frost);
-  box-shadow: var(--lift);
+  box-shadow: var(--lift); animation: banner-in 0.42s var(--ease-out);
 }
 /* the trophy is a small gold medal, the same in every theme, so it is never a brown glyph on a pale panel */
 #banner svg, .preview-strip svg {
@@ -1115,6 +1106,7 @@ dialog.stage::backdrop { background: var(--bg); animation: scrim-in var(--t-quic
 }
 #banner b, .preview-strip b { display: block; font: 700 1.125rem/1.2 var(--font-display); }
 #banner small, .preview-strip small { display: block; font-size: 0.875rem; color: var(--muted); }
+@keyframes banner-in { from { opacity: 0; transform: translate(-50%, -24px) scale(0.9); } }
 .preview-strip { margin: 12px 0 2px; background: var(--well); border-style: dashed; animation: steps-in 0.3s var(--ease-out); }
 
 /* ---------- pick one, move, recently deleted, trophies ---------- */
@@ -1279,12 +1271,6 @@ dialog.stage::backdrop { background: var(--bg); animation: scrim-in var(--t-quic
 .card-chip { display: flex; align-items: center; gap: 8px; height: 46px; padding: 0 10px; border-radius: 12px; border: 1px solid var(--card-rim, var(--edge)); background: var(--card-bg, var(--card)); box-shadow: var(--card-glow, none); }
 .card-chip i { width: 16px; height: 16px; border-radius: 50%; border: 2px solid var(--accent); flex: none; }
 .card-chip b { flex: 1; height: 7px; border-radius: 4px; background: var(--ink); opacity: 0.8; }
-/* a run of quick ticks: a wave of light travels down the rest of the list (script: comboWave fades each one in turn) */
-.card > .sheen {
-  position: absolute; inset: -1px; border-radius: inherit; pointer-events: none; opacity: 0;
-  background: linear-gradient(100deg, transparent 8%, oklch(var(--accent-lc) var(--accent-h, var(--h)) / 0.3) 46%, oklch(var(--accent-lc) var(--accent-h, var(--h)) / 0.12) 60%, transparent 92%);
-  box-shadow: inset 0 0 0 1.5px oklch(var(--accent-lc) var(--accent-h, var(--h)) / 0.7);
-}
 
 /* ---------- due dates ---------- */
 .chips { grid-column: 2 / -1; display: flex; flex-wrap: wrap; align-items: center; gap: 2px 6px; margin: -12px 0 4px -8px; }
@@ -1331,10 +1317,9 @@ dialog.stage::backdrop { background: var(--bg); animation: scrim-in var(--t-quic
   --ink: var(--on-tile); --muted: var(--on-tile);
   color: var(--on-tile);
   background: radial-gradient(120% 160% at 0% 0%, oklch(1 0 0 / 0.16), transparent 55%), linear-gradient(150deg, var(--tile), var(--tile2));
-  border-radius: 0 0 26px 26px;
+  position: relative; border-radius: 0 0 26px 26px; padding-bottom: 14px; margin-bottom: 4px;
   box-shadow: inset 0 -1px 0 oklch(1 0 0 / 0.12), 0 16px 34px -20px oklch(var(--tint-l) var(--tint-c) var(--h) / 0.9);
 }
-#list > .bar, .pane.ghost > .bar { position: relative; padding-bottom: 14px; margin-bottom: 4px; }
 #list > .bar .dock-btn.primary, .pane.ghost > .bar .dock-btn.primary { background: var(--on-tile); color: var(--tile); box-shadow: 0 8px 18px -10px oklch(0 0 0 / 0.5); }
 #list > .bar .dock-btn.primary::before, .pane.ghost > .bar .dock-btn.primary::before { opacity: 0.5; }
 @media (hover: hover) and (pointer: fine) { #list > .bar .dock-btn:hover { background: color-mix(in oklch, var(--on-tile) 14%, transparent); } #list > .bar .dock-btn.primary:hover { background: var(--on-tile); } }
@@ -1526,7 +1511,7 @@ dialog.stage::backdrop { background: var(--bg); animation: scrim-in var(--t-quic
 .pane > .morph-plate { z-index: 2; }                                  /* over the rows, which rise in or fade out beneath it, */
 .pane.morphing > .bar { z-index: 3; }                                 /* and under the header's own words and buttons */
 .pane > .morph-room { inset: 0; background: var(--room); }
-.pane > .morph-plate { left: 0; top: 0; transform-origin: 0 0; will-change: transform; overflow: hidden; }
+.pane > .morph-plate { left: 0; top: 0; padding: 0; margin: 0; transform-origin: 0 0; will-change: transform; overflow: hidden; }      /* (the header's paint, not its spacing) */
 /* the tile's own paint over the plate at the tile's end of the move: where a theme paints the two differently
    (Black Gold), the colour is carried across rather than cut */
 .morph-plate > i {
@@ -1607,18 +1592,18 @@ dialog.stage::backdrop { background: var(--bg); animation: scrim-in var(--t-quic
   #list .row:not([data-done], .draft) > .card:not(.editing):hover, .result:hover, .agenda-item:hover, label:hover > :is(.theme-card, .pack-card) { filter: brightness(1.07); }
 }
 
-/* The toast, banners and the release hint come and go by transition (script: showSoft, hideSoft), so each has
-   an exit, either can be turned round part-way, and a second toast never blinks the first one out.
-   data-off is the away state; arriving starts from the same place. The toast rises from below and leaves that
-   way; the two at the top come down and go back up. Leaving takes about two thirds of arriving. */
-#toast, #banner:not(.trophy), #release-hint { transition: opacity var(--t-quick) linear, transform var(--t-move) var(--ease-out); }
+/* The toast and the release hint come and go by transition (script: showSoft, hideSoft), so each has an exit,
+   either can be turned round part-way, and a second toast never blinks the first one out. data-off is the
+   away state; arriving starts from the same place. The toast rises from below and leaves that way; the hint
+   at the top comes down and goes back up. Leaving takes about two thirds of arriving. (The trophy banner is
+   the rewards' own, and keeps its own entrance.) */
+#toast, #release-hint { transition: opacity var(--t-quick) linear, transform var(--t-move) var(--ease-out); }
 #toast[data-off] { opacity: 0; transform: translate(-50%, 12px) scale(0.96); pointer-events: none; transition-duration: var(--t-quick); }
 #toast[data-off="quick"] { transition-duration: var(--t-press); }             /* Undo was pressed: it is out of the way at once */
-#banner[data-off], #release-hint[data-off] { opacity: 0; transform: translate(-50%, -12px) scale(0.96); transition-duration: var(--t-quick); }
-#release-hint[data-off] { transition-duration: var(--t-press); }
+#release-hint[data-off] { opacity: 0; transform: translate(-50%, -12px) scale(0.96); transition-duration: var(--t-press); }
 @starting-style {
   #toast { opacity: 0; transform: translate(-50%, 12px) scale(0.96); }
-  #banner:not(.trophy), #release-hint { opacity: 0; transform: translate(-50%, -12px) scale(0.96); }
+  #release-hint { opacity: 0; transform: translate(-50%, -12px) scale(0.96); }
 }
 #toast-undo { transition: transform var(--t-quick) var(--spring-snap), background-color var(--t-quick); }
 /* The sync dot beside the app's name (script: syncDot). The words in the sync line stay the full answer. It hangs
@@ -1679,6 +1664,27 @@ body.sheet-up #home::before { animation-play-state: paused; }
 /* A choice card is pressed, lit or scaled as a layer of its own; the real radio button stays the top layer, so the
    touch always lands on it (it is invisible and covers the whole card). */
 :is(.theme-grid, .pack-grid, .card-grid) input { z-index: 1; }
+/* Rules this pass added to parts of the app that were already there, kept here with the rest of it. */
+@property --dim { syntax: "<number>"; inherits: false; initial-value: 1; }      /* a sheet's dimming under a drag: read by its backdrop only, so the sheet's own contents are not restyled each frame */
+/* the glint on the one primary button: */
+.dock-btn.primary.relit::before { animation-name: shimmer-again; }      /* lit again as its screen arrives (script toggles the class) */
+@keyframes shimmer-again { 0%, 78% { transform: translateX(-120%); } 100% { transform: translateX(120%); } }
+/* a chip on the Lists screen: */
+.pulse-chip.fresh { animation: chip-in var(--t-pop) var(--spring-pop) both; }      /* one that has just been earned (script): never on a redraw */
+/* the tick: */
+.check input:not(:checked)::after { transition-duration: 0s; }       /* un-ticking simply clears */
+/* a draft opened in place (tap below, Insert, spread) grows out of its own top edge, opaque almost at once, so
+   nothing behind it can be read through it */
+.row.draft.entering { position: relative; z-index: 2; animation: draft-in 200ms var(--ease-out); transform-origin: 50% 0; }
+@keyframes draft-in { from { opacity: 0.85; transform: scale(0.96); } 30% { opacity: 1; } }
+/* A sheet that has closed and is on its way out: already out of the way of every touch and of the keyboard. */
+dialog.sheet.leaving { z-index: 60; pointer-events: none; }
+/* a run of quick ticks: a wave of light travels down the rest of the list (script: comboWave fades each one in turn) */
+.card > .sheen {
+  position: absolute; inset: -1px; border-radius: inherit; pointer-events: none; opacity: 0;
+  background: linear-gradient(100deg, transparent 8%, oklch(var(--accent-lc) var(--accent-h, var(--h)) / 0.3) 46%, oklch(var(--accent-lc) var(--accent-h, var(--h)) / 0.12) 60%, transparent 92%);
+  box-shadow: inset 0 0 0 1.5px oklch(var(--accent-lc) var(--accent-h, var(--h)) / 0.7);
+}
 /* ================= end of MOTION (round 8) ================= */
 
 /* Swiping a list: the card follows the finger to a stop and is held there (script). The strip behind it stays

@@ -115,14 +115,16 @@ phone's status bar / Dynamic Island or home-indicator areas, and sit on top of t
 two springs, one only where a finger let go and one only to confirm something done (`dist/motion.js` and the `--t-*`, `--ease-*`,
 `--spring-*` tokens in the stylesheet). Everything a finger lands on answers as it lands, and lets go if the touch turns into a
 scroll or a swipe. The app opens in the look and on the screen it was left on, its content rising in once, never a half-drawn
-header or another theme first. Opening a list, its tile grows into the list's header and its name into the title; Back folds the
+header or another theme first (with Match phone, in the phone's light or dark as it is now). Opening a list, its tile grows into the list's header and its name into the title; Back folds the
 header into its tile while the other tiles stay still. Rows are kept from one redraw to the next, so only what changed moves: a
 tapped task shows its tick for a beat and then leaves to its side while the rows close up beneath it, never drawn over another
 task; "N done" and the header's count roll on. The edit tools, steps and the Done section open and close as one move; a typed date's
 chip makes room by gliding the rows; a carried task or list lifts, knocks at each new slot and springs into place on top of its
 neighbours; a repeating task ticks, holds and clears while its date rolls on. Sheets follow a finger from wherever they are, give a
 little when pulled up, dim less as they come down, leave at the speed they were thrown, glide up with the keyboard and to a new
-height; the toast and banners arrive and leave, and a second toast changes its words in place. A new theme dissolves in from the
+height (on a phone by moving and uncovering, their buttons held still); a task card opening for editing grows with its rounded
+lower edge whole on every frame. The toast and the release hint arrive and leave; a second toast nudges the one already there and
+changes its words in place only when they differ. A new theme dissolves in from the
 old room's colour, the segmented controls slide one thumb, and a small dot beside the name shows sync waiting (only after 600ms)
 or offline. Nothing waits on an animation, and every move can be turned round part-way. A tap restyles only what it touched:
 keep page-wide `:has()` rules (such as `body:has(...)`) out of the stylesheet, because with one in place every small change

@@ -240,7 +240,7 @@ function act(ops, { toast: message, undo: offerUndo = false, throws = false, toa
   else if (message) showToast(message, before, { delay: toastDelay });
   return true;
 }
-// Something small that comes and goes (the toast, a banner, the release hint). It arrives by a transition and
+// Something small that comes and goes (the toast, the release hint). It arrives by a transition and
 // leaves by one, so either can be turned round part-way and nothing ever blinks out. `data-off` is its away
 // state (stylesheet); `hidden` follows once it has left.
 function showSoft(node) {
@@ -1282,9 +1282,10 @@ function showRun() {
   if (run < 2) { badge.hidden = true; return; }
   badge.textContent = `×${run}`;
   badge.hidden = false;
-  badge.classList.remove('leave');
-  if (!calm.matches) badge.animate([{ transform: 'rotate(-8deg) scale(0.6)' }, { transform: 'rotate(6deg)' }], { duration: MOTION.popFor, easing: MOTION.pop });       // lands with a bounce each time it climbs
-  runTimer = setTimeout(() => { badge.classList.add('leave'); runTimer = setTimeout(() => { badge.hidden = true; }, calm.matches ? 0 : MOTION.quick + 20); }, RUN_WINDOW - 500);
+  badge.classList.remove('leave', 'bump');
+  void badge.offsetWidth;
+  badge.classList.add('bump');
+  runTimer = setTimeout(() => { badge.classList.add('leave'); runTimer = setTimeout(() => { badge.hidden = true; }, calm.matches ? 0 : 420); }, RUN_WINDOW - 500);
 }
 // A tick drawn on a box that was just checked: the box dips and pops, and the mark draws in from its left end.
 // (Used where the box is new from a redraw, so no transition of its own could show it.)
@@ -3873,10 +3874,9 @@ function showBanner(title, text, { trophy = false } = {}) {
   $('banner-text').textContent = text;
   const banner = $('banner');
   banner.classList.toggle('trophy', trophy);
-  if (trophy) { banner.hidden = true; void banner.offsetWidth; }       // (a trophy's own entrance starts over)
-  showSoft(banner);
+  banner.hidden = true; void banner.offsetWidth; banner.hidden = false;
   clearTimeout(bannerTimer);
-  bannerTimer = setTimeout(() => hideSoft(banner), 4200);
+  bannerTimer = setTimeout(() => { banner.hidden = true; }, 4200);
 }
 // Called only when the person's own tick cleared the list, never for changes from another device.
 function celebrate(list, reward) {

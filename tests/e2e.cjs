@@ -3653,9 +3653,10 @@ const motionTasks = async page => {
   // two deletes in a row: the toast is on show the whole time, its words change in place
   const swipeAway = async () => { const p = await center(page, '#open .row:nth-child(1) .text'); const f = await hand(page); await f.down(p); await f.to({ x: p.x - 230, y: p.y }, 8); await f.up(80); };
   await swipeAway(); await page.waitForTimeout(450);
-  await page.evaluate(() => { window.__toast = []; const t0 = performance.now(); const look = () => { const t = document.getElementById('toast'); window.__toast.push(t.hidden ? 0 : +getComputedStyle(t).opacity); if (performance.now() - t0 < 700) requestAnimationFrame(look); }; requestAnimationFrame(look); });
+  await page.evaluate(() => { window.__toast = []; window.__nudge = 1; const t0 = performance.now(); const look = () => { const t = document.getElementById('toast'); window.__toast.push(t.hidden ? 0 : +getComputedStyle(t).opacity); window.__nudge = Math.max(window.__nudge, new DOMMatrixReadOnly(getComputedStyle(t).transform).a); if (performance.now() - t0 < 700) requestAnimationFrame(look); }; requestAnimationFrame(look); });
   await swipeAway(); await page.waitForTimeout(750);
   assert.ok(Math.min(...await page.evaluate(() => window.__toast)) > 0.9, 'a second toast never blinks the first one out');
+  assert.ok(await page.evaluate(() => window.__nudge) > 1.005, 'but it nudges, so the second delete is seen to own it (and its Undo)');
   assert.deepEqual((await cueNames(page)).filter(c => c !== 'arm'), ['delete', 'delete'], 'each delete is one cue (the arming tick is the swipe\'s own)');
   await page.tap('#toast-undo'); await page.waitForTimeout(80);
   assert.equal(await page.getAttribute('#toast', 'data-off'), 'quick', 'Undo: the toast is leaving at once');

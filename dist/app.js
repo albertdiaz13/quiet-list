@@ -255,10 +255,12 @@ function hideSoft(node, { quick = false } = {}) {
 function showToast(message, before = null, { delay = 0 } = {}) {
   settle();                                    // the toast wears the room's colour
   const words = $('toast-text'), up = !toast.hidden && !toast.hasAttribute('data-off');
-  if (up && !calm.matches && words.textContent !== message) {
-    // already there: the pill stays, and only its words change
-    words.animate([{ opacity: 0 }, { opacity: 1 }], { duration: MOTION.press });
-    toast.animate([{ transform: 'translate(-50%, 0) scale(1.03)' }, { transform: 'translate(-50%, 0) scale(1)' }], { duration: MOTION.quick, easing: MOTION.out });
+  if (up && !calm.matches) {
+    // already there: the pill stays and gives a small nudge, so a second delete is seen to own it (and its Undo)
+    // now; its words cross-fade only if they change
+    if (words.textContent !== message) words.animate([{ opacity: 0 }, { opacity: 1 }], { duration: MOTION.press });
+    toast.nudge?.cancel();
+    toast.nudge = toast.animate([{ transform: 'translate(-50%, 0) scale(1.03)' }, { transform: 'translate(-50%, 0) scale(1)' }], { duration: MOTION.quick, easing: MOTION.out });
   }
   words.textContent = message;
   $('toast-undo').hidden = !before;

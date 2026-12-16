@@ -29,6 +29,13 @@ res = await fetch(base + '/api/ops', { method: 'POST', headers: { ...json, cooki
 assert.equal((await res.json()).results[0].ok, true);
 assert.deepEqual((await state(tablet)).doc.lists[0].tasks.map(t => t.text), ['Buy stamps']);
 assert.equal((await fetch(base + '/api/state')).status, 401);
+// sync names the account it holds: asked for someone else's lists, this session is refused and nothing is changed
+res = await fetch(base + '/api/state', { headers: { cookie: phone, 'x-quiet-user': 'someone-else' } });
+assert.deepEqual([res.status, (await res.json()).otherAccount], [401, true]);
+res = await fetch(base + '/api/ops', { method: 'POST', headers: { ...json, cookie: phone, 'x-quiet-user': 'someone-else' }, body: JSON.stringify({ ops: [{ opId: randomUUID(), op: { type: 'add_item', listId: list.id, id: randomUUID(), text: 'Not for this account' } }] }) });
+assert.equal(res.status, 401);
+assert.equal((await fetch(base + '/api/state', { headers: { cookie: phone, 'x-quiet-user': name } })).status, 200);
+assert.deepEqual((await state(phone)).doc.lists[0].tasks.map(t => t.text), ['Buy stamps']);
 
 assert.equal((await fetch(base + '/mcp', { method: 'POST', headers: { 'content-type': 'application/json' }, body: '{}' })).status, 401);
 const redirectUri = 'https://assistant.example/callback';

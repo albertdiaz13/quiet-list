@@ -4062,7 +4062,9 @@ const rewardsCalm = watched(async page => {
   await run('Focus session: choose three, full screen, its own celebration (phone)', devices['iPhone 13'], focusFlow());
   await run('Focus session (desktop)', desktop, focusFlow());
   await run('Focus session with Reduce Motion', { ...devices['Pixel 7'], reducedMotion: 'reduce' }, focusFlow(true));
-  await run('Top-edge swipe: hint, release, cancel; scrolling and other gestures untouched', { ...devices['iPhone 13'], viewport: { width: 393, height: 852 }, fixture: existingData() }, topEdgeSwipe);
+  // (well up the reward ladder: on a loaded machine a slow test-rig drag can end in a pull-up sweep, and 45 tasks cleared is five short of a
+  // reward whose card would then wait for an answer; rewards have scenarios of their own)
+  await run('Top-edge swipe: hint, release, cancel; scrolling and other gestures untouched', { ...devices['iPhone 13'], viewport: { width: 393, height: 852 }, fixture: earned(existingData()) }, topEdgeSwipe);
   await run('Top-edge swipe is absent on desktop', calmDesktop, topEdgeCalm);
   await run('While typing, the way back to all lists stays one tap away', devices['iPhone 13'], wayBackWhileTyping);
   await run('While typing, the way back (Reduce Motion)', { ...devices['Pixel 7'], reducedMotion: 'reduce' }, wayBackWhileTyping);

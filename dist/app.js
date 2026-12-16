@@ -40,7 +40,7 @@ let state = loaded.state;
 // Account mode: lists come from the server (with an on-device copy). Local mode: this browser only.
 let account = null;            // { username } while signed in
 let server = null;             // { signupOpen, signup, mcpUrl } once a server has answered
-const sync = createAccountSync({ storage, onChange: adoptRemote, onStatus: renderSyncLine });
+const sync = createAccountSync({ storage, onChange: adoptRemote, onStatus: syncStatus, onSignedOut: () => accountTools.sessionSeen(null) });
 const resumed = sync.resume();
 if (resumed) { account = { username: resumed }; state = sync.current(); }
 let prefs = {};
@@ -1779,11 +1779,14 @@ for (const dialog of document.querySelectorAll('dialog.sheet')) {
     dialog.classList.remove('dragging', 'settling');
     dialog.style.transform = '';
   };
-  dialog.addEventListener('cancel', () => leaveSheet(dialog));          // Escape and the phone's back gesture
+  dialog.addEventListener('cancel', event => {                          // Escape and the phone's back gesture
+    if (dialog.hasAttribute('data-stay')) event.preventDefault();       // this sheet has one way out: its own button
+    else leaveSheet(dialog);
+  });
   // Drag the handle or the title bar down to dismiss (phones). Buttons in the bar still work as buttons.
   for (const zone of [grab, dialog.querySelector('.sheet-head')].filter(Boolean)) {
     zone.addEventListener('pointerdown', event => {
-      if (event.button || wide.matches || event.target.closest('button, input, a')) return;
+      if (event.button || wide.matches || dialog.hasAttribute('data-stay') || event.target.closest('button, input, a')) return;
       const y0 = event.clientY;
       let dy = 0, lastY = y0, lastTime = event.timeStamp, speed = 0;
       const move = ev => {
@@ -1812,7 +1815,7 @@ for (const dialog of document.querySelectorAll('dialog.sheet')) {
   dialog.addEventListener('click', event => {
     // A sheet opened by a gesture can receive that same gesture's trailing tap; ignore it.
     const fresh = performance.now() - Number(dialog.dataset.openedAt || 0) < 250;
-    if ((event.target === dialog && !fresh) || event.target.closest('[data-close]')) dialog.close();
+    if ((event.target === dialog && !fresh && !dialog.hasAttribute('data-stay')) || event.target.closest('[data-close]')) dialog.close();
   });
 }
 
@@ -2261,6 +2264,15 @@ function renderSyncLine(status = {}) {
   $('account-sync').textContent = account ? text.replace(/ \(.*\)\.$/, '.') : '';
 }
 $('sync-action').addEventListener('click', () => $('open-settings').click());
+// Every report from sync. The moment this device turns out to be signed out, an open Settings sheet stops offering
+// what only a signed-in device can do.
+let wasSignedOut = false;
+function syncStatus(status) {
+  renderSyncLine(status);
+  if (status.signedOut === wasSignedOut) return;
+  wasSignedOut = status.signedOut;
+  if (status.signedOut && settingsDialog.open) { renderAccount(); renderReminders(); settingsStatus('This device has been signed out.'); }
+}
 
 function localListsExist() {
   try { return !!storage.getItem(STORAGE_KEY); } catch { return false; }
@@ -2368,7 +2380,11 @@ $('migrate-yes').addEventListener('click', () => {
 const accountTools = createAccountTools({
   standalone: () => STANDALONE,
   server: () => server,
+  storage,
   username: () => (account && !sync.isSignedOut() ? account.username : null),
+  // The account whose lists this device holds, signed in or not.
+  held: () => (account ? { username: account.username, signedOut: sync.isSignedOut() } : null),
+  pending: () => sync.pending(),
   openSheet,
   status: settingsStatus,
   ownLists: backupDoc,
@@ -2385,18 +2401,19 @@ const accountTools = createAccountTools({
     this.keepReminders();
     return true;
   },
-  // The account has ended on the server (deleted, or signed out everywhere), so this device lets go of it too.
-  // After a deletion, `keep` is stored as this browser's own lists first; false means the browser refused to store it.
+  // This device lets go of the account (it was deleted, signed out everywhere, or the person chose to). `keep` is
+  // the lists that stay as this browser's own; they are stored first, before anything that waits, so they are on
+  // the device whatever happens next. Returns false when the browser refused to store them.
   async leave(keep = null) {
+    const stored = !keep || store.save(keep);
+    prefs.pushOn = false; savePrefs();
+    leaveAccount(keep);
+    renderAccount();
+    renderReminders();
     try {
       const subscription = pushReady() ? await (await navigator.serviceWorker.getRegistration())?.pushManager.getSubscription() : null;
       if (subscription) await subscription.unsubscribe();
     } catch { /* best effort: the server has already forgotten this device */ }
-    prefs.pushOn = false; savePrefs();
-    const stored = !keep || store.save(keep);
-    leaveAccount(keep);
-    renderAccount();
-    renderReminders();
     return stored;
   },
   finish(message) { settingsDialog.close(); showToast(message); },
@@ -2409,6 +2426,8 @@ $('login-form').addEventListener('submit', async event => {
   error.textContent = '';
   $('login-submit').disabled = true;
   try {
+    const stuck = accountTools.blocks($('login-name').value, 'Below,');
+    if (stuck) { error.textContent = stuck; return; }
     const body = { username: $('login-name').value, password: $('login-password').value };
     if (signingUp) body.setupCode = $('login-setup').value;
     const result = await api('POST', signingUp ? '/api/signup' : '/api/login', body);
@@ -2436,11 +2455,14 @@ $('logout').addEventListener('click', async () => {
     if (subscription) { await api('POST', '/api/push/unsubscribe', { endpoint: subscription.endpoint }); await subscription.unsubscribe(); }
   } catch { /* best effort: the server also drops devices the push service reports gone */ }
   prefs.pushOn = false; savePrefs();
+  const keep = await accountTools.heldBack();    // normally nothing; the lists, if a deletion of this account may have gone through unanswered
   try { await api('POST', '/api/logout'); } catch { /* offline: the device copy is still removed below */ }
-  leaveAccount();
+  if (keep) store.save(keep);
+  leaveAccount(keep);
   renderAccount();
   renderReminders();
-  settingsStatus('Signed out. This device no longer holds your account lists.');
+  settingsStatus(keep ? 'Signed out. An earlier request to delete this account was never answered, so its lists were kept on this device in case it went through.'
+    : 'Signed out. This device no longer holds your account lists.');
 });
 $('copy-mcp').addEventListener('click', async () => {
   try { await navigator.clipboard.writeText($('mcp-url').textContent); settingsStatus('Connector address copied.'); }
@@ -2465,8 +2487,11 @@ async function checkSession() {
     server = { signupOpen: !!result.data.signupOpen, signup: result.data.signup, mcpUrl: result.data.mcpUrl };
     const user = result.data.user;
     if (user && account?.username === user.username) sync.pull();          // already running from the device copy
-    else if (user) { if (account) sync.stop({ forget: true }); await enterAccount(user.username); }
-    else if (account) sync.markSignedOut();      // keep showing the device copy; ask to sign in again
+    else if (user && !account) await enterAccount(user.username);
+    // Nobody is signed in, or someone other than the account whose lists this device holds: keep showing the
+    // device copy as signed out. What happens to those lists is the person's choice (Settings, Account), never a side effect.
+    else if (account) sync.markSignedOut();
+    accountTools.sessionSeen(user?.username ?? null);
   } catch {
     if (account) renderSyncLine({ online: false });
   }
@@ -3641,6 +3666,8 @@ $('join-form').addEventListener('submit', async event => {
   try {
     let listId = null, recoveryCode = null;
     if (!signedIn()) {
+      const stuck = accountTools.blocks($('join-name').value);
+      if (stuck) { error.textContent = stuck; return; }
       const body = { username: $('join-name').value, password: $('join-password').value, ...(joinNew ? { inviteCode: joinCode } : {}) };
       const result = await api('POST', joinNew ? '/api/signup' : '/api/login', body);
       if (!result.ok) { error.textContent = result.data?.error ?? 'That did not work. Try again.'; return; }

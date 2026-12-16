@@ -1246,6 +1246,60 @@ dialog.stage::backdrop { background: var(--bg); }
   .trophy.earned .trophy-badge, .trophy.earned .trophy-badge::after,
   .title.holding, .tile-name.holding, .rename-field, .renamed, .tile.swept::before, #banner.trophy, #banner.trophy svg { animation: none !important; }
 }
+
+/* ==========================================================================
+   Accounts and store readiness (dist/account.js): the Manage account rows, the account sheet,
+   the recovery code, and the About links. Everything for that module is in this one block.
+   ========================================================================== */
+/* Red words on a surface: the light themes need a deeper red than their red buttons use, or frosted glass
+   at full transparency drops the words under 4.5:1 (measured). */
+:root { --danger-ink: var(--danger); }
+:root[data-theme="light"], :root[data-theme="sunset"] { --danger-ink: oklch(0.45 0.2 25); }
+#migrate-stack:has(> #migrate-open[hidden]) { display: none; }       /* an empty stack would leave a gap */
+#account-in > h3 { margin-top: 20px; }
+.forgot { display: block; min-height: 44px; margin: -8px 0 0 -6px; padding: 0 6px; border-radius: 10px; font-size: 0.875rem; color: var(--muted); text-decoration: underline; text-underline-offset: 3px; }
+@media (hover: hover) { .forgot:hover { color: var(--ink); } }
+#login-form #signup-hint { margin: 2px 0 6px; }
+.manage .risky { margin-top: 10px; color: var(--danger-ink); }       /* set a little apart: it is the one that cannot be undone */
+.row-link { display: flex; align-items: center; justify-content: space-between; gap: 12px; color: inherit; text-decoration: none; -webkit-touch-callout: none; }
+.row-link svg { flex: none; width: 18px; height: 18px; color: var(--muted); transform: scaleX(-1); }
+.row-link:active { transform: scale(0.985); }
+.about-version { margin-top: 12px; }
+#account-out { margin-top: 6px; }                                     /* signed out, lists still here: the ways on besides signing in */
+#account-out .note { margin-bottom: 8px; }
+#account-out .row-btn { padding-block: 10px; line-height: 1.3; }       /* on the narrowest phones these two run to a second line */
+#account-title:focus { outline: none; }                               /* focused only to keep the keyboard's place in Settings; it is not a control */
+#acct-form [data-field] { margin-top: 14px; }
+/* Show or Hide, inside the right end of the new-password field. */
+.peek-row { position: relative; }
+.peek-row .field { padding-right: 78px; }
+.peek { position: absolute; top: 4px; right: 4px; height: 46px; min-width: 64px; padding: 0 12px; border-radius: 6px; font-size: 0.875rem; font-weight: 600; color: var(--muted); }
+@media (hover: hover) { .peek:hover { color: var(--ink); } }
+#acct-form [data-field] .note { margin-top: -4px; }
+#acct-error:empty { display: none; }
+#acct-error { margin-top: 12px; }
+#acct-error, #login-error { color: var(--danger-ink); }
+.erased { list-style: disc; margin-top: 12px; padding: 14px 16px 14px 36px; display: grid; gap: 7px; border-radius: 18px; background: var(--well); border: 1px solid var(--edge); font-size: 0.9375rem; line-height: 1.4; }
+.erased li::marker { color: var(--danger-ink); }
+.kept { margin-top: 12px; font-size: 0.9375rem; line-height: 1.5; }
+/* Two lines of two groups, with the hyphens showing, so it reads (and is written down) left to right. */
+.code-card {
+  display: grid; grid-template-columns: auto auto; justify-content: center; gap: 12px 0; margin-top: 16px; padding: 22px 8px;
+  border-radius: 20px; background: var(--well); border: 1px solid var(--edge);
+  font: 700 1.5rem/1.1 ui-monospace, "SF Mono", SFMono-Regular, Menlo, Consolas, "Liberation Mono", monospace; letter-spacing: 0.12em;
+  -webkit-user-select: all; user-select: all;
+}
+.code-card span:not(:last-child)::after { content: "-"; color: var(--muted); }
+#login-submit { white-space: nowrap; }
+.code-in { font-family: ui-monospace, "SF Mono", SFMono-Regular, Menlo, Consolas, "Liberation Mono", monospace; letter-spacing: 0.04em; text-transform: uppercase; }
+.code-in::placeholder { letter-spacing: 0; }
+/* The account sheet's two buttons share a row; on the narrowest phones they stack, the main one on top. */
+#acct-form .sheet-foot .quiet-btn { padding: 0 12px; }
+#acct-submit { white-space: nowrap; }
+@media (max-width: 349px) {
+  #acct-form .sheet-foot { flex-direction: column-reverse; align-items: stretch; }
+  #acct-form .sheet-foot .spacer { display: none; }
+}
 </style>
 <svg class="sprite" aria-hidden="true" focusable="false">
   <defs>
@@ -1787,7 +1841,7 @@ dialog.stage::backdrop { background: var(--bg); }
       </section>
 
       <section id="account" aria-labelledby="account-title">
-        <h3 id="account-title">Account</h3>
+        <h3 id="account-title" tabindex="-1">Account</h3>
         <p id="account-none" class="note">This copy runs without a server, so lists stay in this browser on this device. Nothing syncs and no assistant can reach them.</p>
 
         <form id="login-form" hidden>
@@ -1796,6 +1850,8 @@ dialog.stage::backdrop { background: var(--bg); }
           <input id="login-name" class="field" type="text" autocomplete="username" autocapitalize="none" spellcheck="false" maxlength="80">
           <label for="login-password">Password</label>
           <input id="login-password" class="field" type="password" autocomplete="current-password" maxlength="200">
+          <button type="button" id="forgot-open" class="forgot">Forgot password?</button>
+          <p id="signup-hint" class="note" hidden>Pick any username and a password of at least 12 characters. No email needed.</p>
           <div id="setup-row" hidden>
             <label for="login-setup">Setup code</label>
             <input id="login-setup" class="field" type="password" autocomplete="off" maxlength="200">
@@ -1809,6 +1865,14 @@ dialog.stage::backdrop { background: var(--bg); }
           </div>
         </form>
 
+        <div id="account-out" hidden>
+          <p class="note">Not signing in again?</p>
+          <div class="stack">
+            <button type="button" id="account-keep" class="row-btn">Keep these lists on this device</button>
+            <button type="button" id="account-forget" class="row-btn">Remove them from this device</button>
+          </div>
+        </div>
+
         <div id="account-in" hidden>
           <p class="note">Signed in as <b id="account-name"></b>. <span id="account-sync"></span></p>
           <div id="migrate" class="confirm" hidden>
@@ -1819,9 +1883,16 @@ dialog.stage::backdrop { background: var(--bg); }
               <button type="button" id="migrate-yes" class="solid-btn">Copy to my account</button>
             </div>
           </div>
-          <div class="stack">
+          <div class="stack" id="migrate-stack">
             <button type="button" id="migrate-open" class="row-btn" hidden>Copy this browser’s own lists into my account</button>
+          </div>
+          <h3 id="manage-title">Manage account</h3>
+          <div class="stack manage" role="group" aria-labelledby="manage-title">
+            <button type="button" id="account-password" class="row-btn">Change password</button>
+            <button type="button" id="account-recovery" class="row-btn">Recovery code</button>
             <button type="button" id="logout" class="row-btn">Sign out on this device</button>
+            <button type="button" id="account-signout-all" class="row-btn">Sign out everywhere</button>
+            <button type="button" id="account-delete" class="row-btn risky">Delete account…</button>
           </div>
           <h3>Assistants</h3>
           <p class="note">To let an assistant work with your lists, give it this connector address. It will send you back here to approve it. It can add, edit, move and delete tasks and lists, but anything it deletes goes to Recently deleted, and it cannot change sharing or your account.</p>
@@ -1869,12 +1940,70 @@ dialog.stage::backdrop { background: var(--bg); }
           <dt>Zoom</dt><dd>Two-finger zoom is off over the rows so the spread gesture can insert there. It still works on the title area, your phone's own zoom still works, and Text size above makes everything larger.</dd>
         </dl>
       </details>
+
+      <section id="about" aria-labelledby="about-title">
+        <h3 id="about-title">About</h3>
+        <div class="stack" id="about-links">
+          <a id="about-privacy" class="row-btn row-link" href="privacy.html?from=settings">Privacy<svg aria-hidden="true"><use href="#i-back"/></svg></a>
+          <a id="about-support" class="row-btn row-link" href="support.html?from=settings">Support<svg aria-hidden="true"><use href="#i-back"/></svg></a>
+          <a id="about-delete" class="row-btn row-link" href="delete-account.html?from=settings" hidden>Delete account<svg aria-hidden="true"><use href="#i-back"/></svg></a>
+        </div>
+        <p class="note about-version">Quiet List, version <span id="about-version"></span></p>
+      </section>
     </div>
     <footer class="sheet-foot">
       <p id="settings-status" class="note" role="status" aria-live="polite"></p>
       <button type="button" id="settings-close" class="solid-btn">Done</button>
     </footer>
   </div>
+</dialog>
+
+<dialog id="account-dialog" class="sheet" aria-labelledby="acct-title" aria-describedby="acct-lead">
+  <form id="acct-form" class="sheet-frame" novalidate>
+    <header class="sheet-head">
+      <h2 id="acct-title">Account</h2>
+      <button type="button" id="acct-close" class="icon-btn" data-close aria-label="Close"><svg><use href="#i-close"/></svg></button>
+    </header>
+    <div class="sheet-body" id="acct-body" tabindex="-1">
+      <p id="acct-lead" class="lead"></p>
+      <ul id="acct-erased" class="erased" hidden>
+        <li>Your username, password and recovery code</li>
+        <li>Your synced lists and what is in Recently deleted</li>
+        <li>Sharing: lists you share stop being shared, and you leave lists shared with you</li>
+        <li>Reminders, on every device</li>
+        <li>Assistant connections</li>
+      </ul>
+      <p id="acct-kept" class="kept" hidden>Your own lists stay on this device as a local copy, with no account and no sync.</p>
+      <div id="acct-code" class="code-card" role="group" aria-label="Your recovery code" hidden><span></span><span></span><span></span><span></span></div>
+      <div data-field="user" hidden>
+        <label for="acct-user">Username</label>
+        <input id="acct-user" class="field" type="text" autocomplete="username" autocapitalize="none" spellcheck="false" maxlength="80">
+      </div>
+      <div data-field="code" hidden>
+        <label for="acct-code-in">Recovery code</label>
+        <input id="acct-code-in" class="field code-in" type="text" autocomplete="off" autocapitalize="characters" autocorrect="off" spellcheck="false" maxlength="40" placeholder="XXXXX-XXXXX-XXXXX-XXXXX">
+      </div>
+      <div data-field="current" hidden>
+        <label for="acct-current" id="acct-current-label">Password</label>
+        <input id="acct-current" class="field" type="password" autocomplete="current-password" maxlength="200">
+      </div>
+      <div data-field="next" hidden>
+        <label for="acct-next">New password</label>
+        <div class="peek-row">
+          <input id="acct-next" class="field" type="password" autocomplete="new-password" autocapitalize="none" spellcheck="false" maxlength="200" aria-describedby="acct-next-hint">
+          <button type="button" id="acct-next-show" class="peek" aria-label="Show the new password">Show</button>
+        </div>
+        <p id="acct-next-hint" class="note">At least 12 characters.</p>
+      </div>
+      <p id="acct-error" class="error" role="alert"></p>
+    </div>
+    <footer class="sheet-foot">
+      <span class="spacer"></span>
+      <button type="button" id="acct-cancel" class="quiet-btn" data-close>Cancel</button>
+      <button type="button" id="acct-copy" class="quiet-btn strong" hidden>Copy</button>
+      <button type="submit" id="acct-submit" class="solid-btn">Continue</button>
+    </footer>
+  </form>
 </dialog>
 <script type="module">
 // Quiet List data model. Pure functions over a plain JSON document: no DOM, no storage.
@@ -2650,7 +2779,50 @@ function safeStorage() {
 // a dropped connection cannot apply twice. Nothing here touches the browser-local lists.
 
 const CACHE_KEY = 'quiet-list-account';
-const POLL_MS = 8000;
+// How often an open app looks at the server. Changes made here are always sent at once; this is only about
+// noticing changes made elsewhere. A server on a free plan has a daily allowance of requests, so an app
+// nobody is touching asks far less often, and a hidden or offline one does not ask at all.
+const POLL_ACTIVE_MS = 8000;        // someone is using the app
+const POLL_IDLE_MS = 30000;         // it is open, but nothing has been touched for a minute
+const ACTIVE_FOR_MS = 60000;
+
+// The wait before the next look, or null for "not until something wakes us".
+function pollDelay({ visible, online, idleFor, failing = false }) {
+  if (!visible || !online) return null;
+  if (failing) return POLL_IDLE_MS;        // the server is not answering: keep trying, gently
+  return idleFor < ACTIVE_FOR_MS ? POLL_ACTIVE_MS : POLL_IDLE_MS;
+}
+
+// Runs `look` on that rhythm. `visible`, `online` and `failing` are asked each time, never cached.
+function createPoller({ look, visible, online, failing = () => false, now = () => Date.now() }) {
+  let timer = null, lastTouch = 0, lastLook = -Infinity, running = false;
+  const lookNow = () => { lastLook = now(); look(); };
+  function plan() {
+    clearTimeout(timer); timer = null;
+    if (!running) return;
+    const delay = pollDelay({ visible: visible(), online: online(), idleFor: now() - lastTouch, failing: failing() });
+    if (delay != null) timer = setTimeout(() => { timer = null; lookNow(); plan(); }, delay);
+  }
+  // Back on screen, back online, or a push message arrived: look now, then carry on. Coming back to the app
+  // fires several of these together (focus and visibility); they share one look.
+  function wake() {
+    if (!running) return;
+    if (visible() && online() && now() - lastLook >= 1000) lookNow();
+    plan();
+  }
+  return {
+    wake,
+    refresh: plan,          // something the rhythm depends on has changed (the server started or stopped answering)
+    start() { running = true; lastTouch = now(); plan(); },
+    stop() { running = false; plan(); },
+    // A touch, a key or a click. The first one after a quiet minute looks at once, so what is on screen is current.
+    touched() {
+      const wasIdle = now() - lastTouch >= ACTIVE_FOR_MS;
+      lastTouch = now();
+      if (running && wasIdle) wake();
+    },
+  };
+}
 
 async function api(method, path, body, headers = {}) {
   const response = await fetch(path, {
@@ -2665,13 +2837,17 @@ async function api(method, path, body, headers = {}) {
   return { status: response.status, ok: response.ok, data };
 }
 
-function createAccountSync({ storage, onChange, onStatus }) {
+// `onSignedOut` is called when the server itself refuses this device's session (a 401 to one of its own requests).
+function createAccountSync({ storage, onChange, onStatus, onSignedOut = () => {} }) {
   let username = null, base = null, version = 0, queue = [];
-  let held = false, sending = false, online = true, signedOut = false, poll = 0, retry = 0;
+  let held = false, sending = false, online = true, signedOut = false, retry = 0;
 
   const persist = () => { try { storage.setItem(CACHE_KEY, JSON.stringify({ username, version, base, queue })); } catch { /* cache only */ } };
   const report = () => onStatus({ username, pending: queue.length, online, signedOut, sending });
+  // Whether the last request got through. The polling rhythm depends on it, so it is told when this flips.
+  const reached = ok => { if (online !== ok) { online = ok; poller.refresh(); } };
   const active = () => !!username && !!base;
+  const refused = () => { signedOut = true; onSignedOut(); };
 
   function current() {
     const doc = structuredClone(base);
@@ -2683,13 +2859,13 @@ function createAccountSync({ storage, onChange, onStatus }) {
     if (!username || sending || signedOut) return;
     try {
       const result = await api('GET', '/api/state', undefined, base ? { 'if-none-match': `"${version}"` } : {});
-      online = true;
-      if (result.status === 401) signedOut = true;
+      reached(true);
+      if (result.status === 401) refused();
       else if (result.status === 200 && result.data?.doc && !sending && result.data.version >= version) {   // never step back to an older copy
         base = result.data.doc; version = result.data.version;
         persist(); onChange();
       }
-    } catch { online = false; }
+    } catch { reached(false); }
     report();
   }
 
@@ -2701,8 +2877,8 @@ function createAccountSync({ storage, onChange, onStatus }) {
     const sent = new Set(batch.map(entry => entry.opId));
     try {
       const result = await api('POST', '/api/ops', { ops: batch });
-      online = true;
-      if (result.status === 401) signedOut = true;
+      reached(true);
+      if (result.status === 401) refused();
       else if (result.ok && result.data?.doc) {
         queue = queue.filter(entry => !sent.has(entry.opId));
         base = result.data.doc; version = result.data.version;
@@ -2711,17 +2887,24 @@ function createAccountSync({ storage, onChange, onStatus }) {
         queue = queue.filter(entry => !sent.has(entry.opId));   // the server will never accept these; do not wedge the queue
         persist(); onChange();
       }
-    } catch { online = false; }
+    } catch { reached(false); }
     sending = false; report();
     if (queue.length && !held && !signedOut) retry = setTimeout(flush, online ? 50 : 5000);
   }
 
-  const wake = () => { if (document.visibilityState === 'visible') { flush(); pull(); } };
+  const visible = () => document.visibilityState === 'visible';
+  // While changes are waiting, sending them is what brings the newest copy back, so there is nothing to look for.
+  const poller = createPoller({ look: () => { if (!queue.length) pull(); }, visible, online: () => navigator.onLine !== false, failing: () => !online });
+  const wake = () => { if (visible()) flush(); poller.wake(); };
+  const touched = () => poller.touched();
+  const pushed = event => { if (event.data?.type === 'sync') poller.wake(); };       // the offline worker says a push message came in
   function listen(on) {
-    clearInterval(poll);
-    const change = on ? addEventListener : removeEventListener;
-    change('online', wake); change('focus', wake); document[on ? 'addEventListener' : 'removeEventListener']('visibilitychange', wake);
-    if (on) poll = setInterval(() => { if (document.visibilityState === 'visible' && !queue.length) pull(); }, POLL_MS);
+    const change = on ? 'addEventListener' : 'removeEventListener';
+    for (const type of ['online', 'focus']) window[change](type, wake);
+    document[change]('visibilitychange', wake);
+    for (const type of ['pointerdown', 'keydown', 'touchstart']) window[change](type, touched, { capture: true, passive: true });
+    navigator.serviceWorker?.[change]('message', pushed);
+    if (on) poller.start(); else poller.stop();
   }
 
   return {
@@ -2914,6 +3097,375 @@ function createSound({ enabled = true } = {}) {
   };
 }
 
+// Looking after an account: change the password, make a recovery code, use one after forgetting the
+// password, sign out everywhere, delete the account, and let go of an account this device is signed out of.
+// Also the About links at the end of Settings.
+//
+// app.js owns the lists, sync and the Settings sheet. It hands this module a handful of functions
+// (`app`, below) and calls it when the Account section is drawn (render), when the server hands over a
+// recovery code (showCode), when the server has said who is signed in (sessionSeen), before signing in
+// (blocks) or out (heldBack), and once at start-up (start).
+
+const APP_VERSION = '0.8.0';
+const KEPT_KEY = 'quiet-list-kept';
+// A delete request that got no answer is either carried out within moments or never. An account that is still
+// signed in this long afterwards was not deleted.
+const UNANSWERED_MS = 10 * 60 * 1000;
+
+// After an account is deleted its own lists stay on the device, as the browser's lists. Lists the browser
+// already held from before signing in are kept beside them (the import never overwrites anything), and so is
+// what was in its Recently deleted. Returns null when the account has no list of its own to keep; throws
+// when the two sets do not fit together, so the caller can stop before anything is deleted.
+function listsToKeep(own, local = null) {
+  let doc;
+  try { doc = validate(structuredClone(own)); } catch { return null; }
+  if (!local) return doc;
+  const mine = new Set(doc.lists.map(list => list.id));
+  const others = local.lists.filter(list => !mine.has(list.id) && !list.link);
+  if (others.length) applyOp(doc, { type: 'import_lists', lists: structuredClone(others) });
+  const binned = new Set(trashOf(doc).map(entry => entry.id));
+  const older = trashOf(local).filter(entry => !binned.has(entry.id));
+  if (older.length) doc.trash = [...trashOf(doc), ...structuredClone(older)];
+  return validate(doc);
+}
+
+// The lists set aside on the device before the server is asked to delete an account, with whose they are and when.
+// If the answer never arrives (a dropped connection, the app closed mid-request) the account may be gone all the
+// same; this copy is then what the device falls back on. It is cleared only once the deletion is known to have
+// happened (the lists become the device's own) or known not to have.
+function createAside(storage, now = () => Date.now()) {
+  const read = () => { try { const kept = JSON.parse(storage.getItem(KEPT_KEY)); return kept?.username ? kept : null; } catch { return null; } };
+  return {
+    read,
+    set(username, state) { try { storage.setItem(KEPT_KEY, JSON.stringify({ username, state, at: now() })); return true; } catch { return false; } },
+    drop() { try { storage.removeItem(KEPT_KEY); } catch { /* nothing to clear */ } },
+    // What the server's word on who is signed in means for the copy: 'adopt' (the session is gone, so the deletion
+    // went through), 'drop' (that account is still signed in long after the request), or 'wait' (too soon to say,
+    // someone else is signed in, or the server could not be asked: undefined).
+    verdict(signedInAs) {
+      const kept = read();
+      if (!kept) return 'none';
+      if (signedInAs === null) return 'adopt';
+      return signedInAs === kept.username && now() - kept.at > UNANSWERED_MS ? 'drop' : 'wait';
+    },
+  };
+}
+
+const ACCOUNT_JOBS = {
+  password: { title: 'Change password', fields: ['current', 'next'], currentLabel: 'Current password', go: 'Change password',
+    lead: 'Your other devices are signed out when the password changes; this one stays signed in. Lists already on those devices stay visible there until they are removed on that device.' },
+  recovery: { title: 'Recovery code', fields: ['current'], go: 'Make a new code',
+    lead: 'A recovery code lets you set a new password if you ever forget yours. Making a new code switches the old one off.' },
+  everywhere: { title: 'Sign out everywhere', fields: [], go: 'Sign out everywhere',
+    lead: 'This signs you out on every phone, tablet and computer, including this one. Lists already on another device stay visible there until they are removed on that device. Assistants you connected stay connected.' },
+  delete: { title: 'Delete account', fields: ['current'], currentLabel: 'Type your password to confirm', go: 'Delete my account', danger: true,
+    lead: 'This erases everything below from the server, for good. It cannot be undone.' },
+  recover: { title: 'Forgot password', fields: ['user', 'code', 'next'], go: 'Set new password',
+    lead: 'Enter your username, the recovery code you saved when you made your account, and a new password.' },
+  code: { title: 'Your recovery code', fields: [], go: 'I have saved it',
+    lead: 'Keep this somewhere safe. It is the only way back into your account if you forget your password, and it is shown only this once.' },
+  forget: { title: 'Remove from this device', fields: [], go: 'Remove from this device', danger: true, lead: '' },
+};
+const TOO_MANY_LISTS = 'This device also holds lists from before you signed in, and together with your account’s there are more than fit. Remove a few lists, then try again.';
+const NOT_STORED = 'This browser could not store your lists, so download a backup before you close it.';
+const LOGIN_INTRO = 'Sign in to keep your lists on your account and see them on every device. The lists already in this browser stay here untouched.';
+
+function createAccountTools(app) {
+  const $ = id => document.getElementById(id);
+  const dialog = $('account-dialog'), form = $('acct-form'), error = $('acct-error'), submit = $('acct-submit'), peek = $('acct-next-show');
+  const fields = { user: $('acct-user'), code: $('acct-code-in'), current: $('acct-current'), next: $('acct-next') };
+  const aside = createAside(app.storage);
+  let job = null, busy = false, shownCode = '', finishing = false;
+
+  // Delete stays out of reach until a password is typed; everything else explains itself when pressed.
+  const ready = () => { submit.disabled = busy || (job === 'delete' && !fields.current.value); };
+  // Says what went wrong, in the sheet, where it can be seen even on a small screen with the keyboard up.
+  function say(message) {
+    error.textContent = message;
+    error.scrollIntoView({ block: 'nearest' });
+  }
+  function fail(message, field) {
+    field?.focus();
+    say(message);
+    return false;
+  }
+  function paintCode(code) {
+    shownCode = code;
+    const groups = code.split('-');
+    $('acct-code').hidden = !code;
+    [...$('acct-code').children].forEach((span, i) => { span.textContent = groups[i] ?? ''; });
+  }
+  // The new password, readable or not. It starts hidden every time the sheet opens.
+  function showNext(visible) {
+    fields.next.type = visible ? 'text' : 'password';
+    peek.textContent = visible ? 'Hide' : 'Show';
+    peek.setAttribute('aria-label', visible ? 'Hide the new password' : 'Show the new password');
+  }
+  // When a sheet closes and the button that opened it is gone (the sign-in form after signing in, the Manage
+  // account rows after signing out), the keyboard and screen reader stay in the Account section.
+  function backToAccount() {
+    const active = document.activeElement;
+    if (active && active !== document.body && active.offsetParent && !dialog.contains(active)) return;       // focus found its own way back
+    if ($('account-title').offsetParent) $('account-title').focus();
+  }
+
+  function open(name, { code = '', lead = '' } = {}) {
+    const spec = ACCOUNT_JOBS[name];
+    job = name;
+    $('acct-title').textContent = spec.title;
+    $('acct-lead').textContent = lead || spec.lead;
+    for (const box of form.querySelectorAll('[data-field]')) box.hidden = !spec.fields.includes(box.dataset.field);
+    for (const input of Object.values(fields)) input.value = '';
+    showNext(false);
+    $('acct-current-label').textContent = spec.currentLabel ?? 'Password';
+    $('acct-erased').hidden = $('acct-kept').hidden = name !== 'delete';
+    paintCode(name === 'code' ? code : '');
+    // A recovery code has one way out, "I have saved it". While it shows, the sheet is marked data-stay, which the
+    // sheets in app.js honour: no tap outside, no Escape or back gesture, no swipe down.
+    dialog.toggleAttribute('data-stay', name === 'code');
+    $('acct-cancel').hidden = $('acct-close').hidden = name === 'code';
+    $('acct-copy').hidden = name !== 'code';
+    $('acct-copy').textContent = 'Copy';
+    submit.textContent = spec.go;
+    submit.classList.toggle('danger', !!spec.danger);
+    error.textContent = '';
+    busy = false;
+    if (name === 'recover') fields.user.value = $('login-name').value.trim();     // what was typed in the sign-in form
+    ready();
+    app.openSheet(dialog);
+    $('acct-body').scrollTop = 0;
+    // Start typing straight away, except where there is something to read first.
+    const first = name === 'delete' ? null : fields[spec.fields.find(key => !fields[key].value)];
+    (first ?? (name === 'code' ? submit : $('acct-body'))).focus({ preventScroll: true });
+  }
+
+  // The server's answer to a request: { ok, status, data }, or { lost: true } when none arrived.
+  async function send(path, body) {
+    try {
+      const result = await api('POST', path, body);
+      return { ok: result.ok, status: result.status, data: result.data ?? {} };
+    } catch { return { lost: true }; }
+  }
+  // Returns the server's answer, or null after showing why it did not work.
+  async function post(path, body) {
+    const answer = await send(path, body);
+    if (answer.ok) return answer.data;
+    say(answer.lost ? 'Could not reach the server. Check the connection and try again.' : answer.data.error ?? 'That did not work. Try again.');
+    return null;
+  }
+  // Who the server says this device is signed in as: a username, null for nobody, undefined when it cannot be asked.
+  async function whoAmI() {
+    try {
+      const result = await api('GET', '/api/session');
+      return result.ok && result.data && 'user' in result.data ? result.data.user?.username ?? null : undefined;
+    } catch { return undefined; }
+  }
+  const newPasswordOk = () => fields.next.value.length >= 12 || fail('Use a new password of at least 12 characters.', fields.next);
+
+  // The lists that stay when this device lets go of the account: the account's own, beside whatever the browser
+  // held from before signing in. Throws when together they are more than fit.
+  function keepable() {
+    const local = app.localLists();
+    return listsToKeep(app.ownLists(), local && !local.problem ? local.state : null);
+  }
+  // The account is gone from the server. Its lists become this device's own, and the person is told, once: the
+  // answer to the request and the device noticing it is signed out can both lead here.
+  async function deleted(keep) {
+    if (finishing) return;
+    finishing = true;
+    try {
+      const stored = await app.leave(keep);
+      if (stored) aside.drop();
+      if (dialog.open) dialog.close();
+      app.finish(!keep ? 'Your account is deleted.' : stored ? 'Your account is deleted. Your lists are still here, on this device only.' : `Your account is deleted. ${NOT_STORED}`);
+    } finally { finishing = false; }
+  }
+  // A delete request went out from this device and was never answered, and now the session has ended: it went through.
+  async function settle() {
+    const kept = aside.read(), held = app.held();
+    if (finishing || !kept || (held && held.username !== kept.username)) return;
+    let keep = kept.state;                   // the copy made at the time, unless the device still holds something newer
+    if (held) { try { keep = keepable() ?? keep; } catch { /* the copy made at the time will do */ } }
+    else {
+      const local = app.localLists();
+      try { keep = listsToKeep(kept.state, local && !local.problem ? local.state : null); } catch { return; }       // too many to merge: leave the copy where it is
+    }
+    await deleted(keep);
+  }
+
+  const run = {
+    async password() {
+      if (!fields.current.value) return fail('Type your current password.', fields.current);
+      if (!newPasswordOk()) return;
+      if (!(await post('/api/account/password', { current: fields.current.value, next: fields.next.value }))) return;
+      dialog.close();
+      app.keepReminders();          // the server forgot every device's reminders with the old password; this one signs up again
+      app.status('Password changed. Your other devices were signed out.');
+    },
+    async recovery() {
+      if (!fields.current.value) return fail('Type your password.', fields.current);
+      const made = await post('/api/account/recovery', { password: fields.current.value });
+      if (made?.recoveryCode) open('code', { code: made.recoveryCode });
+    },
+    async everywhere() {
+      const waiting = await app.settle();
+      if (waiting) return fail(`${waiting} change${waiting === 1 ? ' has' : 's have'} not reached your account yet. Reconnect, then try again, or they would be lost.`);
+      if (!(await post('/api/account/signout-all'))) return;
+      await app.leave();
+      aside.drop();                 // the server answered as this account just now, so no earlier deletion went through
+      dialog.close();
+      app.status('Signed out everywhere. This device no longer holds your account lists.');
+      backToAccount();
+    },
+    async delete() {
+      let keep;
+      try { keep = keepable(); } catch { return fail(TOO_MANY_LISTS); }
+      // Set the lists aside before anything is sent: whatever happens to the answer, they are on the device.
+      const unanswered = !!aside.read();
+      if (!aside.set(app.username(), keep)) return fail('This browser has no room left to set your lists aside, so nothing was deleted. Download a backup first (Settings, then Backup), then try again.');
+      const answer = await send('/api/account/delete', { password: fields.current.value });
+      if (answer.ok) return void await deleted(keep);
+      // No answer, or "sign in first" after an earlier try got none: the account may be gone all the same. Ask the
+      // server who this device is to it now; if nobody, it is.
+      if (answer.lost || (unanswered && answer.status === 401)) {
+        const who = await whoAmI();
+        if (finishing || !app.held()) return;                 // the device noticed by itself while we were asking
+        if (who === null) return void await deleted(keep);
+      }
+      if (!answer.lost && !unanswered) aside.drop();          // the server said no, so nothing was deleted
+      say(answer.lost ? 'Could not reach the server. Check the connection and try again. Your lists stay on this device either way.' : answer.data.error ?? 'That did not work. Try again.');
+      fields.current.select();
+    },
+    async recover() {
+      if (!fields.user.value.trim()) return fail('Type your username.', fields.user);
+      if (!fields.code.value.trim()) return fail('Type your recovery code.', fields.code);
+      if (!newPasswordOk()) return;
+      const stuck = tools.blocks(fields.user.value, 'Close this and');
+      if (stuck) return fail(stuck, fields.user);
+      const back = await post('/api/recover', { username: fields.user.value, code: fields.code.value, newPassword: fields.next.value });
+      if (!back) return;
+      if (!(await app.enter(back.user.username))) return fail('Your password is changed, but your lists could not be loaded. Check the connection, then sign in with the new password.');
+      app.status('Signed in with your new password.');
+      open('code', { code: back.recoveryCode, lead: 'You are signed in with your new password. The code you just used is spent, so here is a new one. Keep it somewhere safe: it is shown only this once.' });
+    },
+    async code() {
+      paintCode('');
+      dialog.close();
+      backToAccount();
+    },
+    async forget() {
+      await app.leave();
+      aside.drop();
+      dialog.close();
+      app.status('Removed. This device no longer holds that account’s lists.');
+      backToAccount();
+    },
+  };
+
+  form.addEventListener('submit', async event => {
+    event.preventDefault();
+    if (busy || !job) return;
+    error.textContent = '';
+    busy = true; ready();
+    try { await run[job](); } finally { busy = false; ready(); }
+  });
+  fields.current.addEventListener('input', ready);
+  peek.addEventListener('click', () => { showNext(fields.next.type === 'password'); fields.next.focus(); });
+  $('acct-copy').addEventListener('click', async () => {
+    try { await navigator.clipboard.writeText(shownCode); $('acct-copy').textContent = 'Copied'; }
+    catch { say('This browser would not allow copying. Write the code down instead.'); }
+  });
+  dialog.addEventListener('close', () => {
+    if (dialog.open) return;                 // already opened again for the next step
+    // A browser can still force a dialog shut (a second Escape with no touch in between). A code that has not
+    // been acknowledged is simply shown again: the same code, since there is no other way to see it.
+    if (job === 'code' && shownCode) {
+      app.openSheet(dialog);
+      say('Save the code first, then press “I have saved it”. It cannot be shown again.');
+      submit.focus({ preventScroll: true });
+      return;
+    }
+    // Nothing typed or shown is left behind in a closed sheet.
+    paintCode(''); showNext(false);
+    for (const input of Object.values(fields)) input.value = '';
+    dialog.removeAttribute('data-stay');
+    job = null;
+  });
+
+  $('account-password').addEventListener('click', () => open('password'));
+  $('account-recovery').addEventListener('click', () => open('recovery'));
+  $('account-signout-all').addEventListener('click', () => open('everywhere'));
+  $('account-delete').addEventListener('click', () => open('delete'));
+  $('forgot-open').addEventListener('click', () => open('recover'));
+  // Signed out, with the account's lists still on the device: the two ways to let go of the account here.
+  $('account-keep').addEventListener('click', async () => {
+    let keep;
+    try { keep = keepable(); } catch { return app.status(TOO_MANY_LISTS); }
+    const stored = await app.leave(keep);
+    if (stored) aside.drop();
+    app.status(stored ? 'Kept. These lists now belong to this device only, with no account and no sync.' : NOT_STORED);
+    backToAccount();
+  });
+  $('account-forget').addEventListener('click', () => {
+    const held = app.held(), waiting = app.pending();
+    open('forget', { lead: `This removes the lists of “${held.username}” from this device. If the account still exists, they are safe in it and come back when you sign in. If it was deleted, this is the only copy: keep the lists or download a backup first.${
+      waiting ? ` ${waiting} change${waiting === 1 ? '' : 's'} made here since you were signed out would be lost.` : ''}` });
+  });
+
+  const tools = {
+    // Called whenever the Account section is drawn: what the sign-in form offers, and the About links.
+    render({ signingUp = false } = {}) {
+      const open = app.server()?.signup === 'open', held = app.held(), stranded = held?.signedOut ? held.username : null;
+      $('setup-row').hidden = !signingUp || open;           // nobody needs a setup code while sign-up is open to all
+      $('signup-hint').hidden = !signingUp || !open;
+      $('forgot-open').hidden = signingUp;
+      // Signed out but still holding the account's lists: say so, and offer the ways on besides signing in again.
+      $('login-intro').textContent = stranded ? `You are signed out of “${stranded}” on this device. Its lists are still here. Sign in again to carry on syncing.` : LOGIN_INTRO;
+      $('account-out').hidden = !stranded;
+      if (stranded && !$('login-name').value) $('login-name').value = stranded;
+      $('about-version').textContent = APP_VERSION;
+      $('about-links').hidden = app.standalone();           // the single-file preview has no pages to link to
+      $('about-delete').hidden = !app.username();
+    },
+    // The server shows a recovery code exactly once: after sign-up, after making a new one, and after using one.
+    showCode(code) { if (typeof code === 'string' && code) open('code', { code }); },
+    // The server has said who is signed in on this device (a username, or null). A deletion sent from here that
+    // was never answered is settled by that: gone with the session, or not carried out after all.
+    sessionSeen(username) {
+      const verdict = aside.verdict(username);
+      if (verdict === 'adopt') settle();
+      else if (verdict === 'drop') aside.drop();
+    },
+    // Why `name` cannot sign in here just now, or ''. Signing in as someone else would throw away the lists of
+    // the signed-out account still on this device, which may be the only copy; the person decides about them first.
+    // `where` says where that choice is, from wherever the message is shown.
+    blocks(name, where = 'In Settings, under Account,') {
+      const held = app.held();
+      return held?.signedOut && String(name).trim().toLowerCase() !== held.username
+        ? `This device still holds the lists of “${held.username}”, who is signed out. ${where} choose to keep or remove them first.` : '';
+    },
+    // Signing out on this device while a deletion sent from it was never answered: the account may be gone, and
+    // this copy the last one. Returns the lists to keep in that case, null for an ordinary sign-out.
+    async heldBack() {
+      const kept = aside.read();
+      if (!kept || kept.username !== app.held()?.username) return null;
+      if (aside.verdict(await whoAmI()) === 'drop') { aside.drop(); return null; }
+      let keep = kept.state;
+      try { keep = keepable() ?? keep; } catch { /* the copy made at the time will do */ }
+      aside.drop();
+      return keep;
+    },
+    // Opened as ?settings=account (the Delete account page links here) or ?settings=about (back from Privacy or Support).
+    start(sessionReady) {
+      const section = new URLSearchParams(location.search).get('settings');
+      if (section !== 'account' && section !== 'about') return;
+      try { history.replaceState(null, '', location.pathname + location.hash); } catch { /* some hosts refuse; harmless */ }
+      sessionReady.then(() => app.openSettings(section));
+    },
+  };
+  return tools;
+}
+
 
 const $ = id => document.getElementById(id);
 const ICONS = ['✨', '🏠', '🛒', '💼', '🎁', '📚', '🎯', '💡', '🌱', '🏃', '🍳', '✈️', '🎨', '🎵', '💰', '🧹', '🐾', '❤️', '🎉', '🧠', '📌', '🔧', '🌙', '☀️'];
@@ -2950,8 +3502,8 @@ const loaded = store.load();
 let state = loaded.state;
 // Account mode: lists come from the server (with an on-device copy). Local mode: this browser only.
 let account = null;            // { username } while signed in
-let server = null;             // { signupOpen, mcpUrl } once a server has answered
-const sync = createAccountSync({ storage, onChange: adoptRemote, onStatus: renderSyncLine });
+let server = null;             // { signupOpen, signup, mcpUrl } once a server has answered
+const sync = createAccountSync({ storage, onChange: adoptRemote, onStatus: syncStatus, onSignedOut: () => accountTools.sessionSeen(null) });
 const resumed = sync.resume();
 if (resumed) { account = { username: resumed }; state = sync.current(); }
 let prefs = {};
@@ -4690,11 +5242,14 @@ for (const dialog of document.querySelectorAll('dialog.sheet')) {
     dialog.classList.remove('dragging', 'settling');
     dialog.style.transform = '';
   };
-  dialog.addEventListener('cancel', () => leaveSheet(dialog));          // Escape and the phone's back gesture
+  dialog.addEventListener('cancel', event => {                          // Escape and the phone's back gesture
+    if (dialog.hasAttribute('data-stay')) event.preventDefault();       // this sheet has one way out: its own button
+    else leaveSheet(dialog);
+  });
   // Drag the handle or the title bar down to dismiss (phones). Buttons in the bar still work as buttons.
   for (const zone of [grab, dialog.querySelector('.sheet-head')].filter(Boolean)) {
     zone.addEventListener('pointerdown', event => {
-      if (event.button || wide.matches || event.target.closest('button, input, a')) return;
+      if (event.button || wide.matches || dialog.hasAttribute('data-stay') || event.target.closest('button, input, a')) return;
       const y0 = event.clientY;
       let dy = 0, lastY = y0, lastTime = event.timeStamp, speed = 0;
       const move = ev => {
@@ -4723,7 +5278,7 @@ for (const dialog of document.querySelectorAll('dialog.sheet')) {
   dialog.addEventListener('click', event => {
     // A sheet opened by a gesture can receive that same gesture's trailing tap; ignore it.
     const fresh = performance.now() - Number(dialog.dataset.openedAt || 0) < 250;
-    if ((event.target === dialog && !fresh) || event.target.closest('[data-close]')) dialog.close();
+    if ((event.target === dialog && !fresh && !dialog.hasAttribute('data-stay')) || event.target.closest('[data-close]')) dialog.close();
   });
 }
 
@@ -5172,6 +5727,15 @@ function renderSyncLine(status = {}) {
   $('account-sync').textContent = account ? text.replace(/ \(.*\)\.$/, '.') : '';
 }
 $('sync-action').addEventListener('click', () => $('open-settings').click());
+// Every report from sync. The moment this device turns out to be signed out, an open Settings sheet stops offering
+// what only a signed-in device can do.
+let wasSignedOut = false;
+function syncStatus(status) {
+  renderSyncLine(status);
+  if (status.signedOut === wasSignedOut) return;
+  wasSignedOut = status.signedOut;
+  if (status.signedOut && settingsDialog.open) { renderAccount(); renderReminders(); settingsStatus('This device has been signed out.'); }
+}
 
 function localListsExist() {
   try { return !!storage.getItem(STORAGE_KEY); } catch { return false; }
@@ -5183,8 +5747,9 @@ function renderAccount() {
   $('account-in').hidden = !account || sync.isSignedOut();
   $('signup-toggle').hidden = !server?.signupOpen || !!account;
   $('setup-row').hidden = !signingUp;
+  accountTools.render({ signingUp });
   $('login-submit').textContent = signingUp ? 'Create account' : 'Sign in';
-  $('signup-toggle').textContent = signingUp ? 'I already have an account' : 'Create an account';
+  $('signup-toggle').textContent = signingUp ? 'Sign in instead' : 'Create an account';
   $('login-password').autocomplete = signingUp ? 'new-password' : 'current-password';
   $('storage-note').textContent = account
     ? 'A backup file holds everything in your account at this moment. Restoring replaces the lists in your account on every device.'
@@ -5236,11 +5801,12 @@ async function enterAccount(username, { offerMove = true } = {}) {
   if (offerMove && localListsExist() && !prefs.moveAsked?.includes(username)) offerLocalMove();
   return true;
 }
-function leaveAccount() {
+// `keep` (after an account is deleted) is the lists that stay here as this browser's own.
+function leaveAccount(keep = null) {
   sync.stop({ forget: true });                   // removes the account copy from this device; local lists were never touched
   account = null;
   editingId = null;
-  state = store.load().state;
+  state = keep ?? store.load().state;
   activeId = state.lists[0].id;
   hideToast();
   render({ flip: false });
@@ -5273,6 +5839,49 @@ $('migrate-yes').addEventListener('click', () => {
   if (copied) { render(); settingsStatus('Copied. The originals are still in this browser and return when you sign out.'); }
 });
 
+// Account care (password, recovery code, sign out everywhere, delete) lives in account.js; this is what it may ask of the app.
+const accountTools = createAccountTools({
+  standalone: () => STANDALONE,
+  server: () => server,
+  storage,
+  username: () => (account && !sync.isSignedOut() ? account.username : null),
+  // The account whose lists this device holds, signed in or not.
+  held: () => (account ? { username: account.username, signedOut: sync.isSignedOut() } : null),
+  pending: () => sync.pending(),
+  openSheet,
+  status: settingsStatus,
+  ownLists: backupDoc,
+  localLists: () => (localListsExist() ? store.load() : null),
+  settle: async () => { await sync.flush(); return sync.pending(); },
+  keepReminders() { if (prefs.pushOn && pushReady() && Notification.permission === 'granted') ensureReminders(); },
+  // Signed in again after a forgotten password.
+  async enter(username) {
+    if (account && account.username !== username) sync.stop({ forget: true });
+    signingUp = false;
+    if (!(await enterAccount(username))) return false;
+    renderAccount();
+    renderReminders();
+    this.keepReminders();
+    return true;
+  },
+  // This device lets go of the account (it was deleted, signed out everywhere, or the person chose to). `keep` is
+  // the lists that stay as this browser's own; they are stored first, before anything that waits, so they are on
+  // the device whatever happens next. Returns false when the browser refused to store them.
+  async leave(keep = null) {
+    const stored = !keep || store.save(keep);
+    prefs.pushOn = false; savePrefs();
+    leaveAccount(keep);
+    renderAccount();
+    renderReminders();
+    try {
+      const subscription = pushReady() ? await (await navigator.serviceWorker.getRegistration())?.pushManager.getSubscription() : null;
+      if (subscription) await subscription.unsubscribe();
+    } catch { /* best effort: the server has already forgotten this device */ }
+    return stored;
+  },
+  finish(message) { settingsDialog.close(); showToast(message); },
+  openSettings(section) { $('open-settings').click(); $(section).scrollIntoView({ block: 'start' }); },
+});
 $('signup-toggle').addEventListener('click', () => { signingUp = !signingUp; $('login-error').textContent = ''; renderAccount(); });
 $('login-form').addEventListener('submit', async event => {
   event.preventDefault();
@@ -5280,6 +5889,8 @@ $('login-form').addEventListener('submit', async event => {
   error.textContent = '';
   $('login-submit').disabled = true;
   try {
+    const stuck = accountTools.blocks($('login-name').value, 'Below,');
+    if (stuck) { error.textContent = stuck; return; }
     const body = { username: $('login-name').value, password: $('login-password').value };
     if (signingUp) body.setupCode = $('login-setup').value;
     const result = await api('POST', signingUp ? '/api/signup' : '/api/login', body);
@@ -5293,6 +5904,7 @@ $('login-form').addEventListener('submit', async event => {
     if (prefs.pushOn && pushReady() && Notification.permission === 'granted') ensureReminders();     // this device already allowed them: keep them going for this account
     settingsStatus('Signed in. Your lists now sync.');
     sound.play('done');
+    accountTools.showCode(result.data.recoveryCode);          // a new account gets its recovery code, shown this once
   } catch {
     error.textContent = 'Could not reach the server. Check the connection and try again.';
   } finally { $('login-submit').disabled = false; }
@@ -5306,11 +5918,14 @@ $('logout').addEventListener('click', async () => {
     if (subscription) { await api('POST', '/api/push/unsubscribe', { endpoint: subscription.endpoint }); await subscription.unsubscribe(); }
   } catch { /* best effort: the server also drops devices the push service reports gone */ }
   prefs.pushOn = false; savePrefs();
+  const keep = await accountTools.heldBack();    // normally nothing; the lists, if a deletion of this account may have gone through unanswered
   try { await api('POST', '/api/logout'); } catch { /* offline: the device copy is still removed below */ }
-  leaveAccount();
+  if (keep) store.save(keep);
+  leaveAccount(keep);
   renderAccount();
   renderReminders();
-  settingsStatus('Signed out. This device no longer holds your account lists.');
+  settingsStatus(keep ? 'Signed out. An earlier request to delete this account was never answered, so its lists were kept on this device in case it went through.'
+    : 'Signed out. This device no longer holds your account lists.');
 });
 $('copy-mcp').addEventListener('click', async () => {
   try { await navigator.clipboard.writeText($('mcp-url').textContent); settingsStatus('Connector address copied.'); }
@@ -5321,8 +5936,8 @@ async function refreshServerInfo() {
   try {
     const result = await api('GET', '/api/session');
     if (!result.ok || !result.data || !('user' in result.data)) return false;
-    const changed = !server || server.signupOpen !== !!result.data.signupOpen || server.mcpUrl !== result.data.mcpUrl;
-    server = { signupOpen: !!result.data.signupOpen, mcpUrl: result.data.mcpUrl };
+    const changed = !server || server.signupOpen !== !!result.data.signupOpen || server.signup !== result.data.signup || server.mcpUrl !== result.data.mcpUrl;
+    server = { signupOpen: !!result.data.signupOpen, signup: result.data.signup, mcpUrl: result.data.mcpUrl };
     return changed;
   } catch { return false; }
 }
@@ -5332,11 +5947,14 @@ async function checkSession() {
   try {
     const result = await api('GET', '/api/session');
     if (!result.ok || !result.data || !('user' in result.data)) return;
-    server = { signupOpen: !!result.data.signupOpen, mcpUrl: result.data.mcpUrl };
+    server = { signupOpen: !!result.data.signupOpen, signup: result.data.signup, mcpUrl: result.data.mcpUrl };
     const user = result.data.user;
     if (user && account?.username === user.username) sync.pull();          // already running from the device copy
-    else if (user) { if (account) sync.stop({ forget: true }); await enterAccount(user.username); }
-    else if (account) sync.markSignedOut();      // keep showing the device copy; ask to sign in again
+    else if (user && !account) await enterAccount(user.username);
+    // Nobody is signed in, or someone other than the account whose lists this device holds: keep showing the
+    // device copy as signed out. What happens to those lists is the person's choice (Settings, Account), never a side effect.
+    else if (account) sync.markSignedOut();
+    accountTools.sessionSeen(user?.username ?? null);
   } catch {
     if (account) renderSyncLine({ online: false });
   }
@@ -6509,14 +7127,17 @@ $('join-form').addEventListener('submit', async event => {
   const error = $('join-error'), submit = $('join-submit');
   error.textContent = ''; submit.disabled = true;
   try {
-    let listId = null;
+    let listId = null, recoveryCode = null;
     if (!signedIn()) {
+      const stuck = accountTools.blocks($('join-name').value);
+      if (stuck) { error.textContent = stuck; return; }
       const body = { username: $('join-name').value, password: $('join-password').value, ...(joinNew ? { inviteCode: joinCode } : {}) };
       const result = await api('POST', joinNew ? '/api/signup' : '/api/login', body);
       if (!result.ok) { error.textContent = result.data?.error ?? 'That did not work. Try again.'; return; }
       $('join-password').value = '';
       if (account && account.username !== result.data.user.username) sync.stop({ forget: true });
       listId = result.data.joined ?? null;
+      recoveryCode = result.data.recoveryCode;
       if (!(await enterAccount(result.data.user.username, { offerMove: false }))) { error.textContent = 'Signed in, but your lists could not be loaded. Check the connection and try again.'; return; }
     }
     if (!listId) {
@@ -6530,6 +7151,7 @@ $('join-form').addEventListener('submit', async event => {
     sound.play('done');
     render({ flip: false });
     if (state.lists.some(l => l.id === listId)) { openList(listId, { replace: true }); showToast(`Joined “${current().name}”.`); }
+    accountTools.showCode(recoveryCode);                       // an account made through the invitation gets its recovery code too
   } catch { error.textContent = 'Could not reach the server. Check the connection and try again.'; }
   finally { submit.disabled = false; }
 });
@@ -6595,6 +7217,7 @@ if (fromReminder.get('task')) {
   try { history.replaceState(null, '', location.pathname + location.hash); } catch { /* harmless */ }
   sessionReady.then(() => openFromReminder(fromReminder.get('list'), fromReminder.get('task')));
 }
+accountTools.start(sessionReady);
 const shortcut = new URLSearchParams(location.search).get('shortcut');
 if (shortcut) {
   try { history.replaceState(null, '', location.pathname + location.hash); } catch { /* some hosts refuse; harmless */ }

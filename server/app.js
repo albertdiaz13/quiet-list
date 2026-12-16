@@ -97,8 +97,32 @@ function newRecoveryCode() {
   }
   return picked.join('').match(new RegExp(`.{${CODE_GROUP}}`, 'g')).join('-');
 }
+// Names, passwords and codes arrive as text. Anything else (a number, a list, an object) is refused, never turned
+// into text: nobody should end up with the password "[object Object]". A missing value reads as empty.
+function textOf(value) {
+  if (value == null) return '';
+  if (typeof value !== 'string') throw new HttpError(400, 'Send names, passwords and codes as text.');
+  return value;
+}
 // What the person typed, however they spaced or cased it.
-const plainCode = value => String(value ?? '').toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 64);
+const plainCode = text => text.toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 64);
+// What "one address" means for the limits below. A home or phone connection is handed a whole IPv6 network
+// (a /64), so every address inside one counts as the same; an IPv4 address stands for itself.
+export function addressKey(ip) {
+  const text = String(ip ?? '').trim().toLowerCase().replace(/^\[|\]$/g, '').replace(/%.*$/, '').slice(0, 64);
+  if (!text.includes(':')) return text || 'unknown';
+  const halves = text.split('::');
+  const groupsOf = part => (part ? part.split(':').flatMap(group => {
+    const v4 = group.match(/^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/);              // an IPv4 address written into the tail
+    return v4 ? [((+v4[1] << 8) | +v4[2]).toString(16), ((+v4[3] << 8) | +v4[4]).toString(16)] : [group];
+  }) : []);
+  const left = groupsOf(halves[0]), right = groupsOf(halves[1]);
+  const groups = halves.length === 2 ? [...left, ...Array(Math.max(0, 8 - left.length - right.length)).fill('0'), ...right] : left;
+  if (halves.length > 2 || groups.length !== 8 || !groups.every(group => /^[0-9a-f]{1,4}$/.test(group))) return text;   // not an address we recognise: keep it whole
+  const n = groups.map(group => parseInt(group, 16));
+  if (n.slice(0, 5).every(x => x === 0) && n[5] === 0xffff) return `${n[6] >> 8}.${n[6] & 255}.${n[7] >> 8}.${n[7] & 255}`;   // IPv4 in IPv6 clothing
+  return n.slice(0, 4).map(x => x.toString(16)).join(':') + '::/64';
+}
 const recoveryHash = (code, saltHex) => sha256Hex(`recovery:${saltHex}:${plainCode(code)}`);
 const newSalt = () => toHex(crypto.getRandomValues(new Uint8Array(16)));
 function cleanContact(value) {
@@ -143,7 +167,10 @@ export function createApp({ db, assets, config = {} }) {
   const setupCode = config.setupCode || '';
   // Open sign-up is a deliberate switch: only the exact value "1" (or true) turns it on.
   const openSignup = config.openSignup === true || config.openSignup === '1';
-  const signupDailyCap = Number(config.signupDailyCap) >= 1 ? Math.floor(Number(config.signupDailyCap)) : 300;
+  // New accounts a day while sign-up is open. 0 means none today; a value that is not a number at all means the default.
+  const capGiven = typeof config.signupDailyCap === 'number' ? config.signupDailyCap
+    : typeof config.signupDailyCap === 'string' && config.signupDailyCap.trim() ? Number(config.signupDailyCap) : NaN;
+  const signupDailyCap = Number.isFinite(capGiven) ? Math.max(0, Math.floor(capGiven)) : 300;
   const signupMode = openSignup ? 'open' : setupCode ? 'code' : 'invite';
   const contact = cleanContact(config.contact);
   const assetLinks = cleanAssetLinks(config.assetLinks);
@@ -224,30 +251,50 @@ ul{margin:6px 0 0;padding-left:20px}code{word-break:break-all}.check{display:fle
     const row = await db.get('SELECT count, reset FROM throttle WHERE key = ?', key);
     return !!row && row.reset > now() && row.count >= limit;
   }
+  // Adds one to a counter and says where it now stands, in a single statement: requests that arrive together
+  // each get a different number back, so they cannot all slip under a limit.
   async function strike(key, windowSeconds) {
     const t = now();
     await db.run('DELETE FROM throttle WHERE reset < ?', t);       // counters that have run out mean nothing; do not keep them
-    await db.run(`INSERT INTO throttle (key, count, reset) VALUES (?, 1, ?)
-      ON CONFLICT(key) DO UPDATE SET count = CASE WHEN reset <= ? THEN 1 ELSE count + 1 END, reset = CASE WHEN reset <= ? THEN ? ELSE reset END`,
-      key, t + windowSeconds, t, t, t + windowSeconds);
+    return db.get(`INSERT INTO throttle (key, count, reset) VALUES (?, 1, ?)
+      ON CONFLICT(key) DO UPDATE SET count = CASE WHEN reset <= ? THEN 1 ELSE count + 1 END, reset = CASE WHEN reset <= ? THEN ? ELSE reset END
+      RETURNING count, reset`, key, t + windowSeconds, t, t, t + windowSeconds);
   }
+  // Takes one place under a limit BEFORE the work it guards, or refuses with `message`. Returns the way to give the
+  // place back, for an attempt that turns out not to count (a right password, an account that was not made after all).
+  async function reserve(key, limit, windowSeconds, message) {
+    const row = await strike(key, windowSeconds);
+    const giveBack = async () => {
+      await db.run('UPDATE throttle SET count = count - 1 WHERE key = ? AND reset = ? AND count > 0', key, row.reset);
+      await db.run('DELETE FROM throttle WHERE key = ? AND count <= 0', key);          // nothing counted: no row naming the person or address is kept
+    };
+    if (row.count > limit) { await giveBack(); throw new HttpError(429, message); }
+    return giveBack;
+  }
+  // Several limits together: a place under every one of them, or none.
+  async function reserveAll(limits) {
+    const held = [];
+    const giveBack = async () => { for (const one of held.splice(0)) await one(); };
+    try { for (const limit of limits) held.push(await reserve(...limit)); }
+    catch (error) { await giveBack(); throw error; }
+    return giveBack;
+  }
+  const TOO_MANY = 'Too many attempts. Try again in 15 minutes.';
+  // Statements that belong together: where the host has transactions all of them happen or none does.
+  const together = statements => (db.batch ? db.batch(statements) : (async () => { for (const [sql, ...params] of statements) await db.run(sql, ...params); })());
 
   /* ---------- accounts and sessions ---------- */
   const cleanUsername = value => {
-    const name = String(value ?? '').trim().toLowerCase();
+    const name = textOf(value).trim().toLowerCase();
     if (!/^[a-z0-9._@+-]{3,80}$/.test(name)) throw new HttpError(400, 'Usernames are 3 to 80 letters, digits or . _ @ + -');
     return name;
   };
   const cleanPassword = value => {
-    const password = String(value ?? '');
+    const password = textOf(value);
     if (password.length < 12 || password.length > 200) throw new HttpError(400, 'Use a password of at least 12 characters.');
     return password;
   };
   const clearedCookie = secure => `${cookieName(secure)}=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0${secure ? '; Secure' : ''}`;
-  async function setPassword(userId, password) {
-    const salt = newSalt();
-    await db.run('UPDATE users SET pw_hash = ?, pw_salt = ?, pw_iter = ? WHERE id = ?', await passwordHash(password, salt, iterations), salt, iterations, userId);
-  }
   // Makes a recovery code for one account, replacing any earlier one. The code itself is returned once and never stored.
   async function issueRecoveryCode(userId) {
     const code = newRecoveryCode(), salt = newSalt();
@@ -256,11 +303,15 @@ ul{margin:6px 0 0;padding-left:20px}code{word-break:break-all}.check{display:fle
       userId, await recoveryHash(code, salt), salt, now());
     return code;
   }
-  async function startSession(userId, secure) {
+  // Signs in an account whose password was just checked (or set) under `salt`. The session is written only while
+  // that is still the account's salt, so a sign-in that was in flight while the password changed, or while the
+  // account was deleted, gets nothing. Returns the cookie, or null.
+  async function startSession(userId, salt, secure) {
     const token = randomToken();
     await db.run('DELETE FROM sessions WHERE expires < ?', now());
-    await db.run('INSERT INTO sessions (token_hash, user_id, expires) VALUES (?, ?, ?)', await sha256Hex(token), userId, now() + SESSION_DAYS * 86400);
-    return `${cookieName(secure)}=${token}; Path=/; HttpOnly; SameSite=Lax; Max-Age=${SESSION_DAYS * 86400}${secure ? '; Secure' : ''}`;
+    const made = await db.run('INSERT INTO sessions (token_hash, user_id, expires) SELECT ?, id, ? FROM users WHERE id = ? AND pw_salt = ?',
+      await sha256Hex(token), now() + SESSION_DAYS * 86400, userId, salt);
+    return made.changes === 1 ? `${cookieName(secure)}=${token}; Path=/; HttpOnly; SameSite=Lax; Max-Age=${SESSION_DAYS * 86400}${secure ? '; Secure' : ''}` : null;
   }
   async function sessionOf(request, secure) {
     const token = readCookie(request, cookieName(secure));
@@ -274,15 +325,17 @@ ul{margin:6px 0 0;padding-left:20px}code{word-break:break-all}.check{display:fle
     return user;
   }
   // Checks a username and password. Throws 429 after repeated failures; returns null when wrong.
+  // Every attempt is counted before the slow hashing and uncounted again when the password is right, so guesses
+  // sent in one burst are held to the same limits as guesses sent one after another.
   async function checkPassword(username, password, ip) {
-    const keys = [`login:${username}`, `login-ip:${ip}`];
-    if (await blocked(keys[0], 8) || await blocked(keys[1], 30)) throw new HttpError(429, 'Too many attempts. Try again in 15 minutes.');
+    const typed = textOf(password);
+    const forgive = await reserveAll([[`login:${username}`, 8, 900, TOO_MANY], [`login-ip:${ip}`, 30, 900, TOO_MANY]]);
     const user = await db.get('SELECT id, username, pw_hash, pw_salt, pw_iter FROM users WHERE username = ?', username);
     // Hash even when the user does not exist, so the response time does not reveal which names exist.
-    const hash = await passwordHash(String(password ?? ''), user?.pw_salt ?? '00'.repeat(16), user?.pw_iter ?? iterations);
-    if (user && await same(hash, user.pw_hash)) return user;
-    for (const key of keys) await strike(key, 900);
-    return null;
+    const hash = await passwordHash(typed, user?.pw_salt ?? '00'.repeat(16), user?.pw_iter ?? iterations);
+    if (!user || !(await same(hash, user.pw_hash))) return null;
+    await forgive();
+    return user;
   }
 
   /* ---------- the owner's lists ---------- */
@@ -348,6 +401,7 @@ ul{margin:6px 0 0;padding-left:20px}code{word-break:break-all}.check{display:fle
   }
   // Called once a minute (Cron Trigger on Workers, a timer on Node): sends what has come due.
   async function runReminders(nowMs = Date.now()) {
+    await db.run('DELETE FROM throttle WHERE reset < ?', now());         // on a quiet server nothing else would clear counters that have run out
     if (!vapid) return { sent: 0, skipped: 'not configured' };
     await ensureSchema();
     const rows = await db.all('SELECT user_id, task_id, list_id, at FROM reminders WHERE sent = 0 AND at <= ? ORDER BY at LIMIT 50', nowMs);
@@ -437,9 +491,8 @@ ul{margin:6px 0 0;padding-left:20px}code{word-break:break-all}.check{display:fle
           const memberId = sharedOut.get(listId);
           if (!done.doc.lists.some(l => l.id === listId && !l.link)) {                       // the owner deleted the list: sharing ends with it
             await db.run('DELETE FROM shares WHERE list_id = ? AND owner_id = ?', listId, userId);
-            await changeOne(memberId, [{ opId: null, op: { type: 'unlink_list', listId } }]);
-          }
-          await bump(memberId);
+            await dropPointer(memberId, listId);
+          } else await bump(memberId);
         }
       }
       batch = [];
@@ -494,12 +547,21 @@ ul{margin:6px 0 0;padding-left:20px}code{word-break:break-all}.check{display:fle
     await bump(invite.owner_id);
     return { listId: invite.list_id };
   }
+  // Takes the pointer to a list that is no longer shared out of the invited person's document and tells their
+  // devices to look again. Everyone keeps at least one list, so someone who held nothing but that pointer is
+  // given an empty list of their own first; otherwise the pointer could never be removed.
+  async function dropPointer(memberId, listId) {
+    const unlink = { opId: null, op: { type: 'unlink_list', listId } };
+    const tried = await changeOne(memberId, [unlink]);
+    if (!tried.results[0].ok) await changeOne(memberId, [{ opId: null, op: { type: 'add_list', id: crypto.randomUUID(), name: 'Brain dump', color: 'lavender' } }, unlink]);
+    await bump(memberId);
+  }
   // The owner stops sharing, or the invited person leaves. Either way only the pointer and the row go; the list stays with its owner.
   async function endShare(userId, listId) {
     const row = await db.get('SELECT owner_id, member_id FROM shares WHERE list_id = ? AND (owner_id = ? OR member_id = ?)', listId, userId, userId);
     if (!row) return false;
     await db.run('DELETE FROM shares WHERE list_id = ? AND owner_id = ?', listId, row.owner_id);
-    if (row.member_id) { await changeOne(row.member_id, [{ opId: null, op: { type: 'unlink_list', listId } }]); await bump(row.member_id); }
+    if (row.member_id) await dropPointer(row.member_id, listId);
     await bump(row.owner_id);
     return true;
   }
@@ -517,6 +579,10 @@ ul{margin:6px 0 0;padding-left:20px}code{word-break:break-all}.check{display:fle
     // still sign in and delete again.
     const own = [
       ['DELETE FROM shares WHERE owner_id = ? OR member_id = ?', userId, userId],
+      // The registration of an assistant app this person connected (its name and return address) goes too, unless
+      // another account uses the same registration. Read before the grants and codes that point at it are deleted.
+      [`DELETE FROM oauth_clients WHERE client_id IN (SELECT client_id FROM oauth_grants WHERE user_id = ? UNION SELECT client_id FROM oauth_codes WHERE user_id = ?)
+        AND client_id NOT IN (SELECT client_id FROM oauth_grants WHERE user_id <> ? UNION SELECT client_id FROM oauth_codes WHERE user_id <> ?)`, userId, userId, userId, userId],
       ['DELETE FROM oauth_tokens WHERE user_id = ?', userId],
       ['DELETE FROM oauth_codes WHERE user_id = ?', userId],
       ['DELETE FROM oauth_grants WHERE user_id = ?', userId],
@@ -527,14 +593,15 @@ ul{margin:6px 0 0;padding-left:20px}code{word-break:break-all}.check{display:fle
       ['DELETE FROM docs WHERE user_id = ?', userId],
       ['DELETE FROM sessions WHERE user_id = ?', userId],
       ['DELETE FROM users WHERE id = ?', userId],
+      // Once more, for a host without transactions: a sign-in that slipped in between the two lines above.
+      ['DELETE FROM sessions WHERE user_id = ?', userId],
     ];
-    if (db.batch) await db.batch(own);
-    else for (const [sql, ...params] of own) await db.run(sql, ...params);
+    await together(own);
     // The same tidying as when sharing is stopped by hand: a guest's pointer to a list that is gone is removed, and
     // everyone affected is told to look again. Access ended with the share rows above, so none of this can undo
     // or hold up the deletion.
     for (const row of guests) {
-      try { await changeOne(row.member_id, [{ opId: null, op: { type: 'unlink_list', listId: row.list_id } }]); await bump(row.member_id); } catch { /* the pointer shows nothing without its share */ }
+      try { await dropPointer(row.member_id, row.list_id); } catch { /* the pointer shows nothing without its share */ }
     }
     for (const row of hosts) { try { await bump(row.owner_id); } catch { /* their next change shows it */ } }
   }
@@ -569,42 +636,53 @@ ul{margin:6px 0 0;padding-left:20px}code{word-break:break-all}.check{display:fle
       // An account can be created with the server's setup code, or by the one person holding a valid invitation to a list.
       const invited = body.inviteCode != null ? await pendingInvite(body.inviteCode) : null;
       if (body.inviteCode != null && !invited) { await strike(`signup-ip:${ip}`, 3600); throw new HttpError(403, 'That invitation is not valid any more. Ask for a new one.'); }
-      const open = !invited && openSignup;
-      if (open) {
-        // Anyone may make an account, so each address gets a few an hour and the whole server a daily allowance.
-        if (await blocked(`signup-made:${ip}`, OPEN_SIGNUPS_PER_HOUR)) throw new HttpError(429, 'That is plenty of new accounts from this connection for now. Try again in an hour.');
-        if (await blocked('signup-day', signupDailyCap)) throw new HttpError(429, 'Quiet List has welcomed as many new accounts as it can today. Please try again tomorrow; your lists keep working on this device in the meantime.');
-      } else {
-        if (!invited && !setupCode) throw new HttpError(403, 'New accounts are switched off on this server.');
-        if (!invited && !(await same(String(body.setupCode ?? ''), setupCode))) { await strike(`signup-ip:${ip}`, 3600); throw new HttpError(403, 'That setup code is not right.'); }
+      if (!invited && !openSignup) {
+        if (!setupCode) throw new HttpError(403, 'New accounts are switched off on this server.');
+        if (!(await same(textOf(body.setupCode), setupCode))) { await strike(`signup-ip:${ip}`, 3600); throw new HttpError(403, 'That setup code is not right.'); }
       }
       const username = cleanUsername(body.username);
       const password = cleanPassword(body.password);
-      if (await db.get('SELECT 1 AS x FROM users WHERE username = ?', username)) {
-        if (open) await strike(`signup-ip:${ip}`, 3600);                       // with no code in the way, guessing which names exist is rationed too
-        throw new HttpError(409, 'That username is taken.');
-      }
-      const id = crypto.randomUUID();
-      const salt = newSalt();
-      await db.run('INSERT INTO users (id, username, pw_hash, pw_salt, pw_iter, created) VALUES (?, ?, ?, ?, ?, ?)', id, username, await passwordHash(password, salt, iterations), salt, iterations, now());
-      await db.run('INSERT INTO docs (user_id, version, json, seen) VALUES (?, 1, ?, ?)', id, JSON.stringify(starter()), '[]');
+      // While anyone may make an account, each address gets a few an hour and the whole server a daily allowance.
+      // An invitation counts like any other new account then (it lasts a week, so it can wait for tomorrow);
+      // otherwise one account could hand out a way round both limits. The places are taken before the slow work,
+      // so sign-ups sent together cannot all get in, and given back if no account comes of it.
+      const giveBack = openSignup ? await reserveAll([
+        [`signup-made:${ip}`, OPEN_SIGNUPS_PER_HOUR, 3600, 'That is plenty of new accounts from this connection for now. Try again in an hour.'],
+        ['signup-day', signupDailyCap, 86400, 'Quiet List has welcomed as many new accounts as it can today. Please try again tomorrow; your lists keep working on this device in the meantime.'],
+      ]) : null;
+      const id = crypto.randomUUID(), salt = newSalt();
       let joined = null;
-      if (invited) {
-        try { joined = (await acceptInvite(id, body.inviteCode)).listId; }
-        catch (error) {                                                        // the invitation went while we worked: no account is left behind
-          await db.run('DELETE FROM docs WHERE user_id = ?', id);
-          await db.run('DELETE FROM users WHERE id = ?', id);
-          throw error;
+      try {
+        const taken = async () => {
+          if (openSignup) await strike(`signup-ip:${ip}`, 3600);               // with no code in the way, guessing which names exist is rationed too
+          throw new HttpError(409, 'That username is taken.');
+        };
+        if (await db.get('SELECT 1 AS x FROM users WHERE username = ?', username)) await taken();
+        const made = await db.run('INSERT INTO users (id, username, pw_hash, pw_salt, pw_iter, created) VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT(username) DO NOTHING',
+          id, username, await passwordHash(password, salt, iterations), salt, iterations, now());
+        if (made.changes !== 1) await taken();                                 // someone took the name while the password was being hashed
+        await db.run('INSERT INTO docs (user_id, version, json, seen) VALUES (?, 1, ?, ?)', id, JSON.stringify(starter()), '[]');
+        if (invited) {
+          try { joined = (await acceptInvite(id, body.inviteCode)).listId; }
+          catch (error) {                                                      // the invitation went while we worked: no account is left behind
+            await db.run('DELETE FROM docs WHERE user_id = ?', id);
+            await db.run('DELETE FROM users WHERE id = ?', id);
+            throw error;
+          }
         }
+      } catch (error) {
+        await giveBack?.();
+        throw error;
       }
-      if (open) { await strike(`signup-made:${ip}`, 3600); await strike('signup-day', 86400); }
-      return json({ user: { username }, joined, recoveryCode: await issueRecoveryCode(id) }, 201, { 'set-cookie': await startSession(id, secure) });
+      const recoveryCode = await issueRecoveryCode(id), cookie = await startSession(id, salt, secure);
+      return json({ user: { username }, joined, recoveryCode }, 201, cookie ? { 'set-cookie': cookie } : {});
     }
     if (route === 'POST /api/login') {
       const body = await readJson(request);
       const user = await checkPassword(cleanUsername(body.username), body.password, ip);
-      if (!user) throw new HttpError(401, 'Wrong username or password.');
-      return json({ user: { username: user.username } }, 200, { 'set-cookie': await startSession(user.id, secure) });
+      const cookie = user && await startSession(user.id, user.pw_salt, secure);
+      if (!cookie) throw new HttpError(401, 'Wrong username or password.');
+      return json({ user: { username: user.username } }, 200, { 'set-cookie': cookie });
     }
     if (route === 'POST /api/logout') {
       const user = await sessionOf(request, secure);
@@ -617,34 +695,33 @@ ul{margin:6px 0 0;padding-left:20px}code{word-break:break-all}.check{display:fle
       const body = await readJson(request);
       const username = cleanUsername(body.username);
       const password = cleanPassword(body.newPassword);
-      const keys = [`recover:${username}`, `recover-ip:${ip}`];
-      if (await blocked(keys[0], 8) || await blocked(keys[1], 30)) throw new HttpError(429, 'Too many attempts. Try again in 15 minutes.');
+      const code = plainCode(textOf(body.code));                               // anything that is not text is refused here, before the slow work
+      // Counted before that slow work, like a sign-in, and uncounted only when the code turns out right.
+      const forgive = await reserveAll([[`recover:${username}`, 8, 900, TOO_MANY], [`recover-ip:${ip}`, 30, 900, TOO_MANY]]);
       const row = await db.get('SELECT u.id AS id, r.code_hash AS code_hash, r.salt AS salt FROM users u LEFT JOIN recovery r ON r.user_id = u.id WHERE u.username = ?', username);
       // The slow hashing happens first and for every attempt: timing then says nothing about the name or the code,
       // and nothing slow is left to do once the code has been claimed.
       const pwSalt = newSalt(), pwHash = await passwordHash(password, pwSalt, iterations);
-      const matches = await same(await recoveryHash(body.code, row?.salt ?? '00'.repeat(16)), row?.code_hash ?? '');
-      const refuse = async () => {
-        for (const key of keys) await strike(key, 900);
-        throw new HttpError(401, 'That username and recovery code do not match.');
-      };
-      if (!row?.code_hash || !matches) await refuse();
-      // Claiming the code (it is replaced in the same statement, so it can never be used twice) and setting the
-      // password go together: where the host has transactions both happen or neither does, so a failure half-way
-      // cannot leave someone with a spent code and the old password.
+      const matches = await same(await recoveryHash(code, row?.salt ?? '00'.repeat(16)), row?.code_hash ?? '');
+      const refuse = () => { throw new HttpError(401, 'That username and recovery code do not match.'); };
+      if (!row?.code_hash || !matches) refuse();
+      // Claiming the code (it is replaced in the same statement, so it can never be used twice), setting the
+      // password and signing out whoever was in with the old one go together: where the host has transactions all
+      // of it happens or none does, so a failure half-way cannot leave someone with a spent code and the old
+      // password. The last two only act when this request is the one that set the password.
       const fresh = newRecoveryCode(), salt = newSalt(), freshHash = await recoveryHash(fresh, salt);
-      const together = [
+      await together([
         ['UPDATE recovery SET code_hash = ?, salt = ?, created = ? WHERE user_id = ? AND code_hash = ?', freshHash, salt, now(), row.id, row.code_hash],
         ['UPDATE users SET pw_hash = ?, pw_salt = ?, pw_iter = ? WHERE id = ? AND EXISTS (SELECT 1 FROM recovery WHERE user_id = ? AND code_hash = ?)', pwHash, pwSalt, iterations, row.id, row.id, freshHash],
-      ];
-      if (db.batch) await db.batch(together);
-      else for (const [sql, ...params] of together) await db.run(sql, ...params);
+        ['DELETE FROM sessions WHERE user_id = ? AND EXISTS (SELECT 1 FROM users WHERE id = ? AND pw_salt = ?)', row.id, row.id, pwSalt],
+        ['DELETE FROM push_subs WHERE user_id = ? AND EXISTS (SELECT 1 FROM users WHERE id = ? AND pw_salt = ?)', row.id, row.id, pwSalt],   // their devices stop getting this account's reminders
+      ]);
       const done = await db.get('SELECT 1 AS x FROM users u JOIN recovery r ON r.user_id = u.id WHERE u.id = ? AND u.pw_salt = ? AND r.code_hash = ?', row.id, pwSalt, freshHash);
-      if (!done) await refuse();                                               // the same code arrived twice at once; the other request won
-      await db.run('DELETE FROM sessions WHERE user_id = ?', row.id);          // whoever was signed in with the old password is not any more
-      await db.run('DELETE FROM push_subs WHERE user_id = ?', row.id);         // and their devices stop getting this account's reminders
-      await db.run('DELETE FROM throttle WHERE key IN (?, ?)', `login:${username}`, keys[0]);
-      return json({ user: { username }, recoveryCode: fresh }, 200, { 'set-cookie': await startSession(row.id, secure) });
+      if (!done) refuse();                                                     // the same code arrived twice at once; the other request won
+      await forgive();
+      await db.run('DELETE FROM throttle WHERE key IN (?, ?)', `login:${username}`, `recover:${username}`);
+      const cookie = await startSession(row.id, pwSalt, secure);
+      return json({ user: { username }, recoveryCode: fresh }, 200, cookie ? { 'set-cookie': cookie } : {});
     }
 
     if (route === 'GET /api/push/key') return json({ key: vapid?.publicKey ?? null });
@@ -654,9 +731,10 @@ ul{margin:6px 0 0;padding-left:20px}code{word-break:break-all}.check{display:fle
       if (!vapid) throw new HttpError(503, 'Reminders are not set up on this server yet.');
       const sub = cleanSubscription(await readJson(request));
       if (!sub) throw new HttpError(400, 'That notification subscription is not valid.');
-      await db.run(`INSERT INTO push_subs (endpoint, user_id, p256dh, auth, created) VALUES (?, ?, ?, ?, ?)
+      // Written only while the account still exists: a request that was in flight while it was deleted leaves nothing behind.
+      await db.run(`INSERT INTO push_subs (endpoint, user_id, p256dh, auth, created) SELECT ?, id, ?, ?, ? FROM users WHERE id = ?
         ON CONFLICT(endpoint) DO UPDATE SET user_id = excluded.user_id, p256dh = excluded.p256dh, auth = excluded.auth, created = excluded.created`,
-        sub.endpoint, user.id, sub.p256dh, sub.auth, now());
+        sub.endpoint, sub.p256dh, sub.auth, now(), user.id);
       const extra = await db.all('SELECT endpoint FROM push_subs WHERE user_id = ? ORDER BY created DESC LIMIT -1 OFFSET ?', user.id, MAX_DEVICES);
       for (const row of extra) await db.run('DELETE FROM push_subs WHERE endpoint = ? AND user_id = ?', row.endpoint, user.id);
       await syncReminders(user.id, (await loadDoc(user.id)).doc);
@@ -669,8 +747,7 @@ ul{margin:6px 0 0;padding-left:20px}code{word-break:break-all}.check{display:fle
     }
     if (route === 'POST /api/push/test') {
       if (!vapid) throw new HttpError(503, 'Reminders are not set up on this server yet.');
-      if (await blocked(`push-test:${user.id}`, 10)) throw new HttpError(429, 'That is plenty of tests for now. Try again later.');
-      await strike(`push-test:${user.id}`, 3600);
+      await reserve(`push-test:${user.id}`, 10, 3600, 'That is plenty of tests for now. Try again later.');
       return json({ sent: await pushTo(user.id, { title: 'Quiet List', body: 'Reminders are on. They will look like this.' }) });
     }
     if (route === 'POST /api/account/password') {
@@ -678,10 +755,15 @@ ul{margin:6px 0 0;padding-left:20px}code{word-break:break-all}.check{display:fle
       const next = cleanPassword(body.next);                                   // checked first, so a slip in the new one does not cost an attempt
       const checked = await checkPassword(user.username, body.current, ip);
       if (!checked || checked.id !== user.id) throw new HttpError(401, 'That is not your current password.');
-      await setPassword(user.id, next);
+      const salt = newSalt();
+      // The new password and the signing-out go together, the password first: a sign-in with the old one that is
+      // still in flight then either lands before this and is ended by it, or finds the salt changed and gets nothing.
       // Every other device is signed out and stops getting reminders; this one stays in and re-registers itself.
-      await db.run('DELETE FROM sessions WHERE user_id = ? AND token_hash <> ?', user.id, await sha256Hex(user.token));
-      await db.run('DELETE FROM push_subs WHERE user_id = ?', user.id);
+      await together([
+        ['UPDATE users SET pw_hash = ?, pw_salt = ?, pw_iter = ? WHERE id = ?', await passwordHash(next, salt, iterations), salt, iterations, user.id],
+        ['DELETE FROM sessions WHERE user_id = ? AND token_hash <> ?', user.id, await sha256Hex(user.token)],
+        ['DELETE FROM push_subs WHERE user_id = ?', user.id],
+      ]);
       return json({ ok: true });
     }
     if (route === 'POST /api/account/signout-all') {                           // every device, this one included
@@ -852,13 +934,16 @@ ${wantsWrite ? '<label class="check"><input type="checkbox" name="allow_write" v
       const form = await readForm(request);
       const back = new URLSearchParams([...form].filter(([k]) => !['username', 'password'].includes(k)));
       await readAuthRequest(back, origin);
-      let user = null, message = 'Wrong username or password.';
-      try { user = await checkPassword(cleanUsername(form.get('username')), form.get('password'), ip); } catch (error) { message = error.message; }
-      if (!user) return page('Sign in', `<h1>Sign in to Quiet List</h1><p class="err">${escapeHtml(message)}</p><form method="post" action="/oauth/login">${hiddenFields(back)}
+      let cookie = null, message = 'Wrong username or password.';
+      try {
+        const user = await checkPassword(cleanUsername(form.get('username')), form.get('password'), ip);
+        cookie = user && await startSession(user.id, user.pw_salt, secure);
+      } catch (error) { message = error.message; }
+      if (!cookie) return page('Sign in', `<h1>Sign in to Quiet List</h1><p class="err">${escapeHtml(message)}</p><form method="post" action="/oauth/login">${hiddenFields(back)}
 <label for="u">Username</label><input id="u" name="username" type="text" autocomplete="username" autocapitalize="none" required>
 <label for="p">Password</label><input id="p" name="password" type="password" autocomplete="current-password" required>
 <div class="row"><button class="go">Sign in</button></div></form>`, { status: 401 });
-      return redirect(`/oauth/authorize?${back}`, { 'set-cookie': await startSession(user.id, secure) });
+      return redirect(`/oauth/authorize?${back}`, { 'set-cookie': cookie });
     }
     if (route === 'POST /oauth/authorize') {
       sameOrigin(request, origin);
@@ -1269,7 +1354,7 @@ ${wantsWrite ? '<label class="check"><input type="checkbox" name="allow_write" v
     const url = new URL(request.url);
     const origin = (config.origin || url.origin).replace(/\/$/, '');
     const secure = origin.startsWith('https:');
-    const ctx = { origin, secure, ip };
+    const ctx = { origin, secure, ip: addressKey(ip) };
     let response;
     try {
       const path = url.pathname;

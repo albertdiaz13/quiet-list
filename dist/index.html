@@ -557,7 +557,7 @@
       </section>
 
       <section id="account" aria-labelledby="account-title">
-        <h3 id="account-title">Account</h3>
+        <h3 id="account-title" tabindex="-1">Account</h3>
         <p id="account-none" class="note">This copy runs without a server, so lists stay in this browser on this device. Nothing syncs and no assistant can reach them.</p>
 
         <form id="login-form" hidden>
@@ -580,6 +580,14 @@
             <button type="submit" id="login-submit" class="solid-btn">Sign in</button>
           </div>
         </form>
+
+        <div id="account-out" hidden>
+          <p class="note">Not signing in again?</p>
+          <div class="stack">
+            <button type="button" id="account-keep" class="row-btn">Keep these lists on this device</button>
+            <button type="button" id="account-forget" class="row-btn">Remove them from this device</button>
+          </div>
+        </div>
 
         <div id="account-in" hidden>
           <p class="note">Signed in as <b id="account-name"></b>. <span id="account-sync"></span></p>
@@ -697,7 +705,10 @@
       </div>
       <div data-field="next" hidden>
         <label for="acct-next">New password</label>
-        <input id="acct-next" class="field" type="password" autocomplete="new-password" maxlength="200" aria-describedby="acct-next-hint">
+        <div class="peek-row">
+          <input id="acct-next" class="field" type="password" autocomplete="new-password" autocapitalize="none" spellcheck="false" maxlength="200" aria-describedby="acct-next-hint">
+          <button type="button" id="acct-next-show" class="peek" aria-label="Show the new password">Show</button>
+        </div>
         <p id="acct-next-hint" class="note">At least 12 characters.</p>
       </div>
       <p id="acct-error" class="error" role="alert"></p>

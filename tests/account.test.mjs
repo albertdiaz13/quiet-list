@@ -7,11 +7,13 @@ import { createHash, pbkdf2Sync, randomBytes, randomUUID } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import { DatabaseSync } from 'node:sqlite';
 import { startServer, sqliteAdapter } from '../server/node.js';
-import { createApp, SCHEMA, SCHEMA_2, SCHEMA_3, SCHEMA_4 } from '../server/app.js';
+import { createApp, addressKey, SCHEMA, SCHEMA_2, SCHEMA_3, SCHEMA_4 } from '../server/app.js';
 
 const SETUP = 'test-setup-code-not-a-real-secret';
 const PASSWORD = 'correct horse battery';
-const TABLES = ['users', 'sessions', 'docs', 'oauth_clients', 'oauth_codes', 'oauth_grants', 'oauth_tokens', 'throttle', 'shares', 'push_subs', 'reminders', 'recovery'];
+// Every table the database really has, asked of the database itself: a table added later is checked without anyone remembering to list it here.
+const tablesOf = async db => (await db.all("SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%' ORDER BY name")).map(row => row.name);
+let TABLES;
 const CODE = /^[A-HJKMNP-TV-Z2-9]{5}(-[A-HJKMNP-TV-Z2-9]{5}){3}$/;
 
 let running, base;
@@ -20,6 +22,7 @@ before(async () => {
   const vapid = { publicKey: Buffer.from(await crypto.subtle.exportKey('raw', pair.publicKey)).toString('base64url'), privateKey: (await crypto.subtle.exportKey('jwk', pair.privateKey)).d, subject: 'https://lists.example' };
   running = await startServer({ port: 0, setupCode: SETUP, passwordIterations: 1000, vapid, remindEvery: 0, pushFetch: async () => new Response(null, { status: 201 }) });
   base = running.url;
+  TABLES = await tablesOf(running.db);
 });
 after(() => { running.server.close(); running.db.close(); });
 
@@ -74,17 +77,19 @@ async function remind(device, label) {
     { type: 'set_due', listId: list.id, itemId: taskId, due: { date: '2031-03-04', time: '09:00', at: Date.now() + 86_400_000, remind: true } }), [true, true]);
 }
 // An assistant connected through the consent page. `redeem: false` stops after consent, leaving an unused code behind.
-async function connect(device, { redeem = true } = {}) {
+// `clientId` connects through a registration that already exists (one assistant app, several people).
+async function connect(device, { redeem = true, clientId = null } = {}) {
   const redirectUri = 'https://assistant.example/callback';
-  const reg = await (await fetch(base + '/oauth/register', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ client_name: 'Sample Assistant', redirect_uris: [redirectUri] }) })).json();
+  const reg = clientId ? { client_id: clientId } : await (await fetch(base + '/oauth/register', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ client_name: 'Sample Assistant', redirect_uris: [redirectUri] }) })).json();
   const verifier = randomBytes(32).toString('base64url');
   const params = { response_type: 'code', client_id: reg.client_id, redirect_uri: redirectUri, code_challenge: createHash('sha256').update(verifier).digest('base64url'), code_challenge_method: 'S256', state: 's', scope: 'lists:read lists:write', resource: base + '/mcp' };
   const html = await (await fetch(base + '/oauth/authorize?' + new URLSearchParams(params), { headers: { cookie: device.cookie } })).text();
   const decided = await fetch(base + '/oauth/authorize', { method: 'POST', redirect: 'manual', headers: { 'content-type': 'application/x-www-form-urlencoded', origin: base, cookie: device.cookie },
     body: new URLSearchParams({ ...params, csrf: html.match(/name="csrf" value="([0-9a-f]+)"/)[1], decision: 'allow', allow_write: '1' }) });
   const code = new URL(decided.headers.get('location')).searchParams.get('code');
-  if (!redeem) return null;
-  return (await fetch(base + '/oauth/token', { method: 'POST', headers: { 'content-type': 'application/x-www-form-urlencoded' }, body: new URLSearchParams({ grant_type: 'authorization_code', code, client_id: reg.client_id, redirect_uri: redirectUri, code_verifier: verifier }) })).json();
+  if (!redeem) return { client_id: reg.client_id };
+  const tokens = await (await fetch(base + '/oauth/token', { method: 'POST', headers: { 'content-type': 'application/x-www-form-urlencoded' }, body: new URLSearchParams({ grant_type: 'authorization_code', code, client_id: reg.client_id, redirect_uri: redirectUri, code_verifier: verifier }) })).json();
+  return { ...tokens, client_id: reg.client_id };
 }
 const assistantLists = async token => {
   const res = await fetch(base + '/mcp', { method: 'POST', headers: { 'content-type': 'application/json', authorization: `Bearer ${token}` }, body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'list_lists', arguments: {} } }) });
@@ -122,7 +127,10 @@ test('deleting an account removes every trace of it and leaves everyone else exa
   assert.equal(pending.status, 201);
   for (const [device, label] of [[ada, 'ada-phone'], [adaTablet, 'ada-tablet'], [ben, 'ben-phone'], [cy, 'cy-phone']]) await remind(device, label);
   const adaTokens = await connect(ada), cyTokens = await connect(cy);
-  await connect(ada, { redeem: false });                                 // approved, never collected: a row in oauth_codes
+  const unused = await connect(ada, { redeem: false });                  // approved, never collected: a row in oauth_codes
+  const both = await connect(cy);                                        // one assistant app that cy and ada both connected
+  await connect(ada, { clientId: both.client_id });
+  const onlyHers = [adaTokens.client_id, unused.client_id];              // registrations nobody but ada ever used
   assert.equal((await ada.json('POST', '/api/push/test')).status, 200);  // leaves a counter keyed to ada's id
   assert.equal((await signIn('ada-leaving', 'not the password')).status, 401);       // and one keyed to her username
   assert.equal((await new Browser().json('POST', '/api/recover', { username: 'ada-leaving', code: 'AAAAA-AAAAA-AAAAA-AAAAA', newPassword: PASSWORD })).status, 401);
@@ -131,13 +139,15 @@ test('deleting an account removes every trace of it and leaves everyone else exa
 
   const adaId = await idOf('ada-leaving'), benId = await idOf('ben-staying'), cyId = await idOf('cy-bystander');
   const hers = {            // which rows of each table are ada's
-    users: r => r.id === adaId, sessions: r => r.user_id === adaId, docs: r => r.user_id === adaId, oauth_clients: () => false,
+    users: r => r.id === adaId, sessions: r => r.user_id === adaId, docs: r => r.user_id === adaId, oauth_clients: r => onlyHers.includes(r.client_id),
     oauth_codes: r => r.user_id === adaId, oauth_grants: r => r.user_id === adaId, oauth_tokens: r => r.user_id === adaId,
     throttle: r => ['login:ada-leaving', 'recover:ada-leaving', `push-test:${adaId}`].includes(r.key),
     shares: r => r.owner_id === adaId || r.member_id === adaId, push_subs: r => r.user_id === adaId, reminders: r => r.user_id === adaId, recovery: r => r.user_id === adaId,
   };
   const beforeAll = await dump();
-  for (const table of TABLES.filter(t => t !== 'oauth_clients')) assert.ok(beforeAll[table].some(hers[table]), `ada has something in ${table} to begin with`);
+  for (const table of TABLES) assert.equal(typeof hers[table], 'function', `the table ${table} is new here: decide what deleting an account does with it, in deleteAccount and in this test`);
+  for (const table of TABLES) assert.ok(beforeAll[table].some(hers[table]), `ada has something in ${table} to begin with`);
+  assert.equal(beforeAll.oauth_clients.length, 4);
   assert.equal(beforeAll.shares.filter(hers.shares).length, 3);
   assert.equal(beforeAll.throttle.filter(hers.throttle).length, 3);
   const benBefore = await view(ben);
@@ -184,6 +194,8 @@ test('deleting an account removes every trace of it and leaves everyone else exa
   assert.deepEqual(await ops(ben, { type: 'add_item', listId: cyShared, id: randomUUID(), text: 'Still sharing with cy' }), [true]);
   assert.ok((await view(cy)).lists.find(l => l.id === cyShared).tasks.some(t => t.text === 'Still sharing with cy'), 'the unrelated share still works both ways');
   assert.equal((await assistantLists(cyTokens.access_token)).status, 200, 'the bystander\'s assistant still works');
+  assert.equal((await assistantLists(both.access_token)).status, 200, 'and so does the assistant app that ada had connected too');
+  assert.deepEqual(afterAll.oauth_clients.map(r => r.client_id).sort(), [cyTokens.client_id, both.client_id].sort(), 'only the registrations someone else uses are left');
   // the name is free again, and whoever takes it starts from nothing
   const reborn = await account('ada-leaving');
   assert.deepEqual((await view(reborn)).lists.map(l => [l.name, l.tasks.length]), [['Brain dump', 0]]);
@@ -455,32 +467,335 @@ test('open sign-up: no code needed, a few accounts an hour per address, a daily 
     const login = await open.app(new Request(open.url + '/api/login', { method: 'POST', headers: { 'content-type': 'application/json', 'x-quiet': '1' }, body: JSON.stringify({ username: 'open-one', password: PASSWORD }) }), { ip: '203.0.113.1' });
     assert.equal(login.status, 200);
   } finally { open.server.close(); open.db.close(); }
-  // the cap has a sane default and ignores nonsense
-  const many = await startServer({ port: 0, passwordIterations: 1000, openSignup: true, signupDailyCap: 'lots' });
-  try {
-    await many.db.run("INSERT INTO throttle (key, count, reset) VALUES ('signup-day', 299, ?)", Math.floor(Date.now() / 1000) + 3600);
-    const signup = username => many.app(new Request(many.url + '/api/signup', { method: 'POST', headers: { 'content-type': 'application/json', 'x-quiet': '1' }, body: JSON.stringify({ username, password: PASSWORD }) }), { ip: '203.0.113.20' });
-    assert.equal((await signup('three-hundredth')).status, 201);
-    assert.equal((await signup('one-too-many')).status, 429);
-  } finally { many.server.close(); many.db.close(); }
+  // the cap means what it says: a whole number of accounts a day, none at all for 0 (or less), and the default of 300
+  // only when the value is not a number at all
+  const allows = async (signupDailyCap, cap) => {
+    const db = sqliteAdapter(':memory:');
+    const app = direct(createApp({ db, assets: async () => new Response('x'), config: { openSignup: true, signupDailyCap, passwordIterations: 1000 } }), '203.0.113.20');
+    if (cap > 0) await db.run("INSERT INTO throttle (key, count, reset) VALUES ('signup-day', ?, ?)", cap - 1, Math.floor(Date.now() / 1000) + 3600);
+    const got = [(await app('POST', '/api/signup', { username: 'last-one-in', password: PASSWORD })).status, (await app('POST', '/api/signup', { username: 'one-too-many', password: PASSWORD })).status];
+    db.close();
+    assert.deepEqual(got, cap > 0 ? [201, 429] : [429, 429], `SIGNUP_DAILY_CAP=${JSON.stringify(signupDailyCap)} allows ${cap} a day`);
+  };
+  for (const nonsense of ['lots', '', '  ', undefined, null, 'Infinity', NaN, {}]) await allows(nonsense, 300);
+  for (const none of [0, '0', '-5', -1, '0.5']) await allows(none, 0);
+  await allows('2.9', 2);
+  await allows(7, 7);
+  await allows('40', 40);
 });
 
-test('an invitation still makes an account when sign-up is open, and does not use up the allowance', async () => {
-  const open = await startServer({ port: 0, passwordIterations: 1000, openSignup: '1', signupDailyCap: 1 });
-  try {
-    const owner = new Browser(open.url);
-    assert.equal((await owner.json('POST', '/api/signup', { username: 'host', password: PASSWORD })).status, 201);
-    const listId = (await view(owner)).lists[0].id;
-    const invite = await owner.json('POST', '/api/shares', { listId });
-    const guest = new Browser(open.url);
-    assert.equal((await guest.json('POST', '/api/signup', { username: 'walk-in', password: PASSWORD })).status, 429, 'the cap of one is used up');
-    const joined = await guest.json('POST', '/api/signup', { username: 'invited', password: PASSWORD, inviteCode: invite.body.code });
-    assert.equal(joined.status, 201);
-    assert.equal(joined.body.joined, listId);
-    assert.match(joined.body.recoveryCode, CODE);
-  } finally { open.server.close(); open.db.close(); }
+// The app called directly, as if from one address (the HTTP servers above all answer from 127.0.0.1).
+const direct = (app, ip) => (method, path, body, headers = {}) => app(new Request('http://localhost' + path, { method,
+  headers: { ...(body !== undefined ? { 'content-type': 'application/json' } : {}), ...(method !== 'GET' ? { 'x-quiet': '1' } : {}), ...headers }, body: body !== undefined ? JSON.stringify(body) : undefined }), { ip });
+const cookieOf = res => res.headers.getSetCookie()[0]?.split(';')[0];
+// A database that holds every statement matching `pattern` at a gate until the test opens it. It stands in for
+// "the slow password hashing is still running", so a race between requests happens every time, not sometimes.
+function gated(db, pattern) {
+  let waiting = [], isOpen = false;
+  const pass = sql => (isOpen || !pattern.test(sql) ? null : new Promise(resolve => waiting.push(resolve)));
+  return {
+    db: { ...db, get: async (sql, ...params) => { await pass(sql); return db.get(sql, ...params); }, run: async (sql, ...params) => { await pass(sql); return db.run(sql, ...params); } },
+    waiting: () => waiting.length,
+    open() { isOpen = true; for (const go of waiting.splice(0)) go(); },
+  };
+}
+// Sends `requests` together and waits until each has either been answered or is standing at the gate.
+async function burst(gate, requests) {
+  let answered = 0;
+  const all = requests.map(send => send().finally(() => { answered += 1; }));
+  while (answered + gate.waiting() < all.length) await new Promise(resolve => setTimeout(resolve, 2));
+  const atGate = gate.waiting();
+  gate.open();
+  const statuses = (await Promise.all(all)).map(res => res.status);
+  return { atGate, made: statuses.filter(s => s === 200 || s === 201).length, refused: statuses.filter(s => s === 401).length, limited: statuses.filter(s => s === 429).length, statuses };
+}
+// A database that runs `action` once, right after answering the next statement matching `pattern`: whatever the
+// action does lands in the middle of the request that made that statement.
+function interruptible(db, pattern) {
+  let action = null;
+  const step = async sql => { if (action && pattern.test(sql)) { const run = action; action = null; await run(); } };
+  return {
+    db: { ...db, get: async (sql, ...params) => { const row = await db.get(sql, ...params); await step(sql); return row; }, run: async (sql, ...params) => { const out = await db.run(sql, ...params); await step(sql); return out; } },
+    during(next) { action = next; },
+  };
+}
+const NOTHING = async () => new Response('x');
+const counters = async db => (await db.all('SELECT key, count FROM throttle ORDER BY key')).map(row => [row.key, row.count]);
+
+test('while sign-up is open an invitation counts like any other new account, and a refusal does not use the invitation up', async () => {
+  const db = sqliteAdapter(':memory:');
+  const app = createApp({ db, assets: NOTHING, config: { openSignup: '1', signupDailyCap: 2, passwordIterations: 1000 } });
+  const from = n => direct(app, `203.0.113.${n}`);
+  const counted = async key => (await db.get('SELECT count FROM throttle WHERE key = ?', key))?.count ?? 0;
+  const made = await from(1)('POST', '/api/signup', { username: 'host', password: PASSWORD });
+  assert.equal(made.status, 201);
+  const host = cookieOf(made);
+  const invite = async name => {
+    const listId = randomUUID();
+    await from(1)('POST', '/api/ops', { ops: [op({ type: 'add_list', id: listId, name, color: 'teal' })] }, { cookie: host });
+    return { listId, code: (await (await from(1)('POST', '/api/shares', { listId }, { cookie: host })).json()).code };
+  };
+  const first = await invite('First to share'), second = await invite('Second to share');
+  const joined = await from(2)('POST', '/api/signup', { username: 'invited-one', password: PASSWORD, inviteCode: first.code });
+  assert.equal(joined.status, 201);
+  const body = await joined.json();
+  assert.equal(body.joined, first.listId);
+  assert.match(body.recoveryCode, CODE);
+  assert.equal(await counted('signup-day'), 2, 'the invited account is one of today\'s two');
+  assert.equal(await counted('signup-made:203.0.113.2'), 1, 'and one of that address\'s five an hour');
+  // the day's allowance is used up: nobody else gets in today, invitation or not
+  assert.equal((await from(3)('POST', '/api/signup', { username: 'walk-in', password: PASSWORD })).status, 429);
+  const tomorrow = await from(4)('POST', '/api/signup', { username: 'invited-two', password: PASSWORD, inviteCode: second.code });
+  assert.equal(tomorrow.status, 429);
+  assert.match((await tomorrow.json()).error, /try again tomorrow/);
+  assert.equal(await db.get('SELECT 1 AS x FROM users WHERE username = ?', 'invited-two'), null);
+  assert.equal(await counted('signup-day'), 2, 'a refused sign-up is not counted');
+  assert.equal(await counted('signup-made:203.0.113.4'), 0, 'and leaves no counter for the address behind');
+  assert.equal((await from(4)('GET', `/api/invites/${second.code}`)).status, 200, 'the invitation is still good');
+  await db.run("UPDATE throttle SET reset = 1 WHERE key = 'signup-day'");
+  const nextDay = await from(4)('POST', '/api/signup', { username: 'invited-two', password: PASSWORD, inviteCode: second.code });
+  assert.equal(nextDay.status, 201, 'and works the next day');
+  assert.equal((await nextDay.json()).joined, second.listId);
+  db.close();
+
+  // one address cannot multiply itself through invitations either: five new accounts an hour, however they are made
+  const chainDb = sqliteAdapter(':memory:');
+  const chain = direct(createApp({ db: chainDb, assets: NOTHING, config: { openSignup: '1', signupDailyCap: 50, passwordIterations: 1000 } }), '203.0.113.60');
+  let cookie = cookieOf(await chain('POST', '/api/signup', { username: 'chain-0', password: PASSWORD }));
+  const statuses = [];
+  for (let i = 1; i <= 6; i++) {
+    const listId = (await (await chain('GET', '/api/state', undefined, { cookie })).json()).doc.lists[0].id;
+    const { code } = await (await chain('POST', '/api/shares', { listId }, { cookie })).json();
+    const next = await chain('POST', '/api/signup', { username: `chain-${i}`, password: PASSWORD, inviteCode: code });
+    statuses.push(next.status);
+    if (next.status === 201) cookie = cookieOf(next);
+  }
+  assert.deepEqual(statuses, [201, 201, 201, 201, 429, 429], 'the first account and four invited ones, then the hourly limit');
+  assert.equal((await chainDb.get('SELECT COUNT(*) AS n FROM users')).n, 5);
+  // a sign-up that makes no account gives its place back: a taken name, and an invitation someone else just used
+  await chainDb.run('DELETE FROM throttle');
+  const before = (await chainDb.get('SELECT COUNT(*) AS n FROM users')).n;
+  assert.equal((await chain('POST', '/api/signup', { username: 'chain-0', password: PASSWORD })).status, 409);
+  assert.deepEqual((await chainDb.all("SELECT key FROM throttle WHERE key LIKE 'signup-made%' OR key = 'signup-day'")), []);
+  assert.equal((await chainDb.get('SELECT COUNT(*) AS n FROM users')).n, before);
+  chainDb.close();
+
+  // with sign-up closed, invitations work exactly as before and none of these counters exist
+  const closedHost = await account('closed-mode-host');
+  const listId = (await view(closedHost)).lists[0].id;
+  const code = (await closedHost.json('POST', '/api/shares', { listId })).body.code;
+  assert.equal((await new Browser().json('POST', '/api/signup', { username: 'closed-mode-guest', password: PASSWORD, inviteCode: code })).status, 201);
+  assert.deepEqual(await running.db.all("SELECT key FROM throttle WHERE key LIKE 'signup-made%' OR key = 'signup-day'"), []);
 });
 
+test('sign-ups sent together are held to the limits, however slow the password hashing is', async () => {
+  // one address, forty at once: five accounts
+  const one = gated(sqliteAdapter(':memory:'), /^INSERT INTO users/);
+  const app = createApp({ db: one.db, assets: NOTHING, config: { openSignup: '1', signupDailyCap: 10, passwordIterations: 1000 } });
+  const sent = await burst(one, Array.from({ length: 40 }, (_, i) => () => direct(app, '203.0.113.50')('POST', '/api/signup', { username: `burst-${i}`, password: PASSWORD })));
+  assert.equal(sent.atGate, 5, 'only five were ever on their way to an account; the rest were refused before any slow work');
+  assert.deepEqual([sent.made, sent.limited], [5, 35]);
+  assert.equal((await one.db.get('SELECT COUNT(*) AS n FROM users')).n, 5);
+  assert.deepEqual(await counters(one.db), [['signup-day', 5], ['signup-made:203.0.113.50', 5]], 'and the counters say exactly what was made');
+  // many addresses at once: the daily allowance holds too
+  const sent2 = await (async () => {
+    const many = gated(sqliteAdapter(':memory:'), /^INSERT INTO users/);
+    const app2 = createApp({ db: many.db, assets: NOTHING, config: { openSignup: '1', signupDailyCap: 3, passwordIterations: 1000 } });
+    const out = await burst(many, Array.from({ length: 12 }, (_, i) => () => direct(app2, `198.51.100.${i + 1}`)('POST', '/api/signup', { username: `crowd-${i}`, password: PASSWORD })));
+    out.users = (await many.db.get('SELECT COUNT(*) AS n FROM users')).n;
+    out.keys = (await counters(many.db)).filter(([key]) => key.startsWith('signup-made'));
+    many.db.close();
+    return out;
+  })();
+  assert.deepEqual([sent2.atGate, sent2.made, sent2.limited, sent2.users], [3, 3, 9, 3]);
+  assert.equal(sent2.keys.length, 3, 'an address that was turned away by the daily allowance keeps its own hourly place');
+  one.db.close();
+  // two people asking for the same new name in the same instant: one account, one polite refusal
+  const pair = gated(sqliteAdapter(':memory:'), /^INSERT INTO users/);
+  const closed = direct(createApp({ db: pair.db, assets: NOTHING, config: { setupCode: SETUP, passwordIterations: 1000 } }), '203.0.113.70');
+  const twins = await burst(pair, [1, 2].map(() => () => closed('POST', '/api/signup', { username: 'same-name', password: PASSWORD, setupCode: SETUP })));
+  assert.equal(twins.atGate, 2);
+  assert.deepEqual(twins.statuses.sort(), [201, 409]);
+  assert.equal((await pair.db.get('SELECT COUNT(*) AS n FROM users')).n, 1);
+  pair.db.close();
+});
+
+test('password and recovery-code guesses sent together are counted like guesses sent one by one', async () => {
+  const gate = gated(sqliteAdapter(':memory:'), /^SELECT (id, username, pw_hash|u\.id AS id, r\.code_hash)/);
+  const app = createApp({ db: gate.db, assets: NOTHING, config: { setupCode: SETUP, passwordIterations: 1000 } });
+  const from = n => direct(app, `203.0.113.${n}`);
+  const made = await from(1)('POST', '/api/signup', { username: 'burst-target', password: PASSWORD, setupCode: SETUP });
+  assert.equal(made.status, 201);
+  const guesses = await burst(gate, Array.from({ length: 40 }, (_, i) => () => from(80)('POST', '/api/login', { username: 'burst-target', password: `guess number ${i} is wrong` })));
+  assert.equal(guesses.atGate, 8, 'eight guesses reach the password check; thirty-two are refused before it');
+  assert.deepEqual([guesses.refused, guesses.limited], [8, 32]);
+  assert.equal((await gate.db.get("SELECT count FROM throttle WHERE key = 'login:burst-target'")).count, 8);
+  assert.equal((await from(81)('POST', '/api/login', { username: 'burst-target', password: PASSWORD })).status, 429, 'and the name is locked for a while, as after eight slow guesses');
+  await gate.db.run('DELETE FROM throttle');
+  // a right password is not counted: nothing is left in the table after it
+  assert.equal((await from(81)('POST', '/api/login', { username: 'burst-target', password: PASSWORD })).status, 200);
+  assert.deepEqual(await gate.db.all('SELECT key, count FROM throttle'), [], 'a successful sign-in leaves no counter behind');
+  assert.equal((await from(81)('POST', '/api/login', { username: 'burst-target', password: 'one wrong guess here' })).status, 401);
+  assert.equal((await from(81)('POST', '/api/login', { username: 'burst-target', password: PASSWORD })).status, 200);
+  assert.deepEqual(await counters(gate.db), [['login-ip:203.0.113.81', 1], ['login:burst-target', 1]], 'the wrong guess stays counted');
+  await gate.db.run('DELETE FROM throttle');
+  // the same for recovery codes (the first gate stays open; a fresh one stands in front of it)
+  const gate2 = gated(gate.db, /^SELECT u\.id AS id, r\.code_hash/);
+  const app2 = createApp({ db: gate2.db, assets: NOTHING, config: { setupCode: SETUP, passwordIterations: 1000 } });
+  const tries = await burst(gate2, Array.from({ length: 40 }, () => () => direct(app2, '203.0.113.90')('POST', '/api/recover', { username: 'burst-target', code: 'ABCDE-FGHJK-MNPQR-STVWX', newPassword: 'whatever it takes' })));
+  assert.equal(tries.atGate, 8);
+  assert.deepEqual([tries.refused, tries.limited], [8, 32]);
+  gate.db.close();
+});
+
+test('a sign-in with the old password that is still in flight gets no session once the password has changed, been recovered, or the account is gone', async () => {
+  for (const what of ['change', 'recover', 'delete']) {
+    const plain = sqliteAdapter(':memory:');
+    const hook = interruptible(plain, /^SELECT id, username, pw_hash/);
+    const app = direct(createApp({ db: hook.db, assets: NOTHING, config: { setupCode: SETUP, passwordIterations: 1000 } }), '203.0.113.5');
+    const name = `in-flight-${what}`;
+    const made = await app('POST', '/api/signup', { username: name, password: PASSWORD, setupCode: SETUP });
+    const phone = cookieOf(made), code = (await made.json()).recoveryCode;
+    const id = (await plain.get('SELECT id FROM users WHERE username = ?', name)).id;
+    // The late sign-in has read the account's old password hash; before it gets any further, this happens:
+    let done, kept = null;
+    hook.during(async () => {
+      if (what === 'change') done = await app('POST', '/api/account/password', { current: PASSWORD, next: 'a brand new passphrase' }, { cookie: phone });
+      if (what === 'recover') { done = await app('POST', '/api/recover', { username: name, code, newPassword: 'a brand new passphrase' }); kept = cookieOf(done); }
+      if (what === 'delete') done = await app('POST', '/api/account/delete', { password: PASSWORD }, { cookie: phone });
+    });
+    const late = await app('POST', '/api/login', { username: name, password: PASSWORD });
+    assert.equal(done.status, 200, `${what}: went through in the middle of the sign-in`);
+    assert.equal(late.status, 401, `${what}: the sign-in that started with the old password is refused`);
+    assert.deepEqual(late.headers.getSetCookie(), [], `${what}: and is handed no cookie`);
+    const sessions = await plain.all('SELECT token_hash FROM sessions WHERE user_id = ?', id);
+    if (what === 'delete') {
+      assert.equal(sessions.length, 0, 'delete: no session row names the deleted account');
+      for (const table of await tablesOf(plain)) assert.ok(!JSON.stringify(await plain.all(`SELECT * FROM ${table}`)).includes(id), `delete: nothing about the account is left in ${table}`);
+    } else {
+      assert.equal(sessions.length, 1, `${what}: the only session is the one that made the change`);
+      assert.equal((await app('GET', '/api/state', undefined, { cookie: what === 'change' ? phone : kept })).status, 200);
+      assert.equal((await app('POST', '/api/login', { username: name, password: 'a brand new passphrase' })).status, 200, `${what}: the new password signs in`);
+    }
+    plain.close();
+  }
+  // On a host without transactions a sign-in can land between "sessions deleted" and "account deleted". Its row goes too.
+  const bare = new DatabaseSync(':memory:');
+  bare.exec(SCHEMA + SCHEMA_2 + SCHEMA_3 + SCHEMA_4);
+  const hook = interruptible(plainAdapter(bare), /^DELETE FROM docs WHERE user_id/);
+  const app = direct(createApp({ db: hook.db, assets: NOTHING, config: { setupCode: SETUP, passwordIterations: 1000 } }), '203.0.113.6');
+  const phone = cookieOf(await app('POST', '/api/signup', { username: 'no-transactions', password: PASSWORD, setupCode: SETUP }));
+  let tablet;
+  hook.during(async () => { tablet = await app('POST', '/api/login', { username: 'no-transactions', password: PASSWORD }); });
+  assert.equal((await app('POST', '/api/account/delete', { password: PASSWORD }, { cookie: phone })).status, 200);
+  assert.equal(tablet.status, 200, 'the account still existed at that instant, so the sign-in went through');
+  assert.equal(bare.prepare('SELECT COUNT(*) AS n FROM sessions').get().n, 0, 'and its session went with the account');
+  assert.equal((await app('GET', '/api/state', undefined, { cookie: cookieOf(tablet) })).status, 401);
+  bare.close();
+});
+
+test('names, passwords and codes must be text: anything else is refused before any work and changes nothing', async () => {
+  await clearThrottle();
+  const d = await account('text-only');
+  const stored = await running.db.get('SELECT * FROM users WHERE username = ?', 'text-only');
+  const fresh = () => new Browser();
+  for (const odd of [42, true, {}, [], ['x'], { toString: 1 }, { $ne: null }]) {
+    const label = JSON.stringify(odd);
+    const tries = {
+      'new password': await d.json('POST', '/api/account/password', { current: PASSWORD, next: odd }),
+      'current password': await d.json('POST', '/api/account/password', { current: odd, next: 'a perfectly fine passphrase' }),
+      'delete password': await d.json('POST', '/api/account/delete', { password: odd }),
+      'recovery password': await d.json('POST', '/api/account/recovery', { password: odd }),
+      'recover code': await fresh().json('POST', '/api/recover', { username: 'text-only', code: odd, newPassword: 'a perfectly fine passphrase' }),
+      'recover new password': await fresh().json('POST', '/api/recover', { username: 'text-only', code: d.recoveryCode, newPassword: odd }),
+      'recover username': await fresh().json('POST', '/api/recover', { username: odd, code: d.recoveryCode, newPassword: 'a perfectly fine passphrase' }),
+      'sign-in password': await fresh().json('POST', '/api/login', { username: 'text-only', password: odd }),
+      'sign-in username': await fresh().json('POST', '/api/login', { username: odd, password: PASSWORD }),
+      'sign-up password': await fresh().json('POST', '/api/signup', { username: 'text-only-two', password: odd, setupCode: SETUP }),
+      'sign-up setup code': await fresh().json('POST', '/api/signup', { username: 'text-only-two', password: PASSWORD, setupCode: odd }),
+    };
+    for (const [field, res] of Object.entries(tries)) assert.equal(res.status, 400, `${field} = ${label} is refused, not turned into text (and never a 500)`);
+  }
+  assert.deepEqual(await running.db.get('SELECT * FROM users WHERE username = ?', 'text-only'), stored, 'the password is what it was: nobody now has the password "[object Object]"');
+  assert.equal(await running.db.get('SELECT 1 AS x FROM users WHERE username = ?', 'text-only-two'), null);
+  assert.deepEqual(await running.db.all('SELECT key FROM throttle'), [], 'none of it was counted, because none of it reached the slow password work');
+  assert.equal((await d.json('GET', '/api/state')).status, 200);
+  // a code wrapped in a list used to be accepted; now only the text itself is
+  assert.equal((await fresh().json('POST', '/api/recover', { username: 'text-only', code: [d.recoveryCode], newPassword: 'a perfectly fine passphrase' })).status, 400);
+  assert.equal((await fresh().json('POST', '/api/recover', { username: 'text-only', code: d.recoveryCode, newPassword: 'a perfectly fine passphrase' })).status, 200);
+  await clearThrottle();
+});
+
+test('when sharing ends, a guest who held nothing but that list gets a list of their own and keeps no pointer to it', async () => {
+  await clearThrottle();
+  const lonely = async (ownerName, guestName) => {       // a guest whose only list is the one shared with them
+    const owner = await account(ownerName), guest = await account(guestName);
+    const shared = await share(owner, guest, `${ownerName} shares this`);
+    const own = (await view(guest)).lists.find(l => l.id !== shared).id;
+    assert.deepEqual(await ops(guest, { type: 'delete_list', listId: own }), [true]);
+    assert.deepEqual((await view(guest)).lists.map(l => l.id), [shared]);
+    return { owner, guest, shared, ownerId: await idOf(ownerName), guestId: await idOf(guestName) };
+  };
+  const stored = async id => (await running.db.get('SELECT json FROM docs WHERE user_id = ?', id)).json;
+  const endings = {
+    'the owner deletes their account': ({ owner }) => owner.json('POST', '/api/account/delete', { password: PASSWORD }),
+    'the owner stops sharing': ({ owner, shared }) => owner.json('DELETE', `/api/shares/${shared}`),
+    'the guest leaves': ({ guest, shared }) => guest.json('DELETE', `/api/shares/${shared}`),
+  };
+  let n = 0;
+  for (const [how, end] of Object.entries(endings)) {
+    const pair = await lonely(`pointer-owner-${++n}`, `pointer-guest-${n}`);
+    assert.ok((await stored(pair.guestId)).includes(pair.ownerId), 'to begin with the guest\'s document points at the owner');
+    assert.equal((await end(pair)).status, 200, how);
+    const doc = JSON.parse(await stored(pair.guestId));
+    assert.deepEqual(doc.lists.map(l => [l.name, l.tasks.length, l.link]), [['Brain dump', 0, undefined]], `${how}: the guest has one empty list of their own`);
+    assert.ok(!JSON.stringify(doc.lists).includes(pair.ownerId) && !JSON.stringify(doc.lists).includes('shares this'), `${how}: and no pointer, owner id or list name is left among their lists`);
+    assert.deepEqual((await view(pair.guest)).lists.map(l => l.name), ['Brain dump']);
+    assert.deepEqual(await ops(pair.guest, { type: 'add_item', listId: doc.lists[0].id, id: randomUUID(), text: 'Carrying on' }), [true]);
+  }
+  // deleting the account leaves nothing naming it anywhere, this guest's document included
+  const gone = await lonely('pointer-owner-last', 'pointer-guest-last');
+  await gone.owner.json('POST', '/api/account/delete', { password: PASSWORD });
+  for (const [table, rows] of Object.entries(await dump())) assert.ok(!JSON.stringify(rows).includes(gone.ownerId) && !JSON.stringify(rows).includes('pointer-owner-last'), `${table} holds nothing of the deleted account`);
+  await clearThrottle();
+});
+
+test('counters that have run out are cleared by the once-a-minute check too, so a quiet server does not keep addresses', async () => {
+  const db = sqliteAdapter(':memory:');
+  const app = createApp({ db, assets: NOTHING, config: {} });           // no reminders configured: the tidying still runs
+  const soon = Math.floor(Date.now() / 1000) + 600;
+  await db.run("INSERT INTO throttle (key, count, reset) VALUES ('login-ip:198.51.100.7', 3, 1000), ('signup-made:198.51.100.8', 1, 2000), ('login:still-counting', 2, ?)", soon);
+  assert.deepEqual(await app.runReminders(), { sent: 0, skipped: 'not configured' });
+  assert.deepEqual(await counters(db), [['login:still-counting', 2]]);
+  db.close();
+});
+
+test('one IPv6 network counts as one address for every limit; an IPv4 address stands for itself', async () => {
+  const net = '2001:db8:1234:5678::/64';
+  for (const inside of ['2001:db8:1234:5678::1', '2001:db8:1234:5678:aaaa:bbbb:cccc:dddd', '2001:DB8:1234:5678::9', '[2001:db8:1234:5678::2]', '2001:0db8:1234:5678:0000:0000:0000:0003', '2001:db8:1234:5678::7%eth0']) assert.equal(addressKey(inside), net, inside);
+  assert.equal(addressKey('2001:db8:1234:5679::1'), '2001:db8:1234:5679::/64', 'the neighbouring network is someone else');
+  assert.equal(addressKey('::1'), '0:0:0:0::/64');
+  for (const v4 of ['203.0.113.7', '::ffff:203.0.113.7', '::ffff:cb00:7107', '0:0:0:0:0:ffff:cb00:7107']) assert.equal(addressKey(v4), '203.0.113.7', v4);
+  assert.equal(addressKey('203.0.113.8'), '203.0.113.8');
+  for (const [odd, kept] of [[undefined, 'unknown'], ['', 'unknown'], ['unknown', 'unknown'], ['not an address', 'not an address'], ['1:2:3', '1:2:3'], ['a::b::c', 'a::b::c'], ['12345::1', '12345::1']]) assert.equal(addressKey(odd), kept, JSON.stringify(odd));
+  assert.ok(addressKey('x'.repeat(500)).length <= 64);
+
+  const db = sqliteAdapter(':memory:');
+  const app = createApp({ db, assets: NOTHING, config: { openSignup: '1', signupDailyCap: 12, passwordIterations: 1000 } });
+  const signup = (username, ip) => direct(app, ip)('POST', '/api/signup', { username, password: PASSWORD });
+  const statuses = [];
+  for (let i = 1; i <= 12; i++) statuses.push((await signup(`v6-${i}`, `2001:db8:1234:5678::${i.toString(16)}`)).status);
+  assert.deepEqual(statuses, [201, 201, 201, 201, 201, 429, 429, 429, 429, 429, 429, 429], 'twelve addresses inside one network share that network\'s five an hour');
+  assert.equal((await signup('v6-neighbour', '2001:db8:1234:5679::1')).status, 201, 'a newcomer on another network is not shut out');
+  assert.equal((await signup('v4-elsewhere', '198.51.100.77')).status, 201);
+  assert.deepEqual(await counters(db), [['signup-day', 7], ['signup-made:198.51.100.77', 1], ['signup-made:2001:db8:1234:5678::/64', 5], ['signup-made:2001:db8:1234:5679::/64', 1]]);
+  // wrong passwords from all over one network are one address's worth of guesses
+  await db.run('DELETE FROM throttle');
+  const guess = i => direct(app, `2001:db8:aaaa:bbbb::${i.toString(16)}`)('POST', '/api/login', { username: `nobody-${i}`, password: 'wrong wrong wrong' });
+  for (let i = 1; i <= 30; i++) assert.equal((await guess(i)).status, 401);
+  assert.equal((await guess(31)).status, 429);
+  db.close();
+});
 // The tables exactly as the deployed database has them today (migrations 0001 to 0003), frozen here on purpose.
 const DEPLOYED_SCHEMA = `
 CREATE TABLE IF NOT EXISTS users (id TEXT PRIMARY KEY, username TEXT UNIQUE NOT NULL, pw_hash TEXT NOT NULL, pw_salt TEXT NOT NULL, pw_iter INTEGER NOT NULL, created INTEGER NOT NULL);
@@ -499,7 +814,6 @@ CREATE INDEX IF NOT EXISTS push_subs_user ON push_subs (user_id);
 CREATE TABLE IF NOT EXISTS reminders (user_id TEXT NOT NULL, task_id TEXT NOT NULL, list_id TEXT NOT NULL, at INTEGER NOT NULL, sent INTEGER NOT NULL DEFAULT 0, PRIMARY KEY (user_id, task_id, at));
 CREATE INDEX IF NOT EXISTS reminders_due ON reminders (sent, at);
 `;
-const OLD_TABLES = TABLES.filter(t => t !== 'recovery');
 const plainAdapter = database => ({          // the smallest host: no transactions on offer
   get: async (sql, ...params) => database.prepare(sql).get(...params) ?? null,
   all: async (sql, ...params) => database.prepare(sql).all(...params),
@@ -530,6 +844,8 @@ test('a database with today\'s deployed tables is upgraded in place: nothing los
   old.prepare('INSERT INTO shares VALUES (?, ?, NULL, ?, ?, ?)').run(doc.lists[0].id, userId, 'cd'.repeat(32), future, 1_700_000_200);
   old.prepare('INSERT INTO push_subs VALUES (?, ?, ?, ?, ?)').run('https://push.example.net/old-device', userId, 'p256dh-sample', 'auth-sample', 1_700_000_300);
   old.prepare('INSERT INTO reminders VALUES (?, ?, ?, ?, 0)').run(userId, doc.lists[0].tasks[0].id, doc.lists[0].id, Date.now() + 86_400_000);
+  const OLD_TABLES = old.prepare("SELECT name FROM sqlite_master WHERE type = 'table' ORDER BY name").all().map(row => row.name);
+  assert.equal(OLD_TABLES.length, 11);
   const snapshot = () => Object.fromEntries(OLD_TABLES.map(table => [table, old.prepare(`SELECT * FROM ${table} ORDER BY rowid`).all()]));
   const beforeUpgrade = snapshot();
   assert.equal(old.prepare("SELECT COUNT(*) AS n FROM sqlite_master WHERE name = 'recovery'").get().n, 0);
@@ -569,9 +885,8 @@ test('a database with today\'s deployed tables is upgraded in place: nothing los
   // and on this smallest host (no transactions) deletion still removes the whole account, old rows included
   const gone = await call(app, 'POST', '/api/account/delete', { password: PASSWORD }, { cookie: fresh });
   assert.equal(gone.status, 200);
-  for (const table of TABLES.filter(t => !['oauth_clients', 'throttle'].includes(t))) assert.equal(old.prepare(`SELECT COUNT(*) AS n FROM ${table}`).get().n, 0, `${table} is empty after the only account is deleted`);
+  for (const table of (await tablesOf(plainAdapter(old))).filter(t => t !== 'throttle')) assert.equal(old.prepare(`SELECT COUNT(*) AS n FROM ${table}`).get().n, 0, `${table} is empty after the only account is deleted`);
   assert.deepEqual(old.prepare('SELECT key FROM throttle').all().map(r => r.key), ['recover-ip:unknown'], 'only the counter for the address is left, and it names nobody');
-  assert.equal(old.prepare('SELECT COUNT(*) AS n FROM oauth_clients').get().n, 1, 'an assistant app\'s registration belongs to nobody and stays');
   old.close();
 });
 
@@ -647,8 +962,17 @@ test('the privacy, support and delete pages are served signed out, under the sam
   const worker = await (await fetch(base + '/sw.js')).text();
   for (const file of ['privacy.html', 'support.html', 'delete-account.html', 'pages.css', 'pages.js', 'account.js']) assert.ok(worker.includes(`'${file}'`), `${file} is kept for offline use`);
   // the delete page leads into the app's Account settings, and the policy says the true things
-  assert.match(await (await fetch(base + '/delete-account.html')).text(), /href="\.\/\?settings=account"/);
+  assert.match(await (await fetch(base + '/delete-account.html')).text(), /href="\.\/\?settings=account#overview"/);
   const privacy = await (await fetch(base + '/privacy.html')).text();
   for (const fact of [/No ads, no analytics, no tracking/, /salted one-way hash/, /Apple, Google or Mozilla/, /Cloudflare/, /children under 13/, /Download a backup file/, /Contact details will be added before the public launch\./]) assert.match(privacy, fact);
+  // what the pages say about counters, registrations and other devices is what the server and the app really do
+  for (const fact of [/failed attempts to sign in or to use a recovery code/, /new accounts while sign-up is open to everyone, and new assistant registrations/, /by account: test notifications/,
+    /the network it belongs to/, /at the latest the next time it counts anything/, /if another account connected the very same assistant app registration/]) assert.match(privacy, fact);
+  assert.ok(!/counters that have run out are deleted/.test(privacy) && !/counts recent failed attempts by username and by internet address/.test(privacy), 'the two sentences that were not exactly true are gone');
+  const removal = await (await fetch(base + '/delete-account.html')).text(), support = await (await fetch(base + '/support.html')).text();
+  for (const fact of [/Nothing of yours is kept on the server/, /set aside on the device before the request is sent/, /Keep these lists on this device/, /Remove them from this device/]) assert.match(removal, fact);
+  assert.ok(!/until you sign out there/.test(removal), 'a signed-out device has no sign-out; the page no longer says it does');
+  for (const fact of [/the password cannot be recovered/, /Nothing can reach into another device and clear it/, /Remove them from this device/, /Keep these lists on this device/]) assert.match(support, fact);
+  assert.ok(!/makes a new code \(it asks for your password\)/.test(support), 'no advice that needs the forgotten password');
   assert.equal((await fetch(base + '/no-such-page')).status, 404);
 });

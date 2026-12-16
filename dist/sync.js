@@ -66,7 +66,8 @@ export async function api(method, path, body, headers = {}) {
   return { status: response.status, ok: response.ok, data };
 }
 
-export function createAccountSync({ storage, onChange, onStatus }) {
+// `onSignedOut` is called when the server itself refuses this device's session (a 401 to one of its own requests).
+export function createAccountSync({ storage, onChange, onStatus, onSignedOut = () => {} }) {
   let username = null, base = null, version = 0, queue = [];
   let held = false, sending = false, online = true, signedOut = false, retry = 0;
 
@@ -75,6 +76,7 @@ export function createAccountSync({ storage, onChange, onStatus }) {
   // Whether the last request got through. The polling rhythm depends on it, so it is told when this flips.
   const reached = ok => { if (online !== ok) { online = ok; poller.refresh(); } };
   const active = () => !!username && !!base;
+  const refused = () => { signedOut = true; onSignedOut(); };
 
   function current() {
     const doc = structuredClone(base);
@@ -87,7 +89,7 @@ export function createAccountSync({ storage, onChange, onStatus }) {
     try {
       const result = await api('GET', '/api/state', undefined, base ? { 'if-none-match': `"${version}"` } : {});
       reached(true);
-      if (result.status === 401) signedOut = true;
+      if (result.status === 401) refused();
       else if (result.status === 200 && result.data?.doc && !sending && result.data.version >= version) {   // never step back to an older copy
         base = result.data.doc; version = result.data.version;
         persist(); onChange();
@@ -105,7 +107,7 @@ export function createAccountSync({ storage, onChange, onStatus }) {
     try {
       const result = await api('POST', '/api/ops', { ops: batch });
       reached(true);
-      if (result.status === 401) signedOut = true;
+      if (result.status === 401) refused();
       else if (result.ok && result.data?.doc) {
         queue = queue.filter(entry => !sent.has(entry.opId));
         base = result.data.doc; version = result.data.version;

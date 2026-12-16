@@ -236,9 +236,16 @@ Both app stores expect an app that offers accounts to let people delete them fro
 support page. All of it is built, and none of it changes how an existing account, session, list, share, reminder or assistant
 connection works.
 
-**Manage account** (Settings → Account, once signed in): Change password (other devices are signed out, this one stays), Recovery
-code (makes a new one), Sign out on this device, Sign out everywhere (every device, this one included; assistants stay connected),
-and Delete account….
+**Manage account** (Settings → Account, once signed in): Change password (other devices are signed out, this one stays; "Show"
+lets the new password be read before it is set), Recovery code (makes a new one), Sign out on this device, Sign out everywhere
+(every device, this one included; assistants stay connected), and Delete account….
+
+**A device that has been signed out** (from elsewhere: a password change, Sign out everywhere, a deleted account, or a sign-in
+that ran out) keeps showing the lists it had, because nothing can clear a device from afar, and the sheets say so. Settings →
+Account then says whose lists they are and offers three ways on: sign in again, "Keep these lists on this device" (they become
+the browser's own lists, with no account) or "Remove them from this device" (after a confirmation that says this may be the only
+copy). Signing in as a different account is refused until one of those is chosen, so a signed-out account's lists are never
+thrown away without a word.
 
 **Deleting an account** asks for the password, then removes from the server, at once: the account, its sessions, its lists, its
 recovery code, reminders and notification addresses, assistant connections with their tokens, lists it shared (the guest loses the
@@ -246,22 +253,42 @@ list exactly as when sharing is stopped), invitations nobody used, and its place
 stay with their owners). A wrong password deletes nothing and counts toward the same lockout as sign-in. On the device, the
 account's own lists stay as a local copy with no account; lists the browser held from before signing in are kept beside them.
 That differs from signing out, which removes the account's lists from the device and shows the browser's earlier ones. Other
-devices keep the copy they already had until someone signs out there.
+devices are signed out and keep the copy they already had, with the choices described above.
+
+The lists to keep are written to the device (`quiet-list-kept`) before the delete request is sent. If the answer never arrives
+(a dropped connection, the app closed mid-request), the app asks the server who it is signed in as; once the session is gone,
+at that moment or the next time the app opens, it takes the lists as its own and says the account is deleted. The copy is cleared
+only when the deletion is known to have happened or, ten minutes or more later, known not to have. Also removed with the account:
+an assistant app's registration that no other account uses, and a guest's pointer to a list the account shared, even when that
+pointer was the guest's only list (they are given an empty list of their own).
 
 **Recovery code.** A new account is shown a code once (four groups of five characters, with no look-alike letters). "Forgot
 password?" on the sign-in form takes the username, the code and a new password; it signs in, ends every other session and gives a
 fresh code, because each code works once. The server keeps only a salted hash, in a `recovery` table that is created on first use.
 Without the code a password cannot be reset: there is no email on file to prove who is asking. Accounts made before this version
-have no code until their owner makes one under Manage account.
+have no code until their owner makes one under Manage account. While a code is on screen the sheet has one way out, "I have
+saved it": a tap outside, Escape, the back gesture and a swipe down are all refused, and if the browser closes the sheet anyway
+the same code is shown again.
 
 **Open sign-up** is off unless the Worker variable `OPEN_SIGNUP` is exactly `1`. While it is off, accounts need the setup code or
 an invitation, as before. While it is on, anyone can create an account without a code, limited to 5 new accounts an hour per
-address and `SIGNUP_DAILY_CAP` a day for the whole server (the form says "try again tomorrow" after that).
+address and `SIGNUP_DAILY_CAP` a day for the whole server (the form says "try again tomorrow" after that). Both limits count
+every new account made while sign-up is open, invitations included (an invitation lasts a week, so it can wait a day), and a
+place is taken before the slow password work, so sign-ups sent in one burst cannot all get in. `SIGNUP_DAILY_CAP=0` means no
+new accounts today; a value that is not a number means the default.
+
+**Limits and addresses.** Every per-address limit treats an IPv6 network (a /64, which is what one home or phone connection is
+given) as one address. Password and recovery-code attempts are counted before the slow hashing and uncounted when they turn out
+right, so a successful sign-in leaves no counter behind. A sign-in only gets a session while the password it was checked against
+is still the account's, which closes the gap in which someone holding an old password could stay signed in through a password
+change, a recovery or a deletion. Names, passwords and codes must arrive as text; anything else is refused with 400.
 
 **Pages.** `privacy.html`, `support.html` and `delete-account.html` are served signed out, in the app's look, under the same strict
 headers, and are kept for offline use. Cloudflare answers them at `/privacy`, `/support` and `/delete-account` (the `.html`
 addresses redirect there); give the stores those addresses. Settings ends with an About group: version, Privacy, Support and, when
-signed in, Delete account. `delete-account.html` links to `/?settings=account`, which opens the app at Settings → Account.
+signed in, Delete account. `delete-account.html` links to `/?settings=account#overview`, which opens the app at Settings →
+Account. Pages opened from Settings replace one another in the browser history and return to Settings → About on the Lists
+screen, so the phone's own Back never lands on a page already left.
 
 **Polite sync.** An open, signed-in app asks the server for changes every 8 seconds while someone is using it (a touch, key or
 click in the last minute), every 30 seconds after that, and not at all while hidden or offline. It looks once straight away when
@@ -271,7 +298,7 @@ at once. An untouched open app makes about 120 requests an hour instead of 450.
 | Worker variable | Default | What it does |
 | --- | --- | --- |
 | `OPEN_SIGNUP` | unset (closed) | `1` lets anyone create an account without the setup code. |
-| `SIGNUP_DAILY_CAP` | `300` | New accounts allowed per day while sign-up is open. |
+| `SIGNUP_DAILY_CAP` | `300` | New accounts allowed per day while sign-up is open, invitations included. `0` allows none. |
 | `CONTACT_EMAIL` | unset | Shown on the three pages. Unset, they say "Contact details will be added before the public launch." |
 | `ASSET_LINKS` | unset | JSON served at `/.well-known/assetlinks.json` for an Android app (below). Unset or malformed: 404. |
 
@@ -330,6 +357,7 @@ to their owner, the reminder index following moves, completions and deletions, a
 - `tests/worker-smoke.mjs`: the same server in Cloudflare's local Workers runtime with a local D1 database (`npm run cf:dev`), including steps, suggestions and sharing.
 
 - Round 8 (accounts and store readiness) adds 25 unit tests in `tests/account.test.mjs` and `tests/sync.test.mjs`: deletion checked table by table against two other linked accounts; wrong password; password change; sign out everywhere; recovery (once only, indistinguishable failures, throttling); open sign-up on and off with its limits; a database built from the previously deployed tables upgraded in place with nothing lost; the meta and asset-link routes; the polling schedule on a fake clock; and which lists stay on a device after deletion. Two more browser scenarios walk the whole account life on a phone (code shown once, change password, sign out everywhere, recover, delete, lists still on the device, no row left on the server), measure every new screen's contrast on six themes and two surfaces (lowest 5.4:1) and the three pages in both looks (lowest 6.4:1), and open the pages at 390 and 320 px, from Settings and back, and offline. The Worker smoke test covers the same routes in the Workers runtime, where deletion runs as one database batch.
+- After two independent reviews of that work, eight more unit tests (33 in the two files, 94 in `npm test`) and one more browser scenario pin what was fixed. Races are made to happen every time, not sometimes, by a test database that holds chosen statements at a gate: forty sign-ups at once make five accounts, forty password guesses reach eight password checks, and a sign-in that has read the old password hash gets no session once the password has changed, been recovered or the account is gone. Also: invitations counting toward both limits while sign-up is open; an IPv6 /64 as one address; the daily cap of 0; text-only names, passwords and codes; a guest who held nothing but a shared list; the tables to check read from the database itself; and the statements on the three pages matched against what the server does. In the browser: the recovery code survives a tap outside, Escape pressed repeatedly, a swipe down and a forced close; a deletion whose answer is lost still leaves the lists on the device (connection dropped, server unreachable afterwards, app closed mid-request); and a device signed out from elsewhere offers Keep or Remove, refuses a different sign-in until one is chosen, and keeps its contrast in all six themes.
 
 Not verified, needs real hardware: iPhone Safari and Android Chrome themselves (the two-finger spread, whether Safari honours the zoom opt-out over the rows, the part-way swipe distance under a real thumb, the top-edge swipe's reach and how it sits with the status bar and Dynamic Island), how frosted glass looks and performs on a real phone GPU, long-pressing the installed icon for shortcuts (Android only; iOS has no such menu for web apps), how the sounds actually sound, screen readers, two real people sharing a list, and ChatGPT as the connected assistant.
 

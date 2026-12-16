@@ -52,9 +52,15 @@
     <li>a one-way hash of the sign-in token of each device you are signed in on. A sign-in lasts up to 60 days;</li>
     <li>if you share a list: which list, and with which account. The person you invite sees that one list and your username, and you see theirs. An unused invitation link is stored as a hash and stops working after 7 days;</li>
     <li>if you turn on reminders: the address your phone or browser provides for sending it notifications, and the times of the reminders you set;</li>
-    <li>if you connect an assistant: the name and return address it gave, what you allowed it to do, and one-way hashes of its access tokens.</li>
+    <li>if you connect an assistant: the name and return address the assistant app registered, what you allowed it to do, and one-way hashes of its access tokens.</li>
   </ul>
-  <p>To slow down password guessing and sign-up abuse, the server also counts recent failed attempts by username and by internet address (IP address). A counter lasts between 15 minutes and a day, and counters that have run out are deleted.</p>
+  <p>To slow down password guessing and abuse, the server also keeps a few short-lived counters:</p>
+  <ul>
+    <li>by username and by internet address: failed attempts to sign in or to use a recovery code;</li>
+    <li>by internet address only: failed attempts to make an account or open an invitation, new accounts while sign-up is open to everyone, and new assistant registrations;</li>
+    <li>by account: test notifications.</li>
+  </ul>
+  <p>“Internet address” means your IP address or, for the newer kind (IPv6), the network it belongs to. A counter lasts between 15 minutes and a day. After that it counts for nothing, and the server deletes it the next time it tidies up, which is at the latest the next time it counts anything.</p>
   <p>The server does not record what is in your lists in any log.</p>
 
   <h2>Reminders</h2>
@@ -82,7 +88,8 @@
   <ul>
     <li>What is in your account stays until you delete it, or delete the account.</li>
     <li>Tasks and lists you delete wait in Recently deleted so you can bring them back. Anything there for more than 30 days is cleared out the next time something is deleted, and “Empty now” clears it at once.</li>
-    <li>When you delete your account, everything listed under “If you make an account” is erased from the server straight away.</li>
+    <li>When you delete your account, everything listed under “If you make an account” is erased from the server straight away. One thing can outlast it: if another account connected the very same assistant app registration, that registration (a name and a return address, nothing of yours) stays for that account.</li>
+    <li>An assistant app’s registration that no account is connected to (never approved, or disconnected since) is tied to nobody. It is cleared out after a day, the next time an assistant registers.</li>
     <li>The database host keeps automatic recovery backups for a limited time (up to 30 days). Deleted data drops out of them as they expire.</li>
   </ul>
 

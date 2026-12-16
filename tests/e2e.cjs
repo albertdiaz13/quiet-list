@@ -2758,7 +2758,7 @@ const storeAccount = async page => {
       await openJob('account-password');
       await page.tap('#acct-submit'); await page.waitForTimeout(150);            // nothing typed: explained in the sheet, no request made
       assert.match(await jobError(), /Type your current password/);
-      faint.push(...await measure(`${at} password sheet`, '#acct-title, #acct-lead, #acct-form label, #acct-next-hint, #acct-error, #acct-cancel, #acct-submit', 7));
+      faint.push(...await measure(`${at} password sheet`, '#acct-title, #acct-lead, #acct-form label, #acct-next-show, #acct-next-hint, #acct-error, #acct-cancel, #acct-submit', 8));
       await page.evaluate(() => document.getElementById('account-dialog').close()); await page.waitForTimeout(260);
       await openJob('account-delete');
       await page.fill('#acct-current', 'x'); await page.evaluate(() => document.activeElement.blur()); await page.waitForTimeout(260);     // the button finishes waking up
@@ -2868,6 +2868,256 @@ const storeAccount = async page => {
   await layoutChecks(page);
 };
 
+/* ---------- accounts: the safety nets. A code that cannot be swiped away, a deletion whose answer is lost,
+   and a device that was signed out from somewhere else ---------- */
+const storeSafety = async page => {
+  const password = 'lantern harbour quartz 41';
+  const phone = { ...devices['iPhone 13'], viewport: { width: 390, height: 844 } };
+  const toAccount = async p => {
+    if (await isOpen(p, 'settings-dialog')) await closeSettings(p);
+    await p.evaluate(() => { location.hash = 'overview'; }); await p.waitForTimeout(350);
+    await p.tap('#open-settings'); await p.waitForTimeout(450);
+    await p.evaluate(() => document.getElementById('account').scrollIntoView({ block: 'start' })); await p.waitForTimeout(120);
+  };
+  const signUp = async (p, name, { saveCode = true } = {}) => {
+    await toAccount(p);
+    await p.click('#signup-toggle');
+    await p.fill('#login-name', name); await p.fill('#login-password', password); await p.fill('#login-setup', SETUP); await p.click('#login-submit');
+    await p.waitForSelector('#account-dialog[open] #acct-code:not([hidden])'); await p.waitForTimeout(450);
+    if (!saveCode) return;
+    await p.tap('#acct-submit'); await p.waitForTimeout(350);
+    if (await p.isVisible('#migrate-no')) await p.click('#migrate-no');
+    await closeSettings(p); await p.waitForTimeout(250);
+  };
+  const others = [];
+  const secondDevice = async name => {               // another phone, signed in to the same account
+    const context = await page.context().browser().newContext(phone);
+    const p = await context.newPage();
+    p.problems = [];
+    p.on('pageerror', e => p.problems.push(e.message));
+    others.push(p);
+    await p.goto(base + '/'); await p.waitForSelector('#open .row'); await toAccount(p);
+    await p.fill('#login-name', name); await p.fill('#login-password', password); await p.click('#login-submit');
+    await p.waitForSelector('#account-in:not([hidden])');
+    if (await p.isVisible('#migrate-no')) await p.click('#migrate-no');
+    await closeSettings(p); await p.waitForTimeout(250);
+    return p;
+  };
+  const addSynced = async (p, text) => {              // a task in the account's first list, sent to the server
+    if (await isOpen(p, 'settings-dialog')) { await closeSettings(p); await p.waitForTimeout(250); }
+    await p.evaluate(() => { location.hash = 'list-' + JSON.parse(localStorage.getItem('quiet-list-account')).base.lists[0].id; }); await p.waitForTimeout(400);
+    await addThought(p, text);
+    await waitFor(() => p.evaluate(t => (JSON.parse(localStorage.getItem('quiet-list-account')).base.lists[0].tasks ?? []).some(task => task.text === t), text), `"${text}" reaches the account`);
+  };
+  const holds = (p, text) => p.evaluate(t => ({ own: (localStorage.getItem('quiet-list-v1') || '').includes(t), account: (localStorage.getItem('quiet-list-account') || '').includes(t), aside: localStorage.getItem('quiet-list-kept') !== null }), text);
+  const exists = async name => !!(await e2e.db.get('SELECT 1 AS x FROM users WHERE username = ?', name));
+  const signedOutElsewhere = async p => {             // the device notices on its next look at the server
+    await p.evaluate(() => window.dispatchEvent(new Event('focus')));
+    await waitFor(async () => /Signed out/.test(await p.textContent('#sync-line')), 'the other device notices it is signed out');
+  };
+  const codeShowing = p => p.evaluate(() => (document.getElementById('account-dialog').open && !document.getElementById('acct-code').hidden ? document.getElementById('acct-code').innerText.replace(/\s/g, '') : ''));
+  const swipeDown = async (p, selector) => { const from = await center(p, selector); await finger(p, [{ x: from.x - 60, y: from.y }, { x: from.x - 60, y: from.y + 240 }]); };
+
+  // --- the recovery code: one way out ---
+  await signUp(page, 'safety-code', { saveCode: false });
+  const code = await codeShowing(page);
+  assert.match(code, /^[A-HJKMNP-TV-Z2-9]{20}$/);
+  await page.touchscreen.tap(30, 30); await page.waitForTimeout(350);
+  assert.equal(await codeShowing(page), code, 'a tap outside');
+  await page.keyboard.press('Escape'); await page.waitForTimeout(450);
+  assert.equal(await codeShowing(page), code, 'Escape, which is also what the phone\'s back gesture sends');
+  await page.keyboard.press('Escape'); await page.waitForTimeout(450);
+  await page.keyboard.press('Escape'); await page.waitForTimeout(450);
+  assert.equal(await codeShowing(page), code, 'Escape again and again: a browser may close the sheet by force, and then the same code is shown again');
+  await swipeDown(page, '#acct-title');
+  assert.equal(await codeShowing(page), code, 'a swipe down by the title');
+  await swipeDown(page, '#account-dialog .sheet-grab');
+  assert.equal(await codeShowing(page), code, 'a swipe down by the handle');
+  await page.evaluate(() => document.getElementById('account-dialog').close()); await page.waitForTimeout(500);
+  assert.equal(await codeShowing(page), code, 'and anything else that closes it');
+  assert.match(await page.textContent('#acct-error'), /Save the code first/);
+  const reshown = await page.locator('#account-dialog').boundingBox();
+  assert.ok(reshown.y >= 0 && reshown.y + reshown.height <= 845, 'the sheet still fits the screen with its reminder');
+  await page.tap('#acct-submit'); await page.waitForTimeout(450);
+  assert.equal(await isOpen(page, 'account-dialog'), false, '"I have saved it" is the way out');
+  assert.equal(await page.evaluate(c => document.documentElement.innerHTML.includes(c.slice(0, 5)), code), false, 'and the code is gone from the page');
+  if (await page.isVisible('#migrate-no')) await page.click('#migrate-no');
+  // every other sheet still closes the usual ways
+  await toAccount(page);
+  assert.equal(await page.evaluate(() => document.activeElement !== document.body), true, 'the keyboard is somewhere in Settings');
+  await page.tap('#account-password'); await page.waitForTimeout(450);
+  await page.keyboard.press('Escape'); await page.waitForTimeout(400);
+  assert.equal(await isOpen(page, 'account-dialog'), false, 'Escape closes the Change password sheet');
+  await page.tap('#account-password'); await page.waitForTimeout(450);
+  await swipeDown(page, '#acct-title');
+  assert.equal(await isOpen(page, 'account-dialog'), false, 'and a swipe down does too');
+
+  // --- a new password can be read before it is set ---
+  await page.tap('#account-password'); await page.waitForTimeout(450);
+  await page.fill('#acct-next', 'a passphrase with a typo in it');
+  assert.equal(await page.getAttribute('#acct-next', 'type'), 'password');
+  const show = await page.locator('#acct-next-show').boundingBox(), field = await page.locator('#acct-next').boundingBox();
+  assert.ok(show.height >= 44 && show.width >= 44, 'Show is a full-size target');
+  assert.ok(show.x >= field.x && show.x + show.width <= field.x + field.width + 1 && show.y >= field.y - 1 && show.y + show.height <= field.y + field.height + 1, 'and sits inside the field it belongs to');
+  await page.tap('#acct-next-show');
+  assert.deepEqual([await page.getAttribute('#acct-next', 'type'), await page.textContent('#acct-next-show'), await page.getAttribute('#acct-next-show', 'aria-label'), await page.inputValue('#acct-next')],
+    ['text', 'Hide', 'Hide the new password', 'a passphrase with a typo in it']);
+  assert.equal(await page.evaluate(() => document.activeElement.id), 'acct-next', 'typing carries on in the field');
+  await page.tap('#acct-next-show');
+  assert.deepEqual([await page.getAttribute('#acct-next', 'type'), await page.textContent('#acct-next-show')], ['password', 'Show']);
+  await page.tap('#acct-next-show');
+  await page.evaluate(() => document.getElementById('account-dialog').close()); await page.waitForTimeout(350);
+  await page.tap('#account-password'); await page.waitForTimeout(450);
+  assert.deepEqual([await page.getAttribute('#acct-next', 'type'), await page.inputValue('#acct-next')], ['password', ''], 'a reopened sheet starts hidden and empty');
+  assert.match(await page.textContent('#acct-lead'), /Lists already on those devices stay visible there/);
+  await page.evaluate(() => document.getElementById('account-dialog').close()); await page.waitForTimeout(350);
+
+  // --- deleting when the answer never arrives: the lists are on the device all the same ---
+  await addSynced(page, 'Kept through a dropped connection');
+  const tablet = await secondDevice('safety-code');
+  await waitFor(async () => (await holds(tablet, 'Kept through a dropped connection')).account, 'the other device has the lists');
+  await toAccount(page);
+  await page.route('**/api/account/delete', async route => { await route.fetch().catch(() => {}); await route.abort('connectionreset'); });      // the server acts; the answer is lost
+  await page.tap('#account-delete'); await page.waitForTimeout(450);
+  await page.fill('#acct-current', password); await page.tap('#acct-submit');
+  await waitFor(async () => !(await isOpen(page, 'settings-dialog')), 'the app works out that the account is gone and finishes');
+  await page.unroute('**/api/account/delete');
+  assert.equal(await exists('safety-code'), false, 'the server did delete the account');
+  assert.match(await page.textContent('#toast-text'), /Your account is deleted\. Your lists are still here, on this device only\./);
+  assert.deepEqual(await holds(page, 'Kept through a dropped connection'), { own: true, account: false, aside: false }, 'the lists are this device\'s own');
+  assert.match(await page.textContent('#sync-line'), /this browser only/);
+
+  // --- the other device of that account: signed out, and never stuck ---
+  await signedOutElsewhere(tablet);
+  await toAccount(tablet);
+  assert.match(await tablet.textContent('#login-intro'), /signed out of “safety-code” on this device\. Its lists are still here/);
+  assert.equal(await tablet.inputValue('#login-name'), 'safety-code');
+  assert.deepEqual(await tablet.$$eval('#account-out button', buttons => buttons.filter(b => b.offsetParent).map(b => [b.textContent, b.getBoundingClientRect().height >= 44])),
+    [['Keep these lists on this device', true], ['Remove them from this device', true]]);
+  assert.equal(await tablet.isVisible('#account-in'), false);
+  // the words for this state keep their contrast, in every look
+  const faint = [];
+  for (const theme of ['jewel', 'noir', 'neon', 'aurora', 'sunset', 'light']) {
+    for (const [surface, glass] of [['solid', 0], ['glass', 100]]) {
+      await setSurface(tablet, surface, glass, theme); await tablet.waitForTimeout(150);
+      await tablet.evaluate(() => document.getElementById('account-out').scrollIntoView({ block: 'center' })); await tablet.waitForTimeout(80);
+      const found = await renderedContrast(tablet, '#account-out .note, #account-out button');
+      assert.equal(found.length, 3);
+      faint.push(...found.filter(t => t.worst < 4.5).map(t => `${theme} ${surface} ${t.name} ${t.worst.toFixed(2)}`));
+    }
+  }
+  assert.deepEqual(faint, [], 'text contrast of at least 4.5:1 in the signed-out state');
+  await setSurface(tablet, 'solid', 0, 'jewel'); await tablet.waitForTimeout(150);
+  // signing in again cannot work (the account is gone), and signing in as someone else never throws the lists away
+  await tablet.evaluate(() => document.getElementById('account').scrollIntoView({ block: 'start' }));
+  await tablet.fill('#login-password', password); await tablet.click('#login-submit'); await tablet.waitForTimeout(500);
+  assert.match(await tablet.textContent('#login-error'), /Wrong username or password/);
+  await fetch(base + '/api/signup', { method: 'POST', headers: { 'content-type': 'application/json', 'x-quiet': '1' }, body: JSON.stringify({ username: 'safety-other', password, setupCode: SETUP }) });
+  await tablet.fill('#login-name', 'Safety-Other'); await tablet.fill('#login-password', password); await tablet.click('#login-submit'); await tablet.waitForTimeout(500);
+  assert.match(await tablet.textContent('#login-error'), /still holds the lists of “safety-code”, who is signed out\. Below, choose to keep or remove them first/);
+  assert.equal((await holds(tablet, 'Kept through a dropped connection')).account, true, 'nothing was discarded');
+  // "Remove" explains what it would mean, and can be backed out of
+  await tablet.tap('#account-forget'); await tablet.waitForTimeout(450);
+  assert.equal(await tablet.textContent('#acct-title'), 'Remove from this device');
+  assert.match(await tablet.textContent('#acct-lead'), /If it was deleted, this is the only copy: keep the lists or download a backup first/);
+  assert.equal(await tablet.evaluate(() => document.getElementById('acct-submit').classList.contains('danger')), true);
+  await tablet.tap('#acct-cancel'); await tablet.waitForTimeout(350);
+  assert.equal((await holds(tablet, 'Kept through a dropped connection')).account, true);
+  // "Keep these lists on this device": they become the device's own, and the device can start again
+  await tablet.tap('#account-keep'); await tablet.waitForTimeout(500);
+  assert.deepEqual(await holds(tablet, 'Kept through a dropped connection'), { own: true, account: false, aside: false });
+  assert.match(await tablet.textContent('#settings-status'), /Kept\. These lists now belong to this device only/);
+  assert.match(await tablet.textContent('#sync-line'), /this browser only/);
+  assert.equal(await tablet.isVisible('#account-out'), false);
+  assert.equal(await tablet.isVisible('#signup-toggle'), true, 'an account can be made again');
+  assert.match(await tablet.textContent('#login-intro'), /^Sign in to keep your lists on your account/);
+  assert.equal(await tablet.evaluate(() => document.activeElement.id), 'account-title', 'the keyboard stays in the Account section');
+  await closeSettings(tablet);
+
+  // --- signed out everywhere: the other device can clear itself, and the account is untouched ---
+  await signUp(page, 'safety-lent');
+  await addSynced(page, 'Not for other eyes');
+  await tablet.goto(base + '/'); await tablet.waitForSelector('#open .row'); await toAccount(tablet);
+  await tablet.fill('#login-name', 'safety-lent'); await tablet.fill('#login-password', password); await tablet.click('#login-submit');
+  await tablet.waitForSelector('#account-in:not([hidden])');
+  if (await tablet.isVisible('#migrate-no')) await tablet.click('#migrate-no');
+  await toAccount(page);
+  await page.tap('#account-signout-all'); await page.waitForTimeout(450);
+  assert.match(await page.textContent('#acct-lead'), /including this one\. Lists already on another device stay visible there until they are removed on that device/);
+  await page.tap('#acct-submit');
+  await waitFor(async () => !(await isOpen(page, 'account-dialog')), 'signed out everywhere');
+  assert.equal(await page.evaluate(() => document.activeElement.id), 'account-title', 'focus stays in the Account section, not at the top of the page');
+  assert.deepEqual(await holds(page, 'Not for other eyes'), { own: false, account: false, aside: false });
+  // while Settings is open on the other device it changes under the person's eyes: no stale Manage account rows
+  assert.equal(await tablet.isVisible('#account-in'), true);
+  await signedOutElsewhere(tablet);
+  await waitFor(() => tablet.isVisible('#account-out'), 'the open Settings sheet shows the signed-out choices');
+  assert.equal(await tablet.isVisible('#account-in'), false);
+  assert.equal((await holds(tablet, 'Not for other eyes')).account, true, 'the lists are still on it, as the sheet said');
+  await tablet.tap('#account-forget'); await tablet.waitForTimeout(450);
+  await tablet.tap('#acct-submit'); await tablet.waitForTimeout(500);
+  assert.deepEqual(await holds(tablet, 'Not for other eyes'), { own: false, account: false, aside: false }, 'removed from this device');
+  assert.match(await tablet.textContent('#settings-status'), /Removed\./);
+  assert.equal(await tablet.evaluate(() => document.activeElement.id), 'account-title');
+  assert.equal(await exists('safety-lent'), true, 'the account itself is untouched');
+  await tablet.fill('#login-name', 'safety-lent'); await tablet.fill('#login-password', password); await tablet.click('#login-submit');
+  await tablet.waitForSelector('#account-in:not([hidden])');
+  assert.equal((await holds(tablet, 'Not for other eyes')).account, true, 'signing in again brings the lists back');
+  // a session that belongs to someone else (signed in by another door in the same browser) never replaces the lists
+  // this device holds: it shows as signed out, and what happens to them stays the person's choice
+  await closeSettings(tablet);
+  assert.equal(await tablet.evaluate(async body => (await fetch('/api/login', { method: 'POST', headers: { 'content-type': 'application/json', 'x-quiet': '1' }, body })).status, JSON.stringify({ username: 'safety-other', password })), 200);
+  await tablet.reload(); await tablet.waitForSelector('#open .row');
+  await waitFor(async () => /Signed out/.test(await tablet.textContent('#sync-line')), 'someone else\'s session is not taken for this account\'s');
+  assert.equal((await holds(tablet, 'Not for other eyes')).account, true, 'the lists it held are still on it');
+  await toAccount(tablet);
+  assert.match(await tablet.textContent('#login-intro'), /signed out of “safety-lent”/);
+  await tablet.fill('#login-password', password); await tablet.click('#login-submit');
+  await tablet.waitForSelector('#account-in:not([hidden])');
+  assert.match(await tablet.textContent('#account-name'), /^safety-lent$/);
+
+  // --- a deletion sent just as the connection goes, with no way to ask the server afterwards ---
+  await tablet.evaluate(() => document.getElementById('account').scrollIntoView({ block: 'start' }));
+  await tablet.route('**/api/account/delete', async route => { await route.fetch().catch(() => {}); await route.abort('connectionreset'); });
+  for (const path of ['**/api/session', '**/api/state', '**/api/logout']) await tablet.route(path, route => route.abort('connectionreset'));
+  await tablet.tap('#account-delete'); await tablet.waitForTimeout(450);
+  await tablet.fill('#acct-current', password); await tablet.tap('#acct-submit');
+  await waitFor(async () => /Could not reach the server/.test(await tablet.textContent('#acct-error')), 'the sheet says it could not reach the server');
+  assert.match(await tablet.textContent('#acct-error'), /Your lists stay on this device either way/);
+  assert.equal(await exists('safety-lent'), false, 'the server had deleted the account before the connection dropped');
+  assert.deepEqual(await holds(tablet, 'Not for other eyes'), { own: false, account: true, aside: true }, 'the lists were set aside before the request went out');
+  // signing out by hand at this point used to throw the last copy away
+  await tablet.evaluate(() => document.getElementById('account-dialog').close()); await tablet.waitForTimeout(350);
+  await tablet.tap('#logout');
+  await waitFor(async () => /Signed out\./.test(await tablet.textContent('#settings-status')), 'signed out on this device');
+  assert.match(await tablet.textContent('#settings-status'), /never answered, so its lists were kept on this device/);
+  assert.deepEqual(await holds(tablet, 'Not for other eyes'), { own: true, account: false, aside: false });
+  for (const path of ['**/api/account/delete', '**/api/session', '**/api/state', '**/api/logout']) await tablet.unroute(path);
+
+  // --- and the app closed before any answer at all: it works it out the next time it opens ---
+  await signUp(page, 'safety-closed');
+  await addSynced(page, 'Found again on reopening');
+  await toAccount(page);
+  await page.route('**/api/account/delete', async route => { await route.fetch().catch(() => {}); });       // never answered
+  for (const path of ['**/api/session', '**/api/state']) await page.route(path, route => route.abort('connectionreset'));
+  await page.tap('#account-delete'); await page.waitForTimeout(450);
+  await page.fill('#acct-current', password); await page.tap('#acct-submit');
+  await waitFor(async () => !(await exists('safety-closed')), 'the server deletes the account while the app is still waiting');
+  assert.deepEqual(await holds(page, 'Found again on reopening'), { own: false, account: true, aside: true });
+  const reopened = await page.context().newPage();                    // the same phone, the app opened afresh
+  others.push(reopened);
+  reopened.problems = [];
+  reopened.on('pageerror', e => reopened.problems.push(e.message));
+  await page.close({ runBeforeUnload: false });
+  await reopened.goto(base + '/'); await reopened.waitForSelector('#open .row');
+  await waitFor(async () => (await holds(reopened, 'Found again on reopening')).own, 'the reopened app takes the lists as its own');
+  assert.deepEqual(await holds(reopened, 'Found again on reopening'), { own: true, account: false, aside: false });
+  assert.match(await reopened.textContent('#toast-text'), /Your account is deleted\. Your lists are still here, on this device only\./);
+  assert.match(await reopened.textContent('#sync-line'), /this browser only/);
+  for (const p of others) assert.deepEqual(p.problems, [], 'no script errors on the other screens');
+  await tablet.context().close();
+};
+
 const storePages = async page => {
   const overflow = () => page.evaluate(() => document.documentElement.scrollWidth - innerWidth);
   // the install manifest has what a store listing and an Android wrapper read, and its colours are the default theme's own ground
@@ -2904,6 +3154,24 @@ const storePages = async page => {
   await page.waitForSelector('#settings-dialog[open]'); await page.waitForTimeout(500);
   assert.ok(await inView(page, '#about-privacy'), 'back in Settings, at About');
   assert.equal(await page.evaluate(() => location.search), '', 'the marker is dropped from the address');
+  assert.equal(await page.evaluate(() => location.hash), '#overview', 'and the app is on the Lists screen, where Settings was opened from');
+  // one page to another on the way, then back: still the Lists screen, and the phone's own Back never lands on a page already left
+  await page.tap('#about-privacy');
+  await page.waitForSelector('h1'); await page.waitForTimeout(300);
+  await page.evaluate(() => scrollTo(0, document.documentElement.scrollHeight)); await page.waitForTimeout(150);
+  await page.tap('.foot a[href*="support"]');
+  await page.waitForSelector('h1'); await page.waitForTimeout(300);
+  assert.match(page.url(), /support(\.html)?\?from=settings$/);
+  assert.equal(await page.textContent('h1'), 'Support');
+  await page.tap('.back');
+  await page.waitForSelector('#settings-dialog[open]'); await page.waitForTimeout(500);
+  assert.ok(await inView(page, '#about-support'));
+  await closeSettings(page); await page.waitForTimeout(350);
+  assert.equal(await page.evaluate(() => location.hash), '#overview');
+  assert.equal(await page.isVisible('#lists .tile-name'), true, 'closing Settings leaves the Lists screen');
+  await page.goBack(); await page.waitForTimeout(500);
+  assert.ok(!/privacy|support|delete-account/.test(page.url()), `the phone's Back goes to the app, not to a page already left (${page.url()})`);
+  await page.waitForSelector('#open .row', { state: 'attached' });
 
   for (const width of [390, 320]) {
     await page.setViewportSize({ width, height: width === 390 ? 844 : 568 });
@@ -3043,6 +3311,8 @@ const storePages = async page => {
   await run('Reminders: signed-out note, turn on, test, due reminder sent, sign-out forgets the device', devices['Pixel 7'], remindersFlow);
   await run('Account care: recovery code once, change password, sign out everywhere, recover, delete; lists stay on the device', { ...devices['iPhone 13'], viewport: { width: 390, height: 844 }, permissions: ['clipboard-read', 'clipboard-write'],
     expected: /Failed to load resource: the server responded with a status of 401/ }, storeAccount);        // wrong passwords, on purpose
+  await run('Account safety nets: the code cannot be swiped away, a lost answer to a deletion, a device signed out from elsewhere', { ...devices['iPhone 13'], viewport: { width: 390, height: 844 },
+    expected: /Failed to load resource: (the server responded with a status of 401|net::ERR_CONNECTION_RESET|net::ERR_FAILED)/ }, storeSafety);      // dropped connections, on purpose
   await run('Account pages: privacy, support and delete account at 390 and 320 px, back to the app, offline', { ...devices['iPhone 13'], viewport: { width: 390, height: 844 }, expected: /ERR_INTERNET_DISCONNECTED|ERR_FAILED/ }, storePages);
   await run('Existing data: 21 lists, 205 tasks, old shape (phone)', { ...devices['iPhone 13'], fixture: existingData() }, existingDataFlow);
   await run('Existing data: 21 lists, 205 tasks, old shape (desktop)', { ...desktop, fixture: existingData() }, existingDataFlow);

@@ -3,7 +3,7 @@
 import test, { mock } from 'node:test';
 import assert from 'node:assert/strict';
 import { pollDelay, createPoller, POLL_ACTIVE_MS, POLL_IDLE_MS, ACTIVE_FOR_MS } from '../dist/sync.js';
-import { listsToKeep, APP_VERSION } from '../dist/account.js';
+import { listsToKeep, createAside, APP_VERSION } from '../dist/account.js';
 import { validate, sample, LIMITS } from '../dist/model.js';
 
 test('poll schedule: 8 seconds while someone is active, 30 after a quiet minute, nothing while hidden or offline', () => {
@@ -137,6 +137,45 @@ test('nothing of one\'s own to keep gives null; lists that cannot fit together s
   assert.equal(listsToKeep(full, null).lists.length, LIMITS.lists);
   assert.throws(() => listsToKeep(full, doc([list('one-more', 'One more')])), /supports/);
   assert.equal(listsToKeep(doc(many(60)), doc(many(40).map(l => ({ ...l, id: 'x-' + l.id })))).lists.length, 100);
+});
+
+test('lists set aside before a deletion are kept until the server\'s word settles it: gone with the session, or still signed in long after', () => {
+  const memory = new Map();
+  const storage = { getItem: key => (memory.has(key) ? memory.get(key) : null), setItem: (key, value) => { memory.set(key, String(value)); }, removeItem: key => { memory.delete(key); } };
+  let clock = 1_000_000;
+  const aside = createAside(storage, () => clock);
+  assert.equal(aside.read(), null);
+  assert.equal(aside.verdict(null), 'none', 'no deletion was sent from here: a sign-out is just a sign-out');
+  const keep = doc([list('acc-1', 'From the account', [['t-1', 'Synced task']])]);
+  assert.equal(aside.set('ada', keep), true);
+  assert.deepEqual(aside.read(), { username: 'ada', state: keep, at: 1_000_000 }, 'whose lists, the lists, and when');
+  assert.deepEqual(createAside(storage).read().state, keep, 'it is on the device, not in memory: a closed app finds it again');
+  // no answer yet. Still signed in a moment later proves nothing (the server may not have got to it), so the copy stays
+  assert.equal(aside.verdict('ada'), 'wait');
+  clock += 9 * 60 * 1000;
+  assert.equal(aside.verdict('ada'), 'wait');
+  assert.equal(aside.verdict(undefined), 'wait', 'the server could not be asked');
+  assert.equal(aside.verdict('someone-else'), 'wait', 'another account signed in here says nothing about this one');
+  // the session is gone: the deletion went through, and the lists are the device\'s to take
+  assert.equal(aside.verdict(null), 'adopt');
+  // or, more than ten minutes on, the account is still signed in: it was never deleted
+  clock += 2 * 60 * 1000;
+  assert.equal(aside.verdict('ada'), 'drop');
+  assert.equal(aside.verdict(null), 'adopt', 'signed out even then still means gone');
+  assert.ok(aside.read(), 'a verdict never clears anything by itself');
+  aside.drop();
+  assert.equal(aside.read(), null);
+  // a second try restarts the clock, and an account with no list of its own still leaves the marker
+  aside.set('ada', keep); clock += 60_000; aside.set('ada', null);
+  assert.deepEqual(aside.read(), { username: 'ada', state: null, at: clock });
+  assert.equal(aside.verdict(null), 'adopt');
+  // a browser with no room refuses, and says so, so the deletion can be stopped before it is sent
+  const full = createAside({ getItem: () => null, setItem: () => { throw new Error('quota'); }, removeItem: () => {} });
+  assert.equal(full.set('ada', keep), false);
+  // rubbish under the key is not a copy
+  memory.set('quiet-list-kept', '{not json');
+  assert.equal(aside.read(), null);
+  assert.equal(aside.verdict(null), 'none');
 });
 
 test('the app has one version constant', () => {

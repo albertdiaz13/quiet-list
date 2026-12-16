@@ -143,6 +143,9 @@ leaving = cookieOf(res);
 assert.notEqual((await res.json()).recoveryCode, firstCode);
 assert.equal((await fetch(base + '/api/recover', { method: 'POST', headers: json, body: JSON.stringify({ username: leaver, code: firstCode, newPassword: 'trying a spent code' }) })).status, 401);
 assert.equal((await post(leaving, '/api/account/delete', { password: 'not the password' })).status, 401);
+// a password or code that is not text is refused outright (400, never a 500, and never turned into text)
+assert.equal((await post(leaving, '/api/account/delete', { password: { toString: 1 } })).status, 400);
+assert.equal((await fetch(base + '/api/recover', { method: 'POST', headers: json, body: JSON.stringify({ username: leaver, code: { toString: 1 }, newPassword: 'never gets this far' }) })).status, 400);
 assert.equal((await fetch(base + '/api/state', { headers: { cookie: leaving } })).status, 200, 'a wrong password deletes nothing');
 res = await post(leaving, '/api/account/delete', { password: 'a third smoke passphrase' });
 assert.equal(res.status, 200);

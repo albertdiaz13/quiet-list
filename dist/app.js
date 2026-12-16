@@ -3333,7 +3333,7 @@ function clearMoments() {
   momentTimers = [];
   pendingUnlock = shownUnlock = null;
   momentEl.hidden = tallyPill.hidden = true;
-  momentEl.classList.remove('leaving');
+  momentEl.classList.remove('leaving', 'clean');
   bloom.classList.remove('on');
   for (const fly of document.querySelectorAll('.plus-fly')) fly.remove();
   stopFinale($('finale'));
@@ -3432,7 +3432,7 @@ function closeMoment() {
   pendingUnlock = null;
   settleChip();
   momentEl.classList.add('leaving');
-  later(calm.matches ? 0 : 200, () => { momentEl.hidden = true; momentEl.classList.remove('leaving'); bloom.classList.remove('on'); });
+  later(calm.matches ? 0 : 200, () => { momentEl.hidden = true; momentEl.classList.remove('leaving', 'clean'); bloom.classList.remove('on'); });
   // the noise turned down: as the last card of a clean sweep leaves, the rows behind it are seen settling to a still line
   const rest = $('empty');
   if (rest.classList.contains('unsettled')) {
@@ -3457,6 +3457,7 @@ function showCleanSweep(list, won) {
   sweepCard.classList.remove('landed');
   tint($('sweep-plus'), list.color);
   const open = () => {
+    momentEl.classList.add('clean');
     openMoment(sweepCard);
     document.dispatchEvent(new CustomEvent('quiet:moment', { detail: { kind: 'cleansweep', count: won.count, total: won.total, sweeps: won.sweeps, star: won.star } }));
   };
@@ -3575,6 +3576,8 @@ function renderRewards() {
   }));
   paintPath();
 }
+// A line of short phrases joined by dots that, on a narrow phone, wraps between phrases and never inside one.
+const phrases = (...words) => { const line = el('span'); line.append(...words.flatMap((w, i) => [...(i ? [' · '] : []), el('span', 'phrase', w)])); return line; };
 // Each rung's state, written onto the rows already there, so choosing one never rebuilds (or moves) the list:
 // in use, unlocked (tap to use), next (with progress), or locked (and what unlocks it).
 function paintPath() {
@@ -3589,8 +3592,9 @@ function paintPath() {
     main.setAttribute('aria-pressed', String(used));
     main.toggleAttribute('aria-disabled', !open);
     const locked = el('span', 'sr', 'Locked. ');
-    meta.replaceChildren(...(state === 'use' ? [icon('i-check'), `${kind} · In use`] : state === 'open' ? [`${kind} · Tap to use`]
-      : state === 'next' ? [icon('i-lock'), locked, `${kind} · ${fmt(to.left)} to go`] : [icon('i-lock'), locked, `${kind} · at ${fmt(rung.at)} cleared`]));
+    const at = rung.at ? [`at ${fmt(rung.at)}`] : [];          // where on the path it is (the one there from the start has no total)
+    meta.replaceChildren(...(state === 'use' ? [icon('i-check'), phrases(kind, ...at, 'In use')] : state === 'open' ? [phrases(kind, ...at, 'Tap to use')]
+      : state === 'next' ? [icon('i-lock'), locked, phrases(kind, ...at, `${fmt(to.left)} to go`)] : [icon('i-lock'), locked, phrases(kind, `at ${fmt(rung.at)} cleared`)]));
     main.querySelector('.rung-bar').style.setProperty('--p', String(state === 'next' ? Math.round(to.share * 100) : 0));
     li.querySelector('.preview-btn').setAttribute('aria-label', `Preview ${rung.name}${open ? '' : ', still locked'}`);
   }

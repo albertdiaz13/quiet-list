@@ -1577,9 +1577,13 @@ dialog.stage::backdrop { background: var(--bg); }
 /* ----- the cards: a clean sweep, and what a sweep unlocked. The screen dims; the toast and its Undo stay above it. ----- */
 #moment { position: absolute; inset: 0; z-index: 18; display: grid; place-items: center; padding: calc(24px + var(--sat)) 20px calc(104px + var(--sab)); }
 .moment-scrim { position: absolute; inset: 0; background: var(--scrim); animation: scrim-in 0.32s ease-out backwards; }
-/* A clean sweep turns the room down further than a sheet does, and one pass of light crosses it: the broom, once. */
-#moment[data-face="sweep"] .moment-scrim { background: linear-gradient(var(--scrim), var(--scrim)), var(--scrim); }
-#moment[data-face="sweep"] .moment-scrim { overflow: hidden; }
+/* A clean sweep turns the room down further than a sheet does and drains its colour (the noise turned down; and a
+   warm list dimmed this far would otherwise go brown), and one pass of light crosses it: the broom, once. The room
+   stays that way if an unlock card follows. */
+#moment.clean .moment-scrim {
+  overflow: hidden; background: linear-gradient(var(--scrim), var(--scrim)), var(--scrim);
+  -webkit-backdrop-filter: saturate(0.2); backdrop-filter: saturate(0.2);
+}
 #moment[data-face="sweep"] .moment-scrim::after {         /* a narrow band, so the layer that travels is small */
   content: ""; position: absolute; top: -10%; bottom: -10%; left: -70%; width: 60%; pointer-events: none;
   background: linear-gradient(90deg, transparent, oklch(1 0 0 / 0.17) 50%, transparent);
@@ -1703,7 +1707,8 @@ dialog.stage::backdrop { background: var(--bg); }
 @media (hover: hover) { .rung-main:hover { background: oklch(var(--ink-lc) var(--h) / 0.07); } }
 .rung-main b { font: 700 1.0625rem/1.2 var(--font-display); letter-spacing: -0.01em; overflow-wrap: anywhere; }
 .rung-main small { display: flex; align-items: center; gap: 5px; font-size: 0.8125rem; font-weight: 600; color: var(--muted); }
-.rung-main small svg { width: 14px; height: 14px; }
+.rung-main small svg { width: 14px; height: 14px; flex: none; }
+.rung-main .phrase { white-space: nowrap; }
 .rung:is([data-state="use"], [data-state="open"]) small { color: var(--ink); }
 .rung[data-state="use"] small svg { width: 16px; height: 16px; padding: 2px; border-radius: 50%; background: var(--jewel); color: var(--on-tile); }
 .rung[data-state="use"] .rw-swatch { box-shadow: 0 0 0 2px var(--panel), 0 0 0 4px var(--rw); }

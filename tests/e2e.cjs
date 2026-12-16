@@ -1229,7 +1229,7 @@ const runsAndRewards = async page => {
   assert.equal(await page.textContent('#tally-chip'), '1 cleared');
   await page.tap('#tally-chip'); await page.waitForTimeout(400);
   assert.equal(await page.textContent('#rw-total'), '1');
-  assert.deepEqual(await page.evaluate(() => { const row = document.querySelector('#rw-path .rung[data-id="fireworks"]'); return [row.dataset.state, row.querySelector('small').textContent, row.querySelector('.rung-main').getAttribute('aria-disabled')]; }), ['next', 'Locked. Finale · 4 to go', ''], 'Fireworks is next, at 5');
+  assert.deepEqual(await page.evaluate(() => { const row = document.querySelector('#rw-path .rung[data-id="fireworks"]'); return [row.dataset.state, row.querySelector('small').textContent, row.querySelector('.rung-main').getAttribute('aria-disabled')]; }), ['next', 'Locked. Finale · at 5 · 4 to go', ''], 'Fireworks is next, at 5');
   assert.ok(await inView(page, '#rewards-dialog [data-close].solid-btn'));
   await page.tap('#rewards-dialog [data-close].solid-btn'); await page.waitForTimeout(300);
   await page.reload(); await page.waitForSelector('#lists .tile-row');          // the app reopens on the Lists screen it was left on
@@ -3707,8 +3707,8 @@ const rewardsSheet = watched(async page => {
   assert.equal(await page.evaluate(() => /troph/i.test(document.body.innerHTML)), false, 'no trophies anywhere');
   const rows = await page.$$eval('#rw-path .rung', list => list.map(r => `${r.querySelector('b').textContent} | ${r.querySelector('small').textContent} | ${r.dataset.state}`));
   assert.deepEqual(rows, [
-    'Confetti | Finale · In use | use', 'Fireworks | Finale · Tap to use | open', 'Glass | Sounds · Tap to use | open', 'Neon Arcade | Theme · Tap to use | open',
-    'Petal storm | Finale · Tap to use | open', 'Wood | Sounds · Tap to use | open', 'Aurora | Theme · Tap to use | open', 'Party poppers | Locked. Finale · 33 to go | next',
+    'Confetti | Finale · In use | use', 'Fireworks | Finale · at 5 · Tap to use | open', 'Glass | Sounds · at 15 · Tap to use | open', 'Neon Arcade | Theme · at 30 · Tap to use | open',
+    'Petal storm | Finale · at 50 · Tap to use | open', 'Wood | Sounds · at 80 · Tap to use | open', 'Aurora | Theme · at 120 · Tap to use | open', 'Party poppers | Locked. Finale · at 170 · 33 to go | next',
     'Deep Sea | Locked. Theme · at 230 cleared | locked', 'Arcade | Locked. Sounds · at 300 cleared | locked', 'Shooting stars | Locked. Finale · at 400 cleared | locked',
     'Blossom | Locked. Theme · at 520 cleared | locked', 'Hush | Locked. Sounds · at 650 cleared | locked', 'Moonstone | Locked. Theme · at 800 cleared | locked',
     'Supernova | Locked. Finale · at 1,000 cleared | locked', 'Black Gold | Locked. Theme · at 1,500 cleared | locked']);

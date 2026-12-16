@@ -54,7 +54,7 @@ const score = v => ({
   step: () => v.chime([15], { length: 0.1, level: 0.09 }),
   // Three for three: three even, unhurried notes (one per task), then a held open fifth. Deliberately not the list-clear run.
   focus: () => { v.chime([0, 7, 12], { gap: 0.2, length: 0.42, level: 0.15 }); v.chime([19, 24], { at: 0.66, gap: 0.001, length: 1.1, level: 0.11 }); v.air({ at: 0.6, length: 0.9, from: 1800, to: 6000, level: 0.022 }); },
-  // A streak milestone: a warm rising fanfare, smaller than a trophy.
+  // A streak milestone: a warm rising fanfare, smaller than a clean sweep.
   streak: () => { v.chime([0, 4, 7, 12], { gap: 0.08, length: 0.3, level: 0.15 }); v.chime([16, 19], { at: 0.36, gap: 0.08, length: 0.5, level: 0.12 }); },
   // A due date is set: a soft two-note bell.
   due: () => { v.chime([12, 19], { gap: 0.09, length: 0.3, level: 0.12 }); },
@@ -93,7 +93,6 @@ const score = v => ({
   toggle: ({ on = true } = {}) => { v.tone({ from: on ? 700 : 1050, length: 0.025, level: 0.07 }); v.tone({ at: 0.045, from: on ? 1050 : 700, length: 0.04, level: 0.08 }); },
   // The look changes: a short shimmer, like light crossing a room.
   theme: () => { v.air({ length: 0.36, from: 2200, to: 7000, level: 0.03 }); v.chime([12, 19, 24, 31], { gap: 0.04, length: 0.3, level: 0.07 }); },
-  trophy: () => { v.chime([3, 7, 10, 15, 19], { gap: 0.09, length: 0.34, level: 0.17 }); v.chime([22, 27], { at: 0.5, gap: 0.12, length: 0.7, level: 0.14 }); v.air({ at: 0.45, length: 0.7, from: 2500, to: 8000, level: 0.03 }); },
   clear: () => { v.chime([3, 7, 10, 15, 19, 22], { gap: 0.065, length: 0.3 }); v.chime([27], { at: 0.42, length: 0.6, level: 0.12 }); v.air({ at: 0.36, length: 0.5, from: 3000, to: 7000, level: 0.03 }); },
 });
 export const SOUND_CUES = Object.keys(score({}));

@@ -22,6 +22,19 @@ export function pollDelay({ visible, online, idleFor, failing = false }) {
   return idleFor < ACTIVE_FOR_MS ? POLL_ACTIVE_MS : POLL_IDLE_MS;
 }
 
+// After changes could not be sent, the wait before trying again: 2 seconds, doubling to a minute, or longer when the
+// server says how long (its Retry-After, in seconds or as a date, up to ten minutes). A server that is struggling, or
+// on its daily allowance, is not made busier by every device that has something waiting.
+export const RETRY_FIRST_MS = 2000;
+export const RETRY_MOST_MS = 60000;
+const RETRY_ASKED_MOST_MS = 600000;
+export function retryDelay(failures, retryAfter = null, now = Date.now()) {
+  const backoff = Math.min(RETRY_MOST_MS, RETRY_FIRST_MS * 2 ** Math.max(0, failures - 1));
+  const text = String(retryAfter ?? '').trim();
+  const asked = !text ? NaN : /^\d+$/.test(text) ? Number(text) * 1000 : Date.parse(text) - now;
+  return Number.isFinite(asked) ? Math.min(RETRY_ASKED_MOST_MS, Math.max(backoff, asked)) : backoff;
+}
+
 // Runs `look` on that rhythm. `visible`, `online` and `failing` are asked each time, never cached.
 export function createPoller({ look, visible, online, failing = () => false, now = () => Date.now() }) {
   let timer = null, lastTouch = 0, lastLook = -Infinity, running = false;
@@ -63,7 +76,7 @@ export async function api(method, path, body, headers = {}) {
   if (response.status !== 304 && (response.headers.get('content-type') || '').includes('json')) {
     try { data = await response.json(); } catch { /* treated as no data */ }
   }
-  return { status: response.status, ok: response.ok, data };
+  return { status: response.status, ok: response.ok, data, retryAfter: response.headers.get('retry-after') };
 }
 
 // `onSignedOut` is called when the server itself refuses this device's session (a 401 to one of its own requests),
@@ -71,6 +84,9 @@ export async function api(method, path, body, headers = {}) {
 export function createAccountSync({ storage, onChange, onStatus, onSignedOut = () => {} }) {
   let username = null, base = null, version = 0, queue = [];
   let held = false, sending = false, online = true, signedOut = false, retry = 0;
+  // Sends in a row that did not get through, and the moment before which the server is not sent to again after it
+  // answered "busy" or failed (only a request someone makes on purpose goes sooner).
+  let failures = 0, pauseUntil = 0;
 
   const persist = () => { try { storage.setItem(CACHE_KEY, JSON.stringify({ username, version, base, queue })); } catch { /* cache only */ } };
   const report = () => onStatus({ username, pending: queue.length, online, signedOut, sending });
@@ -102,12 +118,16 @@ export function createAccountSync({ storage, onChange, onStatus, onSignedOut = (
     report();
   }
 
-  async function flush() {
+  // Sends the waiting changes. `eager` is for a request someone makes on purpose (signing out, sharing a list): one
+  // request, so it goes even while the server has asked for a pause.
+  async function flush({ eager = false } = {}) {
     clearTimeout(retry);
     if (sending || held || !queue.length || !active() || signedOut) return;
+    if (!eager && Date.now() < pauseUntil) { later(pauseUntil - Date.now()); return; }
     sending = true; report();
     const batch = queue.slice(0, 100);
     const sent = new Set(batch.map(entry => entry.opId));
+    let missed = null;                       // why it did not get through: the server's answer, or {} for no answer at all
     try {
       const result = await api('POST', '/api/ops', { ops: batch }, whose());
       reached(true);
@@ -119,11 +139,21 @@ export function createAccountSync({ storage, onChange, onStatus, onSignedOut = (
       } else if (result.status >= 400 && result.status < 500 && ![408, 409, 429].includes(result.status)) {
         queue = queue.filter(entry => !sent.has(entry.opId));   // the server will never accept these; do not wedge the queue
         persist(); onChange();
-      }
-    } catch { reached(false); }
+      } else missed = result;                                    // busy, or failing: these are tried again, later
+    } catch { reached(false); missed = {}; }
     sending = false; report();
-    if (queue.length && !held && !signedOut) retry = setTimeout(flush, online ? 50 : 5000);
+    const more = queue.length && !held && !signedOut;
+    if (missed) {
+      const wait = retryDelay(++failures, missed.retryAfter);
+      if (missed.status) pauseUntil = Date.now() + wait;      // no answer at all is different: coming back online sends at once
+      if (more) later(wait);
+    } else {
+      failures = pauseUntil = 0;
+      if (more) retry = setTimeout(flush, 50);               // more than one batch, or changes made meanwhile: straight on
+    }
   }
+  // A try after a failure waits for the app to be on screen: a hidden tab asks nothing, and showing it again wakes sync.
+  function later(wait) { if (visible()) retry = setTimeout(() => { if (visible()) flush(); }, wait); }
 
   const visible = () => document.visibilityState === 'visible';
   // While changes are waiting, sending them is what brings the newest copy back, so there is nothing to look for.
@@ -141,7 +171,8 @@ export function createAccountSync({ storage, onChange, onStatus, onSignedOut = (
   }
 
   return {
-    current, pull, flush,
+    current, pull,
+    flush: () => flush({ eager: true }),
     pending: () => queue.length,
     username: () => username,
     isSignedOut: () => signedOut,
@@ -158,7 +189,7 @@ export function createAccountSync({ storage, onChange, onStatus, onSignedOut = (
     // Starts syncing as `name`. A cached copy that belongs to someone else is discarded.
     async begin(name) {
       if (username !== name) { username = name; base = null; version = 0; queue = []; }
-      signedOut = false;
+      signedOut = false; failures = pauseUntil = 0;
       listen(true);
       await pull();
       if (base) flush();
@@ -178,7 +209,7 @@ export function createAccountSync({ storage, onChange, onStatus, onSignedOut = (
     stop({ forget = false } = {}) {
       listen(false); clearTimeout(retry);
       if (forget) { try { storage.removeItem(CACHE_KEY); } catch { /* nothing to clear */ } }
-      username = null; base = null; queue = []; version = 0; signedOut = false; held = false;
+      username = null; base = null; queue = []; version = 0; signedOut = false; held = false; failures = pauseUntil = 0;
     },
   };
 }

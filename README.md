@@ -265,14 +265,16 @@ an assistant app's registration that no other account uses, and a guest's pointe
 pointer was the guest's only list (they are given an empty list of their own).
 
 **Recovery code.** A new account is shown a code once (four groups of five characters, with no look-alike letters). "Forgot
-password?" on the sign-in form takes the username, the code and a new password; it signs in, ends every other session and gives a
-fresh code, because each code works once. The server keeps only a salted hash, in a `recovery` table that is created on first use.
+password?" on the sign-in form takes the username, the code and a new password; it signs in, ends every other session, disconnects
+every assistant (recovery is the way back in when someone else may know the old password) and gives a fresh code, because each
+code works once. The server keeps only a salted hash, in a `recovery` table that is created on first use.
 Without the code a password cannot be reset: there is no email on file to prove who is asking. Accounts made before this version
 have no code until their owner makes one under Manage account. While a code is on screen the sheet has one way out, "I have
 saved it": a tap outside, Escape, the back gesture and a swipe down are all refused, and if the browser closes the sheet anyway
 the same code is shown again.
 
-**Open sign-up** is off unless the Worker variable `OPEN_SIGNUP` is exactly `1`. While it is off, accounts need the setup code or
+**Open sign-up** is off unless the Worker variable `OPEN_SIGNUP` is exactly the text `1` (in `wrangler.toml`, `OPEN_SIGNUP = "1"`; a
+boolean `true` or a number leaves it closed). While it is off, accounts need the setup code or
 an invitation, as before. While it is on, anyone can create an account without a code, limited to 5 new accounts an hour per
 address and `SIGNUP_DAILY_CAP` a day for the whole server (the form says "try again tomorrow" after that). Both limits count
 every new account made while sign-up is open, invitations included (an invitation lasts a week, so it can wait a day), and a
@@ -295,7 +297,12 @@ screen, so the phone's own Back never lands on a page already left.
 **Polite sync.** An open, signed-in app asks the server for changes every 8 seconds while someone is using it (a touch, key or
 click in the last minute), every 30 seconds after that, and not at all while hidden or offline. It looks once straight away when
 it comes back on screen, regains focus, comes back online, or a push message arrives. Changes made on the device are still sent
-at once. An untouched open app makes about 120 requests an hour instead of 450.
+at once. An untouched open app makes about 120 requests an hour instead of 450. When the server answers changes with an error or
+"busy" (5xx, 408, 409, 429), they are tried again after 2 seconds, then 4, doubling to a minute (or after the server's
+`Retry-After`, up to ten minutes), and never from a hidden tab; showing the app again tries once. Signing out or sharing a list
+still sends at once. The account actions (password, recovery code, sign out everywhere, delete, assistant connections, sharing,
+reminders) name the account on screen with `x-quiet-user` too, so a sheet left open while another tab signed in to a different
+account is refused and acts on nobody.
 
 | Worker variable | Default | What it does |
 | --- | --- | --- |
@@ -360,6 +367,7 @@ to their owner, the reminder index following moves, completions and deletions, a
 
 - Round 8 (accounts and store readiness) adds 25 unit tests in `tests/account.test.mjs` and `tests/sync.test.mjs`: deletion checked table by table against two other linked accounts; wrong password; password change; sign out everywhere; recovery (once only, indistinguishable failures, throttling); open sign-up on and off with its limits; a database built from the previously deployed tables upgraded in place with nothing lost; the meta and asset-link routes; the polling schedule on a fake clock; and which lists stay on a device after deletion. Two more browser scenarios walk the whole account life on a phone (code shown once, change password, sign out everywhere, recover, delete, lists still on the device, no row left on the server), measure every new screen's contrast on six themes and two surfaces (lowest 5.4:1) and the three pages in both looks (lowest 6.4:1), and open the pages at 390 and 320 px, from Settings and back, and offline. The Worker smoke test covers the same routes in the Workers runtime, where deletion runs as one database batch.
 - After two independent reviews of that work, ten more unit tests (35 in the two files, 96 in `npm test`) and one more browser scenario pin what was fixed. Races are made to happen every time, not sometimes, by a test database that holds chosen statements at a gate: forty sign-ups at once make five accounts, forty password guesses reach eight password checks, and a sign-in that has read the old password hash gets no session once the password has changed, been recovered or the account is gone. Also: invitations counting toward both limits while sign-up is open; an IPv6 /64 as one address; the daily cap of 0; text-only names, passwords and codes; a guest who held nothing but a shared list; the tables to check read from the database itself; and the statements on the three pages matched against what the server does. In the browser: the recovery code survives a tap outside, Escape pressed repeatedly, a swipe down and a forced close; a deletion whose answer is lost still leaves the lists on the device (connection dropped, server unreachable afterwards, app closed mid-request); a device signed out from elsewhere offers Keep or Remove, refuses a different sign-in until one is chosen, and keeps its contrast in all six themes; and a session in the same browser that belongs to a busier account neither replaces the held lists nor receives their waiting edit.
+- A security check after that found a sheet left open while another tab signed in to a different account (same password) could delete that other account, sync re-sending about 17 times a second (hidden tabs too) while the server answered errors, requests in flight during a deletion re-creating rows for the deleted account, a recovery code lost to a reload, recovery leaving assistants connected, and a boolean `true` opening sign-up. Three more unit tests (38 in the two files, 99 in `npm test`) pin the fixes: every write a request in flight can make (recovery code, invitation, joining a list, reminder, assistant approval, code exchange, token refresh) is stopped at the moment of deletion and checked to leave nothing behind and no list shared with nobody; the retry schedule on a fake clock (2 s doubling to a minute, Retry-After, nothing while hidden, one try on coming back, sent at once on purpose or back online); and recovery cutting assistants off. In the browser: two tabs of one browser, the second signing in to another account, while the first has a Delete account or Change password sheet open (refused, nothing sent once the first tab knows); a reload asks before throwing an unsaved recovery code away; and a server answering 503 is tried twice in three seconds, not fifty. The Worker smoke test adds the refused request naming another account, a token refresh, recovery cutting off an assistant, and a fresh invitation link replacing an unused one.
 
 Not verified, needs real hardware: iPhone Safari and Android Chrome themselves (the two-finger spread, whether Safari honours the zoom opt-out over the rows, the part-way swipe distance under a real thumb, the top-edge swipe's reach and how it sits with the status bar and Dynamic Island), how frosted glass looks and performs on a real phone GPU, long-pressing the installed icon for shortcuts (Android only; iOS has no such menu for web apps), how the sounds actually sound, screen readers, two real people sharing a list, and ChatGPT as the connected assistant.
 

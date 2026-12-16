@@ -301,6 +301,12 @@ test('recovery: the code sets a new password once, signs in, and is replaced', a
   const phone = await account('forgetful');
   const tablet = await signIn('forgetful');
   await remind(tablet, 'forgetful-tablet');
+  // an assistant connected with the old password (which may be known to someone else, the reason to recover), and one
+  // that had approved but not yet collected its code
+  const assistant = await connect(phone);
+  await connect(phone, { redeem: false });
+  assert.equal((await assistantLists(assistant.access_token)).status, 200);
+  const bystander = await connect(await account('forgetful-neighbour'));
   await ops(phone, { type: 'add_item', listId: (await view(phone)).lists[0].id, id: randomUUID(), text: 'Survives a forgotten password' });
   const fresh = new Browser();
   assert.equal((await fresh.json('POST', '/api/recover', { username: 'forgetful', code: phone.recoveryCode, newPassword: 'short' })).status, 400);
@@ -314,6 +320,11 @@ test('recovery: the code sets a new password once, signs in, and is replaced', a
   assert.equal((await phone.json('GET', '/api/state')).status, 401, 'every earlier session is ended');
   assert.equal((await tablet.json('GET', '/api/state')).status, 401);
   assert.equal((await running.db.all('SELECT 1 FROM push_subs WHERE user_id = ?', await idOf('forgetful'))).length, 0);
+  assert.equal((await assistantLists(assistant.access_token)).status, 401, 'assistants connected before are cut off');
+  const refreshed = await fetch(base + '/oauth/token', { method: 'POST', headers: { 'content-type': 'application/x-www-form-urlencoded' }, body: new URLSearchParams({ grant_type: 'refresh_token', refresh_token: assistant.refresh_token, client_id: assistant.client_id }) });
+  assert.equal(refreshed.status, 400, 'and cannot refresh their way back in');
+  for (const table of ['oauth_grants', 'oauth_tokens', 'oauth_codes']) assert.equal((await running.db.all(`SELECT 1 FROM ${table} WHERE user_id = ?`, await idOf('forgetful'))).length, 0, `no ${table} left (the approval never collected included)`);
+  assert.equal((await assistantLists(bystander.access_token)).status, 200, 'someone else\'s assistant is untouched');
   assert.equal((await signIn('forgetful')).status, 401);
   assert.equal((await signIn('forgetful', 'remembered this time')).status, 200);
   // the used code is spent; the new one works
@@ -425,9 +436,9 @@ test('sign-up closed by default: setup code or invitation only, and the session 
     db.close();
     return body.signup;
   };
-  for (const value of [undefined, '', '0', 'true', 'yes', 'on', 1, 'false', ' 1']) assert.equal(await answer(value), 'invite', `OPEN_SIGNUP=${JSON.stringify(value)} leaves sign-up closed`);
+  // a boolean true is what `OPEN_SIGNUP = true` in TOML or a typed dashboard variable gives: still closed, as documented
+  for (const value of [undefined, '', '0', 'true', 'yes', 'on', 1, 'false', ' 1', '1 ', true, ['1'], { toString: () => '1' }]) assert.equal(await answer(value), 'invite', `OPEN_SIGNUP=${JSON.stringify(value)} leaves sign-up closed`);
   assert.equal(await answer('1'), 'open');
-  assert.equal(await answer(true), 'open');
 });
 
 test('open sign-up: no code needed, a few accounts an hour per address, a daily cap for the whole server', async () => {
@@ -471,7 +482,7 @@ test('open sign-up: no code needed, a few accounts an hour per address, a daily 
   // only when the value is not a number at all
   const allows = async (signupDailyCap, cap) => {
     const db = sqliteAdapter(':memory:');
-    const app = direct(createApp({ db, assets: async () => new Response('x'), config: { openSignup: true, signupDailyCap, passwordIterations: 1000 } }), '203.0.113.20');
+    const app = direct(createApp({ db, assets: async () => new Response('x'), config: { openSignup: '1', signupDailyCap, passwordIterations: 1000 } }), '203.0.113.20');
     if (cap > 0) await db.run("INSERT INTO throttle (key, count, reset) VALUES ('signup-day', ?, ?)", cap - 1, Math.floor(Date.now() / 1000) + 3600);
     const got = [(await app('POST', '/api/signup', { username: 'last-one-in', password: PASSWORD })).status, (await app('POST', '/api/signup', { username: 'one-too-many', password: PASSWORD })).status];
     db.close();
@@ -692,6 +703,62 @@ test('a sign-in with the old password that is still in flight gets no session on
   assert.equal(bare.prepare('SELECT COUNT(*) AS n FROM sessions').get().n, 0, 'and its session went with the account');
   assert.equal((await app('GET', '/api/state', undefined, { cookie: cookieOf(tablet) })).status, 401);
   bare.close();
+});
+
+test('requests of an account still in flight while it is deleted leave nothing of it behind, and never leave someone else\'s list shared with nobody', async () => {
+  const redirectUri = 'https://assistant.example/callback';
+  // Each request has passed its sign-in check (or read its code or token) when the account is deleted, and then carries on.
+  const cases = [
+    ['a new recovery code', /^SELECT id, username, pw_hash/, (app, me) => app('POST', '/api/account/recovery', { password: PASSWORD }, { cookie: me.cookie }), 401],
+    ['an invitation to one of its lists', /^SELECT member_id FROM shares/, (app, me) => app('POST', '/api/shares', { listId: me.listId }, { cookie: me.cookie }), 409],
+    ['joining someone else\'s list', /^SELECT s\.list_id, s\.owner_id/, (app, me) => app('POST', '/api/shares/accept', { code: me.invite }, { cookie: me.cookie }), 409],
+    ['a change that sets a reminder', /^UPDATE docs SET version = \?, json/, (app, me) => app('POST', '/api/ops', { ops: [op({ type: 'set_due', listId: me.listId, itemId: me.taskId, due: { date: '2031-03-04', time: '09:00', at: Date.now() + 86_400_000, remind: true } })] }, { cookie: me.cookie }), null],
+    ['approving an assistant', /^DELETE FROM oauth_codes WHERE expires/, (app, me) => me.approve(), 401],
+    ['an assistant collecting its code', /^DELETE FROM oauth_codes WHERE code_hash/, (app, me) => me.collect(), 400],
+    ['an assistant refreshing its token', /^DELETE FROM oauth_tokens WHERE token_hash/, (app, me) => me.refresh(), 400],
+  ];
+  for (const [what, pattern, request, status] of cases) {
+    const plain = sqliteAdapter(':memory:');
+    const hook = interruptible(plain, pattern);
+    const handler = createApp({ db: hook.db, assets: NOTHING, config: { setupCode: SETUP, passwordIterations: 1000 } });
+    const app = direct(handler, '203.0.113.7');
+    const form = (path, fields, cookie = '') => handler(new Request('http://localhost' + path, { method: 'POST', redirect: 'manual',
+      headers: { 'content-type': 'application/x-www-form-urlencoded', origin: 'http://localhost', ...(cookie ? { cookie } : {}) }, body: new URLSearchParams(fields) }), { ip: '203.0.113.7' });
+    const signUp = async name => cookieOf(await app('POST', '/api/signup', { username: name, password: PASSWORD, setupCode: SETUP }));
+    const me = { cookie: await signUp('leaving-mid-request'), listId: randomUUID(), taskId: randomUUID() };
+    const host = await signUp('host-of-a-list'), hostList = randomUUID();
+    await app('POST', '/api/ops', { ops: [op({ type: 'add_list', id: me.listId, name: 'Mine', color: 'teal' }), op({ type: 'add_item', listId: me.listId, id: me.taskId, text: 'Remind me' })] }, { cookie: me.cookie });
+    await app('POST', '/api/ops', { ops: [op({ type: 'add_list', id: hostList, name: 'Host\'s list', color: 'rose' })] }, { cookie: host });
+    me.invite = (await (await app('POST', '/api/shares', { listId: hostList }, { cookie: host })).json()).code;
+    // an assistant: registered, its request ready for approval, then approved, collected and refreshed as each case needs
+    const client = (await (await app('POST', '/oauth/register', { client_name: 'Sample Assistant', redirect_uris: [redirectUri] })).json()).client_id;
+    const verifier = randomBytes(32).toString('base64url');
+    const params = { response_type: 'code', client_id: client, redirect_uri: redirectUri, code_challenge: createHash('sha256').update(verifier).digest('base64url'), code_challenge_method: 'S256', state: 's', scope: 'lists:read lists:write' };
+    const consent = await (await handler(new Request('http://localhost/oauth/authorize?' + new URLSearchParams(params), { headers: { cookie: me.cookie } }), { ip: '203.0.113.7' })).text();
+    me.approve = () => form('/oauth/authorize', { ...params, csrf: consent.match(/name="csrf" value="([0-9a-f]+)"/)[1], decision: 'allow', allow_write: '1' }, me.cookie);
+    let tokens = null;
+    if (/collecting|refreshing/.test(what)) {
+      const code = new URL((await me.approve()).headers.get('location')).searchParams.get('code');
+      me.collect = () => form('/oauth/token', { grant_type: 'authorization_code', code, client_id: client, redirect_uri: redirectUri, code_verifier: verifier });
+      if (what.includes('refreshing')) tokens = await (await me.collect()).json();
+    }
+    me.refresh = () => form('/oauth/token', { grant_type: 'refresh_token', refresh_token: tokens.refresh_token, client_id: client });
+    const id = (await plain.get('SELECT id FROM users WHERE username = ?', 'leaving-mid-request')).id;
+
+    let deleted;
+    hook.during(async () => { deleted = await app('POST', '/api/account/delete', { password: PASSWORD }, { cookie: me.cookie }); });
+    const late = await request(app, me);
+    assert.equal(deleted?.status, 200, `${what}: the deletion went through in the middle of it`);
+    if (status) assert.equal(late.status, status, `${what}: and it is refused`);
+    for (const table of await tablesOf(plain)) {
+      const rows = JSON.stringify(await plain.all(`SELECT * FROM ${table}`));
+      assert.ok(!rows.includes(id) && !rows.includes('leaving-mid-request'), `${what}: nothing about the deleted account is left in ${table}`);
+    }
+    // the person whose invitation it was can still share their list as usual
+    assert.equal((await app('POST', '/api/shares', { listId: hostList }, { cookie: host })).status, 201, `${what}: the host's list can be shared again`);
+    assert.notEqual((await (await app('GET', '/api/state', undefined, { cookie: host })).json()).doc.lists.find(l => l.id === hostList).shared?.with, null);
+    plain.close();
+  }
 });
 
 test('names, passwords and codes must be text: anything else is refused before any work and changes nothing', async () => {

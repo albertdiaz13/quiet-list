@@ -2924,6 +2924,15 @@ const storeSafety = async page => {
   assert.match(code, /^[A-HJKMNP-TV-Z2-9]{20}$/);
   await page.touchscreen.tap(30, 30); await page.waitForTimeout(350);
   assert.equal(await codeShowing(page), code, 'a tap outside');
+  // a reload (or closing the tab) asks first; staying keeps the code on screen
+  const leaving = page.waitForEvent('dialog');
+  await page.evaluate(() => setTimeout(() => location.reload(), 0));
+  const asked = await leaving;
+  assert.equal(asked.type(), 'beforeunload', 'the browser asks before a reload throws the code away');
+  await asked.dismiss(); await page.waitForTimeout(400);
+  assert.equal(await codeShowing(page), code, 'staying keeps the code');
+  const guarded = () => page.evaluate(() => { const leave = new Event('beforeunload', { cancelable: true }); dispatchEvent(leave); return leave.defaultPrevented; });
+  assert.equal(await guarded(), true);
   await page.keyboard.press('Escape'); await page.waitForTimeout(450);
   assert.equal(await codeShowing(page), code, 'Escape, which is also what the phone\'s back gesture sends');
   await page.keyboard.press('Escape'); await page.waitForTimeout(450);
@@ -2941,6 +2950,7 @@ const storeSafety = async page => {
   await page.tap('#acct-submit'); await page.waitForTimeout(450);
   assert.equal(await isOpen(page, 'account-dialog'), false, '"I have saved it" is the way out');
   assert.equal(await page.evaluate(c => document.documentElement.innerHTML.includes(c.slice(0, 5)), code), false, 'and the code is gone from the page');
+  assert.equal(await guarded(), false, 'and leaving the app is no longer asked about');
   if (await page.isVisible('#migrate-no')) await page.click('#migrate-no');
   // every other sheet still closes the usual ways
   await toAccount(page);
@@ -2971,6 +2981,17 @@ const storeSafety = async page => {
   assert.deepEqual([await page.getAttribute('#acct-next', 'type'), await page.inputValue('#acct-next')], ['password', ''], 'a reopened sheet starts hidden and empty');
   assert.match(await page.textContent('#acct-lead'), /Lists already on those devices stay visible there/);
   await page.evaluate(() => document.getElementById('account-dialog').close()); await page.waitForTimeout(350);
+
+  // --- a server that answers changes with an error is asked again less and less often, not every few milliseconds ---
+  const tries = [];
+  await page.route('**/api/ops', route => { tries.push(Date.now()); return route.fulfill({ status: 503, contentType: 'application/json', body: JSON.stringify({ error: 'Busy. Try again.' }) }); });
+  await closeSettings(page); await page.waitForTimeout(250);
+  await page.evaluate(() => { location.hash = 'list-' + JSON.parse(localStorage.getItem('quiet-list-account')).base.lists[0].id; }); await page.waitForTimeout(400);
+  await addThought(page, 'Sent once the server is well');
+  await page.waitForTimeout(3000);
+  assert.ok(tries.length >= 1 && tries.length <= 2, `${tries.length} tries in 3 seconds, where there used to be about fifty`);
+  await page.unroute('**/api/ops');
+  await waitFor(() => page.evaluate(() => !JSON.parse(localStorage.getItem('quiet-list-account')).queue.length), 'sent on a later try, once the server is well', 12000);
 
   // --- deleting when the answer never arrives: the lists are on the device all the same ---
   await addSynced(page, 'Kept through a dropped connection');
@@ -3112,6 +3133,68 @@ const storeSafety = async page => {
   assert.match(await tablet.textContent('#settings-status'), /never answered, so its lists were kept on this device/);
   assert.deepEqual(await holds(tablet, 'Not for other eyes'), { own: true, account: false, aside: false });
   for (const path of ['**/api/account/delete', '**/api/session', '**/api/state', '**/api/logout']) await tablet.unroute(path);
+
+  // --- a sheet left open in one tab while another tab of the same browser signs in to a different account (the same
+  // password, as people reuse them): the account on screen is the only one a request can touch, and nothing is lost ---
+  for (const name of ['twin-one', 'twin-two']) {
+    assert.equal((await fetch(base + '/api/signup', { method: 'POST', headers: { 'content-type': 'application/json', 'x-quiet': '1' }, body: JSON.stringify({ username: name, password, setupCode: SETUP }) })).status, 201);
+  }
+  const sameBrowser = await page.context().browser().newContext(phone);
+  const tab = await sameBrowser.newPage(), otherTab = await sameBrowser.newPage();
+  for (const p of [tab, otherTab]) { p.problems = []; p.on('pageerror', e => p.problems.push(e.message)); others.push(p); }
+  const accountRequests = [];
+  tab.on('request', r => { if (r.url().includes('/api/account/')) accountRequests.push([new URL(r.url()).pathname, r.headers()['x-quiet-user']]); });
+  const signInAs = async (p, name) => {
+    await toAccount(p);
+    await p.fill('#login-name', name); await p.fill('#login-password', password); await p.click('#login-submit');
+    await p.waitForSelector('#account-in:not([hidden])');
+    if (await p.isVisible('#migrate-no')) await p.click('#migrate-no');
+  };
+  const passwordWorks = async name => (await fetch(base + '/api/login', { method: 'POST', headers: { 'content-type': 'application/json', 'x-quiet': '1' }, body: JSON.stringify({ username: name, password }) })).status === 200;
+  const twoId = (await e2e.db.get("SELECT id FROM users WHERE username = 'twin-two'")).id;
+  await tab.goto(base + '/'); await tab.waitForSelector('#open .row');
+  await signInAs(tab, 'twin-one');
+  await toAccount(tab);
+  await tab.tap('#account-delete'); await tab.waitForTimeout(450);
+  // another tab opens on the same account, signs out, and in again as the second account
+  await otherTab.goto(base + '/');
+  await waitFor(async () => /Synced to your account \(twin-one\)/.test(await otherTab.textContent('#sync-line')), 'the second tab opens on the same account');
+  await toAccount(otherTab);
+  await otherTab.click('#logout'); await otherTab.waitForSelector('#login-form:not([hidden])');
+  await signInAs(otherTab, 'twin-two');
+  assert.equal(await otherTab.textContent('#account-name'), 'twin-two');
+  // back in the first tab, which has not looked at the server since: the deletion is refused, and changes nothing
+  await tab.bringToFront();
+  assert.match(await tab.textContent('#sync-line'), /Synced to your account \(twin-one\)/);
+  await tab.fill('#acct-current', password); await tab.tap('#acct-submit');
+  await waitFor(async () => /different account/.test(await tab.textContent('#acct-error')), 'the sheet says why nothing happened');
+  assert.match(await tab.textContent('#acct-error'), /^This browser is now signed in to a different account, so nothing was changed\. Sign in as “twin-one” again first\.$/);
+  assert.deepEqual(accountRequests, [['/api/account/delete', 'twin-one']], 'the request named the account on screen');
+  assert.ok(await exists('twin-one') && await exists('twin-two'), 'neither account was deleted');
+  assert.ok(await inView(tab, '#acct-error'));
+  await waitFor(async () => /Signed out/.test(await tab.textContent('#sync-line')), 'and the first tab now shows it is signed out');
+  assert.equal(await tab.evaluate(() => localStorage.getItem('quiet-list-kept')), null, 'no deletion is waiting to be settled');
+  assert.equal(await otherTab.evaluate(async () => (await fetch('/api/state', { headers: { 'x-quiet-user': 'twin-two' } })).status), 200, 'the second account is still signed in');
+  assert.ok((await e2e.db.get('SELECT 1 AS x FROM docs WHERE user_id = ?', twoId)), 'and its lists are still on the server');
+  await tab.evaluate(() => document.getElementById('account-dialog').close()); await tab.waitForTimeout(350);
+  // the same again, after the first tab has noticed: a sheet still open there sends nothing at all
+  await signInAs(tab, 'twin-one');
+  await toAccount(tab);
+  await tab.tap('#account-password'); await tab.waitForTimeout(450);
+  await tab.fill('#acct-current', password); await tab.fill('#acct-next', 'a new passphrase for the twin');
+  await otherTab.bringToFront();
+  await otherTab.evaluate(() => window.dispatchEvent(new Event('focus')));
+  await waitFor(async () => /Signed out/.test(await otherTab.textContent('#sync-line')), 'the second tab sees the first account signed in');
+  await signInAs(otherTab, 'twin-two');
+  await tab.bringToFront();
+  await tab.evaluate(() => window.dispatchEvent(new Event('focus')));
+  await waitFor(async () => /Signed out/.test(await tab.textContent('#sync-line')), 'the first tab notices');
+  accountRequests.length = 0;
+  await tab.tap('#acct-submit'); await tab.waitForTimeout(500);
+  assert.match(await tab.textContent('#acct-error'), /^This device is signed out of “twin-one”, so nothing was changed\. Close this and sign in again first\.$/);
+  assert.deepEqual(accountRequests, [], 'no request was sent');
+  assert.ok(await passwordWorks('twin-one') && await passwordWorks('twin-two'), 'both passwords are as they were');
+  await sameBrowser.close();
 
   // --- and the app closed before any answer at all: it works it out the next time it opens ---
   await signUp(page, 'safety-closed');
@@ -3331,7 +3414,7 @@ const storePages = async page => {
   await run('Account care: recovery code once, change password, sign out everywhere, recover, delete; lists stay on the device', { ...devices['iPhone 13'], viewport: { width: 390, height: 844 }, permissions: ['clipboard-read', 'clipboard-write'],
     expected: /Failed to load resource: the server responded with a status of 401/ }, storeAccount);        // wrong passwords, on purpose
   await run('Account safety nets: the code cannot be swiped away, a lost answer to a deletion, a device signed out from elsewhere', { ...devices['iPhone 13'], viewport: { width: 390, height: 844 },
-    expected: /Failed to load resource: (the server responded with a status of 401|net::ERR_CONNECTION_RESET|net::ERR_FAILED)/ }, storeSafety);      // dropped connections, on purpose
+    expected: /Failed to load resource: (the server responded with a status of (401|503)|net::ERR_CONNECTION_RESET|net::ERR_FAILED)/ }, storeSafety);      // dropped connections and a busy server, on purpose
   await run('Account pages: privacy, support and delete account at 390 and 320 px, back to the app, offline', { ...devices['iPhone 13'], viewport: { width: 390, height: 844 }, expected: /ERR_INTERNET_DISCONNECTED|ERR_FAILED/ }, storePages);
   await run('Existing data: 21 lists, 205 tasks, old shape (phone)', { ...devices['iPhone 13'], fixture: existingData() }, existingDataFlow);
   await run('Existing data: 21 lists, 205 tasks, old shape (desktop)', { ...desktop, fixture: existingData() }, existingDataFlow);

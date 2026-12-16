@@ -165,8 +165,9 @@ class HttpError extends Error {
 
 export function createApp({ db, assets, config = {} }) {
   const setupCode = config.setupCode || '';
-  // Open sign-up is a deliberate switch: only the exact value "1" (or true) turns it on.
-  const openSignup = config.openSignup === true || config.openSignup === '1';
+  // Open sign-up is a deliberate switch: only the exact text "1" turns it on. Anything else, a boolean true from a
+  // typed dashboard variable or TOML included, leaves it closed.
+  const openSignup = config.openSignup === '1';
   // New accounts a day while sign-up is open. 0 means none today; a value that is not a number at all means the default.
   const capGiven = typeof config.signupDailyCap === 'number' ? config.signupDailyCap
     : typeof config.signupDailyCap === 'string' && config.signupDailyCap.trim() ? Number(config.signupDailyCap) : NaN;
@@ -296,12 +297,13 @@ ul{margin:6px 0 0;padding-left:20px}code{word-break:break-all}.check{display:fle
   };
   const clearedCookie = secure => `${cookieName(secure)}=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0${secure ? '; Secure' : ''}`;
   // Makes a recovery code for one account, replacing any earlier one. The code itself is returned once and never stored.
+  // Written only while the account exists, so a request in flight while it is deleted leaves nothing behind; null then.
   async function issueRecoveryCode(userId) {
     const code = newRecoveryCode(), salt = newSalt();
-    await db.run(`INSERT INTO recovery (user_id, code_hash, salt, created) VALUES (?, ?, ?, ?)
+    const made = await db.run(`INSERT INTO recovery (user_id, code_hash, salt, created) SELECT id, ?, ?, ? FROM users WHERE id = ?
       ON CONFLICT(user_id) DO UPDATE SET code_hash = excluded.code_hash, salt = excluded.salt, created = excluded.created`,
-      userId, await recoveryHash(code, salt), salt, now());
-    return code;
+      await recoveryHash(code, salt), salt, now(), userId);
+    return made.changes === 1 ? code : null;
   }
   // Signs in an account whose password was just checked (or set) under `salt`. The session is written only while
   // that is still the account's salt, so a sign-in that was in flight while the password changed, or while the
@@ -391,7 +393,8 @@ ul{margin:6px 0 0;padding-left:20px}code{word-break:break-all}.check{display:fle
     const floor = Date.now() - 10 * 60 * 1000;
     for (const r of remindersIn(doc)) {
       if (r.at < floor) continue;
-      await db.run('INSERT INTO reminders (user_id, task_id, list_id, at, sent) VALUES (?, ?, ?, ?, 0) ON CONFLICT(user_id, task_id, at) DO NOTHING', userId, r.taskId, r.listId, r.at);
+      // Only while the account exists: a change in flight while it is deleted leaves no reminder behind.
+      await db.run('INSERT INTO reminders (user_id, task_id, list_id, at, sent) SELECT id, ?, ?, ?, 0 FROM users WHERE id = ? ON CONFLICT(user_id, task_id, at) DO NOTHING', r.taskId, r.listId, r.at, userId);
     }
   }
   async function pushTo(userId, message) {
@@ -532,9 +535,12 @@ ul{margin:6px 0 0;padding-left:20px}code{word-break:break-all}.check{display:fle
     const row = await db.get('SELECT member_id FROM shares WHERE list_id = ?', listId);
     if (row?.member_id) throw new HttpError(409, 'This list is already shared with someone. Stop sharing first to invite someone else.');
     const code = randomToken(18);
-    await db.run(`INSERT INTO shares (list_id, owner_id, member_id, invite_hash, invite_expires, created) VALUES (?, ?, NULL, ?, ?, ?)
+    // Written only while the account exists (an invitation in flight while it is deleted leaves no share behind), and
+    // only while nobody has joined in the meantime.
+    const made = await db.run(`INSERT INTO shares (list_id, owner_id, member_id, invite_hash, invite_expires, created) SELECT ?, id, NULL, ?, ?, ? FROM users WHERE id = ?
       ON CONFLICT(list_id) DO UPDATE SET invite_hash = excluded.invite_hash, invite_expires = excluded.invite_expires WHERE shares.owner_id = excluded.owner_id AND shares.member_id IS NULL`,
-      listId, user.id, await sha256Hex(code), now() + INVITE_DAYS * 86400, now());
+      listId, await sha256Hex(code), now() + INVITE_DAYS * 86400, now(), user.id);
+    if (made.changes !== 1) throw new HttpError(409, 'This list could not be shared just now. Try again.');
     await bump(user.id);
     return { code, days: INVITE_DAYS };
   }
@@ -547,7 +553,10 @@ ul{margin:6px 0 0;padding-left:20px}code{word-break:break-all}.check{display:fle
     if (invite.owner_id === userId) throw new HttpError(400, 'That is your own list.');
     const real = (await loadDoc(invite.owner_id)).doc.lists.find(l => l.id === invite.list_id && !l.link);
     if (!real) throw new HttpError(404, 'That list no longer exists.');
-    const claimed = await db.run('UPDATE shares SET member_id = ?, invite_hash = NULL WHERE list_id = ? AND member_id IS NULL AND invite_hash = ?', userId, invite.list_id, await sha256Hex(code));
+    // Claimed only by an account that still exists: one deleted while this was in flight never leaves the owner's list
+    // shared with nobody.
+    const claimed = await db.run('UPDATE shares SET member_id = ?, invite_hash = NULL WHERE list_id = ? AND member_id IS NULL AND invite_hash = ? AND EXISTS (SELECT 1 FROM users WHERE id = ?)',
+      userId, invite.list_id, await sha256Hex(code), userId);
     if (claimed.changes !== 1) throw new HttpError(409, 'Someone has already used that invitation.');
     await changeOne(userId, [{ opId: null, op: { type: 'link_list', id: invite.list_id, name: real.name, color: real.color, owner: invite.owner_id } }]);
     await bump(invite.owner_id);
@@ -583,26 +592,30 @@ ul{margin:6px 0 0;padding-left:20px}code{word-break:break-all}.check{display:fle
     // shared out, invitations nobody used, and membership of other people's lists (those lists stay with their owners).
     // The user row goes last, so a run that is cut short on a host without transactions leaves an account that can
     // still sign in and delete again.
-    const own = [
+    // These are what other requests of the same account, still in flight, can write. Each of those writes happens
+    // only while the user row exists, so with transactions it lands before this unit (and goes with it) or not at
+    // all. Without transactions one can slip in part-way, so they are cleared once more after the user row.
+    const written = [
       ['DELETE FROM shares WHERE owner_id = ? OR member_id = ?', userId, userId],
-      // The registration of an assistant app this person connected (its name and return address) goes too, unless
-      // another account uses the same registration. Read before the grants and codes that point at it are deleted.
-      [`DELETE FROM oauth_clients WHERE client_id IN (SELECT client_id FROM oauth_grants WHERE user_id = ? UNION SELECT client_id FROM oauth_codes WHERE user_id = ?)
-        AND client_id NOT IN (SELECT client_id FROM oauth_grants WHERE user_id <> ? UNION SELECT client_id FROM oauth_codes WHERE user_id <> ?)`, userId, userId, userId, userId],
       ['DELETE FROM oauth_tokens WHERE user_id = ?', userId],
       ['DELETE FROM oauth_codes WHERE user_id = ?', userId],
       ['DELETE FROM oauth_grants WHERE user_id = ?', userId],
       ['DELETE FROM push_subs WHERE user_id = ?', userId],
       ['DELETE FROM reminders WHERE user_id = ?', userId],
       ['DELETE FROM recovery WHERE user_id = ?', userId],
-      ['DELETE FROM throttle WHERE key IN (?, ?, ?)', `login:${username}`, `recover:${username}`, `push-test:${userId}`],
-      ['DELETE FROM docs WHERE user_id = ?', userId],
-      ['DELETE FROM sessions WHERE user_id = ?', userId],
-      ['DELETE FROM users WHERE id = ?', userId],
-      // Once more, for a host without transactions: a sign-in that slipped in between the two lines above.
       ['DELETE FROM sessions WHERE user_id = ?', userId],
     ];
-    await together(own);
+    await together([
+      // The registration of an assistant app this person connected (its name and return address) goes too, unless
+      // another account uses the same registration. Read before the grants and codes that point at it are deleted.
+      [`DELETE FROM oauth_clients WHERE client_id IN (SELECT client_id FROM oauth_grants WHERE user_id = ? UNION SELECT client_id FROM oauth_codes WHERE user_id = ?)
+        AND client_id NOT IN (SELECT client_id FROM oauth_grants WHERE user_id <> ? UNION SELECT client_id FROM oauth_codes WHERE user_id <> ?)`, userId, userId, userId, userId],
+      ...written,
+      ['DELETE FROM throttle WHERE key IN (?, ?, ?)', `login:${username}`, `recover:${username}`, `push-test:${userId}`],
+      ['DELETE FROM docs WHERE user_id = ?', userId],
+      ['DELETE FROM users WHERE id = ?', userId],
+      ...written,
+    ]);
     // The same tidying as when sharing is stopped by hand: a guest's pointer to a list that is gone is removed, and
     // everyone affected is told to look again. Access ended with the share rows above, so none of this can undo
     // or hold up the deletion.
@@ -714,13 +727,14 @@ ul{margin:6px 0 0;padding-left:20px}code{word-break:break-all}.check{display:fle
       // Claiming the code (it is replaced in the same statement, so it can never be used twice), setting the
       // password and signing out whoever was in with the old one go together: where the host has transactions all
       // of it happens or none does, so a failure half-way cannot leave someone with a spent code and the old
-      // password. The last two only act when this request is the one that set the password.
+      // password. The rest only act when this request is the one that set the password. Recovery is the way back
+      // in when the old password may be known to someone else, so assistants connected with it are cut off too.
       const fresh = newRecoveryCode(), salt = newSalt(), freshHash = await recoveryHash(fresh, salt);
+      const ifThisSetIt = 'user_id = ? AND EXISTS (SELECT 1 FROM users WHERE id = ? AND pw_salt = ?)';
       await together([
         ['UPDATE recovery SET code_hash = ?, salt = ?, created = ? WHERE user_id = ? AND code_hash = ?', freshHash, salt, now(), row.id, row.code_hash],
         ['UPDATE users SET pw_hash = ?, pw_salt = ?, pw_iter = ? WHERE id = ? AND EXISTS (SELECT 1 FROM recovery WHERE user_id = ? AND code_hash = ?)', pwHash, pwSalt, iterations, row.id, row.id, freshHash],
-        ['DELETE FROM sessions WHERE user_id = ? AND EXISTS (SELECT 1 FROM users WHERE id = ? AND pw_salt = ?)', row.id, row.id, pwSalt],
-        ['DELETE FROM push_subs WHERE user_id = ? AND EXISTS (SELECT 1 FROM users WHERE id = ? AND pw_salt = ?)', row.id, row.id, pwSalt],   // their devices stop getting this account's reminders
+        ...['sessions', 'push_subs', 'oauth_tokens', 'oauth_codes', 'oauth_grants'].map(table => [`DELETE FROM ${table} WHERE ${ifThisSetIt}`, row.id, row.id, pwSalt]),
       ]);
       const done = await db.get('SELECT 1 AS x FROM users u JOIN recovery r ON r.user_id = u.id WHERE u.id = ? AND u.pw_salt = ? AND r.code_hash = ?', row.id, pwSalt, freshHash);
       if (!done) refuse();                                                     // the same code arrived twice at once; the other request won
@@ -781,7 +795,9 @@ ul{margin:6px 0 0;padding-left:20px}code{word-break:break-all}.check{display:fle
       const body = await readJson(request);
       const checked = await checkPassword(user.username, body.password, ip);
       if (!checked || checked.id !== user.id) throw new HttpError(401, 'That is not your password.');
-      return json({ recoveryCode: await issueRecoveryCode(user.id) });
+      const recoveryCode = await issueRecoveryCode(user.id);
+      if (!recoveryCode) throw new HttpError(401, 'Sign in first.');                  // the account was deleted meanwhile
+      return json({ recoveryCode });
     }
     if (route === 'POST /api/account/delete') {
       const body = await readJson(request);
@@ -870,11 +886,18 @@ ul{margin:6px 0 0;padding-left:20px}code{word-break:break-all}.check{display:fle
   const hiddenFields = params => ['response_type', 'client_id', 'redirect_uri', 'code_challenge', 'code_challenge_method', 'state', 'scope', 'resource']
     .filter(k => params.get(k) != null).map(k => `<input type="hidden" name="${k}" value="${escapeHtml(params.get(k))}">`).join('');
 
+  // Tokens are written only while their grant and its account still exist: a refresh that was in flight while the
+  // account was deleted, recovered or the assistant disconnected gets nothing and leaves nothing behind.
   async function issueTokens(grantId, userId, scope) {
     const access = randomToken(), refresh = randomToken();
+    const hashes = [await sha256Hex(access), await sha256Hex(refresh)];
     await db.run('DELETE FROM oauth_tokens WHERE expires < ?', now());
-    await db.run('INSERT INTO oauth_tokens (token_hash, kind, grant_id, user_id, scope, expires) VALUES (?, ?, ?, ?, ?, ?)', await sha256Hex(access), 'access', grantId, userId, scope, now() + ACCESS_SECONDS);
-    await db.run('INSERT INTO oauth_tokens (token_hash, kind, grant_id, user_id, scope, expires) VALUES (?, ?, ?, ?, ?, ?)', await sha256Hex(refresh), 'refresh', grantId, userId, scope, now() + REFRESH_DAYS * 86400);
+    const add = async (hash, kind, expires) => (await db.run(`INSERT INTO oauth_tokens (token_hash, kind, grant_id, user_id, scope, expires)
+      SELECT ?, ?, g.id, g.user_id, ?, ? FROM oauth_grants g JOIN users u ON u.id = g.user_id WHERE g.id = ? AND g.user_id = ?`, hash, kind, scope, expires, grantId, userId)).changes === 1;
+    if (!(await add(hashes[0], 'access', now() + ACCESS_SECONDS)) || !(await add(hashes[1], 'refresh', now() + REFRESH_DAYS * 86400))) {
+      await db.run('DELETE FROM oauth_tokens WHERE token_hash IN (?, ?)', ...hashes);
+      return oauthError(400, 'invalid_grant', 'This connection has ended. Connect again from your assistant.');
+    }
     return json({ access_token: access, token_type: 'Bearer', expires_in: ACCESS_SECONDS, refresh_token: refresh, scope }, 200, { ...cors, pragma: 'no-cache' });
   }
 
@@ -961,8 +984,9 @@ ${wantsWrite ? '<label class="check"><input type="checkbox" name="allow_write" v
       const scope = req.scope.filter(s => s !== 'lists:write' || form.get('allow_write') === '1').join(' ');
       const code = randomToken();
       await db.run('DELETE FROM oauth_codes WHERE expires < ?', now());
-      await db.run('INSERT INTO oauth_codes (code_hash, client_id, user_id, redirect_uri, challenge, scope, expires) VALUES (?, ?, ?, ?, ?, ?, ?)',
-        await sha256Hex(code), req.client.client_id, user.id, req.redirectUri, req.challenge, scope, now() + CODE_SECONDS);
+      const made = await db.run('INSERT INTO oauth_codes (code_hash, client_id, user_id, redirect_uri, challenge, scope, expires) SELECT ?, ?, id, ?, ?, ?, ? FROM users WHERE id = ?',
+        await sha256Hex(code), req.client.client_id, req.redirectUri, req.challenge, scope, now() + CODE_SECONDS, user.id);
+      if (made.changes !== 1) throw new HttpError(401, 'Sign in first.');                // the account was deleted meanwhile
       return redirect(withParams(req.redirectUri, { code, state: req.state, iss: origin }));
     }
     if (route === 'POST /oauth/token') {
@@ -978,7 +1002,8 @@ ${wantsWrite ? '<label class="check"><input type="checkbox" name="allow_write" v
         const verifier = form.get('code_verifier') || '';
         if (!/^[A-Za-z0-9._~-]{43,128}$/.test(verifier) || toBase64Url(await sha256(verifier)) !== row.challenge) return oauthError(400, 'invalid_grant', 'PKCE check failed.');
         const grantId = randomToken(18);
-        await db.run('INSERT INTO oauth_grants (id, user_id, client_id, scope, created) VALUES (?, ?, ?, ?, ?)', grantId, row.user_id, row.client_id, row.scope, now());
+        const granted = await db.run('INSERT INTO oauth_grants (id, user_id, client_id, scope, created) SELECT ?, id, ?, ?, ? FROM users WHERE id = ?', grantId, row.client_id, row.scope, now(), row.user_id);
+        if (granted.changes !== 1) return oauthError(400, 'invalid_grant', 'Code is invalid or expired.');      // the account was deleted meanwhile
         return issueTokens(grantId, row.user_id, row.scope);
       }
       if (grantType === 'refresh_token') {

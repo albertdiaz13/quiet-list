@@ -64,7 +64,7 @@ const ACCOUNT_JOBS = {
   delete: { title: 'Delete account', fields: ['current'], currentLabel: 'Type your password to confirm', go: 'Delete my account', danger: true,
     lead: 'This erases everything below from the server, for good. It cannot be undone.' },
   recover: { title: 'Forgot password', fields: ['user', 'code', 'next'], go: 'Set new password',
-    lead: 'Enter your username, the recovery code you saved when you made your account, and a new password.' },
+    lead: 'Enter your username, the recovery code you saved when you made your account, and a new password. Every device is then signed out, and any assistant you connected is disconnected.' },
   code: { title: 'Your recovery code', fields: [], go: 'I have saved it',
     lead: 'Keep this somewhere safe. It is the only way back into your account if you forget your password, and it is shown only this once.' },
   forget: { title: 'Remove from this device', fields: [], go: 'Remove from this device', danger: true, lead: '' },
@@ -92,8 +92,11 @@ export function createAccountTools(app) {
     say(message);
     return false;
   }
+  // A reload or a closed tab would lose a code nobody has acknowledged yet, so while one is shown the browser asks first.
+  const askBeforeLeaving = event => { event.preventDefault(); event.returnValue = ''; };
   function paintCode(code) {
     shownCode = code;
+    window[code ? 'addEventListener' : 'removeEventListener']('beforeunload', askBeforeLeaving);
     const groups = code.split('-');
     $('acct-code').hidden = !code;
     [...$('acct-code').children].forEach((span, i) => { span.textContent = groups[i] ?? ''; });
@@ -142,19 +145,33 @@ export function createAccountTools(app) {
     (first ?? (name === 'code' ? submit : $('acct-body'))).focus({ preventScroll: true });
   }
 
-  // The server's answer to a request: { ok, status, data }, or { lost: true } when none arrived.
-  async function send(path, body) {
+  // The server's answer to a request: { ok, status, data }, or { lost: true } when none arrived. A request about the
+  // signed-in account names it (`as`), the way sync does: if this browser's session has since become someone else's
+  // (signed in from another tab, or on an assistant's consent page), the server refuses instead of acting on them.
+  async function send(path, body, as = null) {
     try {
-      const result = await api('POST', path, body);
+      const result = await api('POST', path, body, as ? { 'x-quiet-user': as } : {});
       return { ok: result.ok, status: result.status, data: result.data ?? {} };
     } catch { return { lost: true }; }
   }
   // Returns the server's answer, or null after showing why it did not work.
-  async function post(path, body) {
-    const answer = await send(path, body);
+  async function post(path, body, as) {
+    const answer = await send(path, body, as);
     if (answer.ok) return answer.data;
-    say(answer.lost ? 'Could not reach the server. Check the connection and try again.' : answer.data.error ?? 'That did not work. Try again.');
+    say(answer.lost ? 'Could not reach the server. Check the connection and try again.' : answer.data.otherAccount ? someoneElse(as) : answer.data.error ?? 'That did not work. Try again.');
     return null;
+  }
+  // The account a request from this sheet is about: the one signed in on this device. When the device has been signed
+  // out of it since the sheet opened, says so and returns null; nothing is sent.
+  function signedInAs() {
+    const name = app.username();
+    if (!name) say(`This device is signed out of “${app.held()?.username ?? 'your account'}”, so nothing was changed. Close this and sign in again first.`);
+    return name;
+  }
+  // The server says this browser is signed in to another account now. Nothing was changed; the device shows as signed out.
+  function someoneElse(name) {
+    app.signedOut();
+    return `This browser is now signed in to a different account, so nothing was changed. Sign in as “${name}” again first.`;
   }
   // Who the server says this device is signed in as: a username, null for nobody, undefined when it cannot be asked.
   async function whoAmI() {
@@ -198,22 +215,28 @@ export function createAccountTools(app) {
 
   const run = {
     async password() {
+      const me = signedInAs();
+      if (!me) return;
       if (!fields.current.value) return fail('Type your current password.', fields.current);
       if (!newPasswordOk()) return;
-      if (!(await post('/api/account/password', { current: fields.current.value, next: fields.next.value }))) return;
+      if (!(await post('/api/account/password', { current: fields.current.value, next: fields.next.value }, me))) return;
       dialog.close();
       app.keepReminders();          // the server forgot every device's reminders with the old password; this one signs up again
       app.status('Password changed. Your other devices were signed out.');
     },
     async recovery() {
+      const me = signedInAs();
+      if (!me) return;
       if (!fields.current.value) return fail('Type your password.', fields.current);
-      const made = await post('/api/account/recovery', { password: fields.current.value });
+      const made = await post('/api/account/recovery', { password: fields.current.value }, me);
       if (made?.recoveryCode) open('code', { code: made.recoveryCode });
     },
     async everywhere() {
+      const me = signedInAs();
+      if (!me) return;
       const waiting = await app.settle();
       if (waiting) return fail(`${waiting} change${waiting === 1 ? ' has' : 's have'} not reached your account yet. Reconnect, then try again, or they would be lost.`);
-      if (!(await post('/api/account/signout-all'))) return;
+      if (!(await post('/api/account/signout-all', undefined, me))) return;
       await app.leave();
       aside.drop();                 // the server answered as this account just now, so no earlier deletion went through
       dialog.close();
@@ -221,13 +244,19 @@ export function createAccountTools(app) {
       backToAccount();
     },
     async delete() {
+      const me = signedInAs();
+      if (!me) return;
       let keep;
       try { keep = keepable(); } catch { return fail(TOO_MANY_LISTS); }
       // Set the lists aside before anything is sent: whatever happens to the answer, they are on the device.
       const unanswered = !!aside.read();
-      if (!aside.set(app.username(), keep)) return fail('This browser has no room left to set your lists aside, so nothing was deleted. Download a backup first (Settings, then Backup), then try again.');
-      const answer = await send('/api/account/delete', { password: fields.current.value });
+      if (!aside.set(me, keep)) return fail('This browser has no room left to set your lists aside, so nothing was deleted. Download a backup first (Settings, then Backup), then try again.');
+      const answer = await send('/api/account/delete', { password: fields.current.value }, me);
       if (answer.ok) return void await deleted(keep);
+      if (answer.data?.otherAccount) {                      // refused: nothing was deleted, and nothing on the device changes
+        if (!unanswered) aside.drop();
+        return say(someoneElse(me));
+      }
       // No answer, or "sign in first" after an earlier try got none: the account may be gone all the same. Ask the
       // server who this device is to it now; if nobody, it is.
       if (answer.lost || (unanswered && answer.status === 401)) {

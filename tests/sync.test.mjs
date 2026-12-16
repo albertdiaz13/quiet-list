@@ -1,8 +1,9 @@
 // The client side of store readiness, without a browser: how often an open app asks the server for
-// changes (fake timers), and which lists stay on a device after its account is deleted.
+// changes, and how it tries again when the server cannot take them (fake timers), and which lists stay on a
+// device after its account is deleted.
 import test, { mock } from 'node:test';
 import assert from 'node:assert/strict';
-import { pollDelay, createPoller, createAccountSync, POLL_ACTIVE_MS, POLL_IDLE_MS, ACTIVE_FOR_MS } from '../dist/sync.js';
+import { pollDelay, createPoller, createAccountSync, retryDelay, POLL_ACTIVE_MS, POLL_IDLE_MS, ACTIVE_FOR_MS, RETRY_FIRST_MS, RETRY_MOST_MS } from '../dist/sync.js';
 import { listsToKeep, createAside, APP_VERSION } from '../dist/account.js';
 import { validate, sample, LIMITS } from '../dist/model.js';
 
@@ -221,6 +222,111 @@ test('sync names the account it holds, and a session that turns out to be someon
   await sync.begin('ada');
   for (let i = 0; i < 20 && sync.pending(); i++) await new Promise(resolve => setImmediate(resolve));      // begin() sends without waiting
   assert.deepEqual(sent.slice(before).map(r => [r.path, r.user]), [['/api/state', 'ada'], ['/api/ops', 'ada']]);
+  assert.equal(sync.pending(), 0);
+  sync.stop();
+});
+
+test('retry delay: 2 seconds doubling to a minute, or what the server asks for, within ten minutes', () => {
+  assert.deepEqual([1, 2, 3, 4, 5, 6, 7, 40].map(n => retryDelay(n)), [2000, 4000, 8000, 16000, 32000, 60000, 60000, 60000]);
+  assert.equal(RETRY_FIRST_MS, 2000);
+  assert.equal(RETRY_MOST_MS, 60000);
+  assert.equal(retryDelay(1, '30'), 30000, 'Retry-After in seconds');
+  assert.equal(retryDelay(1, ' 45 '), 45000);
+  assert.equal(retryDelay(6, '5'), 60000, 'never sooner than the backoff');
+  assert.equal(retryDelay(1, '86400'), 600000, 'never longer than ten minutes, whatever a header says');
+  const now = Date.parse('2026-12-16T10:00:00Z');
+  assert.equal(retryDelay(1, 'Wed, 16 Dec 2026 10:03:00 GMT', now), 180000, 'Retry-After as a date');
+  for (const nonsense of [null, undefined, '', 'soon', '1.5', 'Wed, 16 Dec 2026 09:00:00 GMT']) assert.equal(retryDelay(2, nonsense, now), 4000, `Retry-After ${JSON.stringify(nonsense)} is ignored`);
+});
+
+test('changes the server cannot take now are tried again less and less often, never from a hidden tab, and at once when someone asks', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout', 'Date'], now: 1_000_000 });
+  globalThis.window = new EventTarget();
+  globalThis.document = Object.assign(new EventTarget(), { visibilityState: 'visible' });
+  t.after(() => { delete globalThis.window; delete globalThis.document; });
+  const memory = new Map();
+  const storage = { getItem: key => (memory.has(key) ? memory.get(key) : null), setItem: (key, value) => { memory.set(key, String(value)); }, removeItem: key => { memory.delete(key); } };
+  const adaDoc = doc([list('ada-1', 'Ada\'s list')]);
+  const start = Date.now(), sends = [];
+  let answer = { status: 500 };
+  t.mock.method(globalThis, 'fetch', async path => {
+    const reply = (status, body, headers = {}) => new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json', ...headers } });
+    if (path === '/api/state') return reply(200, { version: 2, doc: adaDoc });
+    sends.push((Date.now() - start) / 1000);
+    if (answer === 'offline') throw new TypeError('Failed to fetch');
+    return answer.status === 200 ? reply(200, { version: 3, doc: adaDoc, results: [] }) : reply(answer.status, { error: 'Busy. Try again.' }, answer.retryAfter ? { 'retry-after': answer.retryAfter } : {});
+  });
+  const settle = async () => { for (let i = 0; i < 6; i++) await new Promise(resolve => setImmediate(resolve)); };
+  const pass = async seconds => { for (let i = 0; i < seconds * 4; i++) { t.mock.timers.tick(250); await settle(); } };
+  const at = () => (Date.now() - start) / 1000;
+  const since = moment => sends.filter(second => second >= moment);
+  const sync = createAccountSync({ storage, onChange: () => {}, onStatus: () => {} });
+  assert.equal(await sync.begin('ada'), true);
+  const change = text => sync.record([{ type: 'add_item', listId: 'ada-1', id: crypto.randomUUID(), text }]);
+
+  for (const status of [500, 503, 409, 429, 408]) {
+    sends.length = 0;
+    answer = { status };
+    const from = at();
+    change(`Waiting through a ${status}`);
+    await pass(3);
+    assert.deepEqual(since(from).map(s => s - from), [0.25, 2.25], `${status}: sent at once, then once more 2 seconds later; not a request every 50 ms`);
+    await pass(185);
+    assert.deepEqual(since(from).map(s => s - from), [0.25, 2.25, 6.25, 14.25, 30.25, 62.25, 122.25, 182.25], `${status}: each wait twice the last, up to a minute`);
+    // hidden: nothing at all, however long
+    document.visibilityState = 'hidden'; document.dispatchEvent(new Event('visibilitychange'));
+    const hidden = at();
+    await pass(600);
+    assert.deepEqual(since(hidden), [], `${status}: a hidden tab asks nothing`);
+    // back on screen: one try at once, and the app flickering in and out adds nothing while the server's pause lasts
+    document.visibilityState = 'visible'; document.dispatchEvent(new Event('visibilitychange'));
+    await settle();
+    const back = at();
+    assert.deepEqual(since(hidden), [back], `${status}: shown again, it tries once straight away`);
+    for (let i = 0; i < 50; i++) { document.dispatchEvent(new Event('visibilitychange')); window.dispatchEvent(new Event('focus')); window.dispatchEvent(new Event('online')); }
+    await pass(30);
+    assert.deepEqual(since(hidden), [back], `${status}: fifty wake-ups in the pause send nothing more`);
+    // the server is well again: the next try gets through, and the queue is empty
+    answer = { status: 200 };
+    await pass(31);
+    assert.deepEqual(since(hidden), [back, back + 60], `${status}: the next try comes a minute later and gets through`);
+    assert.equal(sync.pending(), 0);
+  }
+
+  // the server says how long to wait
+  sends.length = 0;
+  answer = { status: 503, retryAfter: '120' };
+  let from = at();
+  change('Waiting as asked');
+  await pass(200);
+  answer = { status: 200 };
+  await pass(150);
+  assert.deepEqual(since(from).map(s => s - from), [0.25, 120.25, 240.25], 'Retry-After is honoured');
+  assert.equal(sync.pending(), 0);
+
+  // after a good answer the waits start small again; someone signing out sends at once, pause or not
+  sends.length = 0;
+  answer = { status: 429 };
+  from = at();
+  change('Waiting, then sent on purpose');
+  await pass(7);
+  assert.deepEqual(since(from).map(s => s - from), [0.25, 2.25, 6.25]);
+  answer = { status: 200 };
+  await sync.flush();
+  assert.equal(sends.length, 4, 'a request made on purpose does not wait out the pause');
+  assert.equal(sync.pending(), 0);
+
+  // no answer at all (offline): backs off too, and coming back online sends at once
+  sends.length = 0;
+  answer = 'offline';
+  from = at();
+  change('Typed offline');
+  await pass(7);
+  assert.deepEqual(since(from).map(s => s - from), [0.25, 2.25, 6.25]);
+  answer = { status: 200 };
+  window.dispatchEvent(new Event('online'));
+  await settle();
+  assert.equal(sends.length, 4, 'back online: sent straight away, without waiting for the next try');
   assert.equal(sync.pending(), 0);
   sync.stop();
 });

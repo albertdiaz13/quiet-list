@@ -2299,10 +2299,13 @@ function renderAccount() {
   renderSyncLine();
   loadConnections();
 }
+// Requests about the signed-in account name it, as sync does. When this browser's session has become someone else's
+// (signed in from another tab, or on an assistant's consent page), the server refuses instead of acting on their account.
+function asHeld() { return account ? { 'x-quiet-user': account.username } : {}; }
 async function loadConnections() {
   const box = $('connections');
   try {
-    const result = await api('GET', '/api/connections');
+    const result = await api('GET', '/api/connections', undefined, asHeld());
     if (!result.ok) return;
     const items = result.data.connections.map(connection => {
       const li = el('li');
@@ -2311,8 +2314,8 @@ async function loadConnections() {
       const remove = el('button', 'quiet-btn', 'Disconnect'); remove.type = 'button';
       remove.setAttribute('aria-label', `Disconnect ${connection.name}`);
       remove.addEventListener('click', async () => {
-        await api('DELETE', '/api/connections/' + encodeURIComponent(connection.id));
-        settingsStatus(`${connection.name} was disconnected.`);
+        const result = await api('DELETE', '/api/connections/' + encodeURIComponent(connection.id), undefined, asHeld()).catch(() => null);
+        settingsStatus(result?.ok ? `${connection.name} was disconnected.` : result?.data?.error ?? 'Could not reach the server. Check the connection and try again.');
         loadConnections();
       });
       li.append(label, remove);
@@ -2385,6 +2388,7 @@ const accountTools = createAccountTools({
   username: () => (account && !sync.isSignedOut() ? account.username : null),
   // The account whose lists this device holds, signed in or not.
   held: () => (account ? { username: account.username, signedOut: sync.isSignedOut() } : null),
+  signedOut: () => sync.markSignedOut(),          // the server said this browser's session is someone else's now
   pending: () => sync.pending(),
   openSheet,
   status: settingsStatus,
@@ -2453,7 +2457,7 @@ $('logout').addEventListener('click', async () => {
   // This device stops getting the account's reminders.
   try {
     const subscription = pushReady() ? await navigator.serviceWorker.ready.then(r => r.pushManager.getSubscription()) : null;
-    if (subscription) { await api('POST', '/api/push/unsubscribe', { endpoint: subscription.endpoint }); await subscription.unsubscribe(); }
+    if (subscription) { await api('POST', '/api/push/unsubscribe', { endpoint: subscription.endpoint }, asHeld()); await subscription.unsubscribe(); }
   } catch { /* best effort: the server also drops devices the push service reports gone */ }
   prefs.pushOn = false; savePrefs();
   const keep = await accountTools.heldBack();    // normally nothing; the lists, if a deletion of this account may have gone through unanswered
@@ -2743,7 +2747,7 @@ async function ensureReminders({ quiet = true } = {}) {
     const wanted = unb64url(key.data.key);
     if (subscription && subscription.options?.applicationServerKey && b64url(subscription.options.applicationServerKey) !== key.data.key) { await subscription.unsubscribe(); subscription = null; }
     subscription ??= await registration.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: wanted });
-    const saved = await api('POST', '/api/push/subscribe', subscription.toJSON());
+    const saved = await api('POST', '/api/push/subscribe', subscription.toJSON(), asHeld());
     if (!saved.ok) throw new Error(saved.data?.error || 'Could not turn reminders on.');
     prefs.pushOn = true; savePrefs(); renderReminders();
     return true;
@@ -2762,7 +2766,7 @@ function renderReminders() {
 }
 $('reminders-on').addEventListener('click', () => ensureReminders({ quiet: false }));
 $('reminders-test').addEventListener('click', async () => {
-  const sent = await api('POST', '/api/push/test').catch(() => null);
+  const sent = await api('POST', '/api/push/test', undefined, asHeld()).catch(() => null);
   settingsStatus(sent?.ok ? `Test sent to ${sent.data.sent} device${sent.data.sent === 1 ? '' : 's'}. It should arrive in a few seconds.` : sent?.data?.error || 'Could not send a test.');
 });
 // A tapped notification opens the task it was about.
@@ -3590,7 +3594,7 @@ $('share-invite').addEventListener('click', async () => {
   status.textContent = 'Making an invitation…';
   try {
     await sync.flush();                                        // a list made a moment ago must reach the account first
-    const result = await api('POST', '/api/shares', { listId: list.id });
+    const result = await api('POST', '/api/shares', { listId: list.id }, asHeld());
     if (!result.ok) { status.textContent = result.data?.error ?? 'That did not work. Try again.'; return; }
     shareLink = { listId: list.id, url: `${location.origin}${location.pathname}#join-${result.data.code}` };
     status.textContent = `Send this link to one person. It works once and lasts ${result.data.days} days. It is shown only now.`;
@@ -3613,7 +3617,7 @@ $('share-end').addEventListener('click', async () => {
   }
   try {
     await sync.flush();
-    const result = await api('DELETE', '/api/shares/' + encodeURIComponent(list.id));
+    const result = await api('DELETE', '/api/shares/' + encodeURIComponent(list.id), undefined, asHeld());
     if (!result.ok) { $('share-status').textContent = result.data?.error ?? 'That did not work. Try again.'; return; }
     shareLink = null;
     await sync.pull();
@@ -3679,7 +3683,7 @@ $('join-form').addEventListener('submit', async event => {
       if (!(await enterAccount(result.data.user.username, { offerMove: false }))) { error.textContent = 'Signed in, but your lists could not be loaded. Check the connection and try again.'; return; }
     }
     if (!listId) {
-      const result = await api('POST', '/api/shares/accept', { code: joinCode });
+      const result = await api('POST', '/api/shares/accept', { code: joinCode }, asHeld());
       if (!result.ok) { error.textContent = result.data?.error ?? 'That did not work. Try again.'; renderJoin(); return; }
       listId = result.data.listId;
       await sync.pull();

@@ -62,24 +62,33 @@ export const rubberBand = (over, room, give = 0.55) => (over * room * give) / (r
 // text is already the new value (screen readers and tests read it at once); what moves is two painted
 // stand-ins (its ::before and ::after, fed from data-was and data-now) while the real digits are unpainted.
 const rolling = new WeakMap();   // node -> the two animations of a roll in progress
+// Rolls start together once the code that changed the numbers has finished: starting an animation on a
+// pseudo-element makes the engine work out the page's styles, and doing that halfway through a render
+// (between its writes and its measuring) would make it do the work twice.
+const rollQueue = [];
+const startRolls = () => { for (const start of rollQueue.splice(0)) start(); };
 export function rollText(node, from, to, { delay = 0 } = {}) {
   if (stillMotion.matches || from === to || !node?.isConnected) return;
   for (const running of rolling.get(node) ?? []) running.cancel();
   node.dataset.was = from; node.dataset.now = to;
   node.classList.add('rolling');
-  const timing = { duration: MOTION.quick + 20, delay, easing: MOTION.out, fill: 'both' };
-  let pair = [];
-  try {
-    pair = [node.animate([{ opacity: 1, transform: 'none' }, { opacity: 0, transform: 'translateY(-70%)' }], { ...timing, pseudoElement: '::before' }),
-      node.animate([{ opacity: 0, transform: 'translateY(70%)' }, { opacity: 1, transform: 'none' }], { ...timing, pseudoElement: '::after' })];
-  } catch { /* an engine that cannot animate a pseudo-element simply shows the new number */ }
+  const pair = [];
   rolling.set(node, pair);
   const rest = () => {
     if (rolling.get(node) !== pair) return;
     for (const move of pair) move.cancel();
     rolling.delete(node); node.classList.remove('rolling'); delete node.dataset.was; delete node.dataset.now;
   };
-  if (pair.length) pair[1].finished.then(rest, () => {}); else rest();
+  if (!rollQueue.length) queueMicrotask(startRolls);
+  rollQueue.push(() => {
+    if (rolling.get(node) !== pair) return;
+    const timing = { duration: MOTION.quick + 20, delay, easing: MOTION.out, fill: 'both' };
+    try {
+      if (node.isConnected) pair.push(node.animate([{ opacity: 1, transform: 'none' }, { opacity: 0, transform: 'translateY(-70%)' }], { ...timing, pseudoElement: '::before' }),
+        node.animate([{ opacity: 0, transform: 'translateY(70%)' }, { opacity: 1, transform: 'none' }], { ...timing, pseudoElement: '::after' }));
+    } catch { /* an engine that cannot animate a pseudo-element simply shows the new number */ }
+    if (pair.length === 2) pair[1].finished.then(rest, () => {}); else rest();
+  });
 }
 // Writes a short line such as "5 open · 2 done" with each number in its own box, so that a number which
 // changes can roll while the words around it stay still. Says whether any number changed.

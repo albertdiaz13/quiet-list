@@ -1647,7 +1647,7 @@ dialog.stage::backdrop { background: var(--bg); animation: scrim-in var(--t-quic
 .segmented:not(:has(input:checked))::before { opacity: 0; }
 /* The room's slow drift rests while it cannot be seen: under an open list (phones) and behind a sheet. */
 @media (max-width: 899.98px) { #app[data-view="list"] #home::before { animation-play-state: paused; } }
-body:has(dialog.sheet[open]) #home::before { animation-play-state: paused; }
+body.sheet-up #home::before { animation-play-state: paused; }
 /* A new look dissolves in from the old room's colour (script: swapLook). It lets every touch through. */
 .look-veil { position: fixed; inset: 0; width: auto; height: auto; max-width: none; max-height: none; margin: 0; padding: 0; border: 0; pointer-events: none; }
 /* copies that stand in for a moment: a card closing up (row-copy), a tile or the Today tile leaving (leaving-copy) */
@@ -3662,24 +3662,33 @@ const rubberBand = (over, room, give = 0.55) => (over * room * give) / (room + g
 // text is already the new value (screen readers and tests read it at once); what moves is two painted
 // stand-ins (its ::before and ::after, fed from data-was and data-now) while the real digits are unpainted.
 const rolling = new WeakMap();   // node -> the two animations of a roll in progress
+// Rolls start together once the code that changed the numbers has finished: starting an animation on a
+// pseudo-element makes the engine work out the page's styles, and doing that halfway through a render
+// (between its writes and its measuring) would make it do the work twice.
+const rollQueue = [];
+const startRolls = () => { for (const start of rollQueue.splice(0)) start(); };
 function rollText(node, from, to, { delay = 0 } = {}) {
   if (stillMotion.matches || from === to || !node?.isConnected) return;
   for (const running of rolling.get(node) ?? []) running.cancel();
   node.dataset.was = from; node.dataset.now = to;
   node.classList.add('rolling');
-  const timing = { duration: MOTION.quick + 20, delay, easing: MOTION.out, fill: 'both' };
-  let pair = [];
-  try {
-    pair = [node.animate([{ opacity: 1, transform: 'none' }, { opacity: 0, transform: 'translateY(-70%)' }], { ...timing, pseudoElement: '::before' }),
-      node.animate([{ opacity: 0, transform: 'translateY(70%)' }, { opacity: 1, transform: 'none' }], { ...timing, pseudoElement: '::after' })];
-  } catch { /* an engine that cannot animate a pseudo-element simply shows the new number */ }
+  const pair = [];
   rolling.set(node, pair);
   const rest = () => {
     if (rolling.get(node) !== pair) return;
     for (const move of pair) move.cancel();
     rolling.delete(node); node.classList.remove('rolling'); delete node.dataset.was; delete node.dataset.now;
   };
-  if (pair.length) pair[1].finished.then(rest, () => {}); else rest();
+  if (!rollQueue.length) queueMicrotask(startRolls);
+  rollQueue.push(() => {
+    if (rolling.get(node) !== pair) return;
+    const timing = { duration: MOTION.quick + 20, delay, easing: MOTION.out, fill: 'both' };
+    try {
+      if (node.isConnected) pair.push(node.animate([{ opacity: 1, transform: 'none' }, { opacity: 0, transform: 'translateY(-70%)' }], { ...timing, pseudoElement: '::before' }),
+        node.animate([{ opacity: 0, transform: 'translateY(70%)' }, { opacity: 1, transform: 'none' }], { ...timing, pseudoElement: '::after' }));
+    } catch { /* an engine that cannot animate a pseudo-element simply shows the new number */ }
+    if (pair.length === 2) pair[1].finished.then(rest, () => {}); else rest();
+  });
 }
 // Writes a short line such as "5 open · 2 done" with each number in its own box, so that a number which
 // changes can roll while the words around it stay still. Says whether any number changed.
@@ -4646,7 +4655,9 @@ const titlePlace = ({ name, title, words }) =>
 // Everything the move needs to know about the header, read in one go while nothing is waiting to be laid out.
 const headerRects = () => ({ bar: $('list-bar').getBoundingClientRect(), title: $('title').getBoundingClientRect(), words: textBox($('title')) });
 // Starts (or turns round) the move. `to`: 'list' (tile into header) or 'home' (header into tile).
-function runMorph(to, tileRow) {
+// `place`: a last change to the page (focus, scrolling the tile into view) made once both screens are held
+// still, so that the one layout the move reads also covers it.
+function runMorph(to, tileRow, place = null) {
   const was = morph, opening = to === 'list', title = $('title'), bar = $('list-bar');
   // where things are drawn at this moment, if a move is being turned round
   const now = was && { plate: shownTransform(was.plate), radius: getComputedStyle(was.plate).borderRadius, room: getComputedStyle(was.room).opacity, title: shownTransform(title) };
@@ -4657,6 +4668,7 @@ function runMorph(to, tileRow) {
   listPane.classList.add('morphing');
   listPane.classList.toggle('folding', !opening);
   home.classList.add('under');
+  place?.();
   // Both screens are now held still where they rest (neither is part-way through its own entrance), so both
   // ends of the move can be read in one go: the only layout the move costs.
   const rects = { ...headerRects(), tile: tileRow.querySelector('.tile').getBoundingClientRect(), name: textBox(tileRow.querySelector('.tile-name')) };
@@ -4716,12 +4728,13 @@ function showHome({ focus = true, fold = false } = {}) {
   applyView({ later: folding });
   render({ flip: false });
   const tileRow = listsEl.querySelector(`.tile-row[data-id="${CSS.escape(activeId)}"]`);
-  if (focus && !wide.matches) {
+  const place = () => {
+    if (!focus || wide.matches) return;
     tileRow?.querySelector('.tile-open').focus({ preventScroll: true });
     tileRow?.scrollIntoView({ block: 'nearest' });
-  }
-  if (folding && tileRow) runMorph('home', tileRow);
-  else { morph?.end(); if (wasList && !wide.matches) arriveHome(); }
+  };
+  if (folding && tileRow) runMorph('home', tileRow, place);
+  else { place(); morph?.end(); if (wasList && !wide.matches) arriveHome(); }
   setHash(HOME_HASH);
 }
 // `from`: the tile that was tapped (phones): the list opens out of it.
@@ -4902,7 +4915,7 @@ function toggleStar(taskId) {
   editingId = null;
   render({ focus: 't:' + taskId });
   const card = openEl.querySelector(`.row[data-id="${CSS.escape(taskId)}"] .card`);
-  if (on && card && !calm.matches) { card.classList.remove('starring'); void card.offsetWidth; card.classList.add('starring'); card.addEventListener('animationend', () => card.classList.remove('starring'), { once: true }); }
+  if (on && card && !calm.matches) { if (card.classList.contains('starring')) { card.classList.remove('starring'); void card.offsetWidth; } card.classList.add('starring'); card.addEventListener('animationend', () => card.classList.remove('starring'), { once: true }); }
 }
 const STREAK_MARKS = [3, 7, 14, 30, 50, 100];
 const STREAK_WORDS = ['Three days running. It is becoming a habit.', 'A whole week. Look at you go.', 'Two weeks without a gap.',
@@ -6245,6 +6258,10 @@ function sheetArrive(dialog, from = null) {
   const move = dialog.sheetMove = dialog.animate(frames, timing);
   afterMotion(move, () => { if (dialog.sheetMove === move) dialog.sheetMove = null; });
 }
+// The room's slow drift rests behind a sheet (style.css: body.sheet-up). A class set here rather than a
+// body:has() rule in the stylesheet: with that rule every small change anywhere on the page (a spark, a word
+// read out) made the engine restyle every text and box on the page.
+function restRoom() { document.body.classList.toggle('sheet-up', !!document.querySelector('dialog.sheet[open]')); }
 function openSheet(dialog, { cue = 'sheet' } = {}) {
   if (dialog.open) return;
   syncViewport();
@@ -6256,6 +6273,7 @@ function openSheet(dialog, { cue = 'sheet' } = {}) {
   dialog.style.removeProperty('--dim');
   const nested = !!document.querySelector('dialog.sheet[open]');
   dialog.showModal();
+  restRoom();
   dialog.dataset.openedAt = String(performance.now());
   sheetArrive(dialog, from);
   if (cue && !nested) cueSoft(cue);            // a sheet opened from inside a sheet is silent: the first one already spoke
@@ -6349,6 +6367,7 @@ for (const dialog of document.querySelectorAll('dialog.sheet')) {
     leave?.();
   };
   dialog.addEventListener('cancel', event => { event.preventDefault(); dialog.close(); });          // Escape and the phone's back gesture leave the same way
+  dialog.addEventListener('close', restRoom);
   // Drag the handle or the title bar down to dismiss (phones). Buttons in the bar still work as buttons.
   for (const zone of [grab, dialog.querySelector('.sheet-head')].filter(Boolean)) {
     zone.addEventListener('pointerdown', event => {

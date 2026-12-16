@@ -1976,7 +1976,8 @@ async function renderedContrast(page, selector) {
     return out;
   }, [shown, hidden, targets]);
 }
-const settled = page => page.waitForFunction(() => !document.getAnimations().some(a => a.playState === 'running' && a.effect?.target?.closest?.('#lists')), null, { timeout: 4000 }).catch(() => {});
+// the theme veil is a passing dissolve over the old colour; measure what stays once it is gone
+const settled = page => page.waitForFunction(() => !document.querySelector('.look-veil') && !document.getAnimations().some(a => a.playState === 'running' && a.effect?.target?.closest?.('#lists')), null, { timeout: 4000 }).catch(() => {});
 const setSurface = (page, surface, glass, theme) => page.evaluate(([surface, glass, theme]) => {
   const pick = id => { const n = document.getElementById(id); n.checked = true; n.dispatchEvent(new Event('change', { bubbles: true })); };
   pick('theme-' + theme); pick('surface-' + surface);

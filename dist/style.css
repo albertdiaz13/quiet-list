@@ -1620,7 +1620,7 @@ dialog.stage::backdrop { background: var(--bg); animation: scrim-in var(--t-quic
 .segmented:not(:has(input:checked))::before { opacity: 0; }
 /* The room's slow drift rests while it cannot be seen: under an open list (phones) and behind a sheet. */
 @media (max-width: 899.98px) { #app[data-view="list"] #home::before { animation-play-state: paused; } }
-body:has(dialog.sheet[open]) #home::before { animation-play-state: paused; }
+body.sheet-up #home::before { animation-play-state: paused; }
 /* A new look dissolves in from the old room's colour (script: swapLook). It lets every touch through. */
 .look-veil { position: fixed; inset: 0; width: auto; height: auto; max-width: none; max-height: none; margin: 0; padding: 0; border: 0; pointer-events: none; }
 /* copies that stand in for a moment: a card closing up (row-copy), a tile or the Today tile leaving (leaving-copy) */

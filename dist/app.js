@@ -935,7 +935,9 @@ const titlePlace = ({ name, title, words }) =>
 // Everything the move needs to know about the header, read in one go while nothing is waiting to be laid out.
 const headerRects = () => ({ bar: $('list-bar').getBoundingClientRect(), title: $('title').getBoundingClientRect(), words: textBox($('title')) });
 // Starts (or turns round) the move. `to`: 'list' (tile into header) or 'home' (header into tile).
-function runMorph(to, tileRow) {
+// `place`: a last change to the page (focus, scrolling the tile into view) made once both screens are held
+// still, so that the one layout the move reads also covers it.
+function runMorph(to, tileRow, place = null) {
   const was = morph, opening = to === 'list', title = $('title'), bar = $('list-bar');
   // where things are drawn at this moment, if a move is being turned round
   const now = was && { plate: shownTransform(was.plate), radius: getComputedStyle(was.plate).borderRadius, room: getComputedStyle(was.room).opacity, title: shownTransform(title) };
@@ -946,6 +948,7 @@ function runMorph(to, tileRow) {
   listPane.classList.add('morphing');
   listPane.classList.toggle('folding', !opening);
   home.classList.add('under');
+  place?.();
   // Both screens are now held still where they rest (neither is part-way through its own entrance), so both
   // ends of the move can be read in one go: the only layout the move costs.
   const rects = { ...headerRects(), tile: tileRow.querySelector('.tile').getBoundingClientRect(), name: textBox(tileRow.querySelector('.tile-name')) };
@@ -1005,12 +1008,13 @@ function showHome({ focus = true, fold = false } = {}) {
   applyView({ later: folding });
   render({ flip: false });
   const tileRow = listsEl.querySelector(`.tile-row[data-id="${CSS.escape(activeId)}"]`);
-  if (focus && !wide.matches) {
+  const place = () => {
+    if (!focus || wide.matches) return;
     tileRow?.querySelector('.tile-open').focus({ preventScroll: true });
     tileRow?.scrollIntoView({ block: 'nearest' });
-  }
-  if (folding && tileRow) runMorph('home', tileRow);
-  else { morph?.end(); if (wasList && !wide.matches) arriveHome(); }
+  };
+  if (folding && tileRow) runMorph('home', tileRow, place);
+  else { place(); morph?.end(); if (wasList && !wide.matches) arriveHome(); }
   setHash(HOME_HASH);
 }
 // `from`: the tile that was tapped (phones): the list opens out of it.
@@ -1191,7 +1195,7 @@ function toggleStar(taskId) {
   editingId = null;
   render({ focus: 't:' + taskId });
   const card = openEl.querySelector(`.row[data-id="${CSS.escape(taskId)}"] .card`);
-  if (on && card && !calm.matches) { card.classList.remove('starring'); void card.offsetWidth; card.classList.add('starring'); card.addEventListener('animationend', () => card.classList.remove('starring'), { once: true }); }
+  if (on && card && !calm.matches) { if (card.classList.contains('starring')) { card.classList.remove('starring'); void card.offsetWidth; } card.classList.add('starring'); card.addEventListener('animationend', () => card.classList.remove('starring'), { once: true }); }
 }
 const STREAK_MARKS = [3, 7, 14, 30, 50, 100];
 const STREAK_WORDS = ['Three days running. It is becoming a habit.', 'A whole week. Look at you go.', 'Two weeks without a gap.',
@@ -2534,6 +2538,10 @@ function sheetArrive(dialog, from = null) {
   const move = dialog.sheetMove = dialog.animate(frames, timing);
   afterMotion(move, () => { if (dialog.sheetMove === move) dialog.sheetMove = null; });
 }
+// The room's slow drift rests behind a sheet (style.css: body.sheet-up). A class set here rather than a
+// body:has() rule in the stylesheet: with that rule every small change anywhere on the page (a spark, a word
+// read out) made the engine restyle every text and box on the page.
+function restRoom() { document.body.classList.toggle('sheet-up', !!document.querySelector('dialog.sheet[open]')); }
 function openSheet(dialog, { cue = 'sheet' } = {}) {
   if (dialog.open) return;
   syncViewport();
@@ -2545,6 +2553,7 @@ function openSheet(dialog, { cue = 'sheet' } = {}) {
   dialog.style.removeProperty('--dim');
   const nested = !!document.querySelector('dialog.sheet[open]');
   dialog.showModal();
+  restRoom();
   dialog.dataset.openedAt = String(performance.now());
   sheetArrive(dialog, from);
   if (cue && !nested) cueSoft(cue);            // a sheet opened from inside a sheet is silent: the first one already spoke
@@ -2638,6 +2647,7 @@ for (const dialog of document.querySelectorAll('dialog.sheet')) {
     leave?.();
   };
   dialog.addEventListener('cancel', event => { event.preventDefault(); dialog.close(); });          // Escape and the phone's back gesture leave the same way
+  dialog.addEventListener('close', restRoom);
   // Drag the handle or the title bar down to dismiss (phones). Buttons in the bar still work as buttons.
   for (const zone of [grab, dialog.querySelector('.sheet-head')].filter(Boolean)) {
     zone.addEventListener('pointerdown', event => {

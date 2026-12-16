@@ -124,7 +124,10 @@ neighbours; a repeating task ticks, holds and clears while its date rolls on. Sh
 little when pulled up, dim less as they come down, leave at the speed they were thrown, glide up with the keyboard and to a new
 height; the toast and banners arrive and leave, and a second toast changes its words in place. A new theme dissolves in from the
 old room's colour, the segmented controls slide one thumb, and a small dot beside the name shows sync waiting (only after 600ms)
-or offline. Nothing waits on an animation, and every move can be turned round part-way. With Reduce Motion on, nothing slides,
+or offline. Nothing waits on an animation, and every move can be turned round part-way. A tap restyles only what it touched:
+keep page-wide `:has()` rules (such as `body:has(...)`) out of the stylesheet, because with one in place every small change
+anywhere (a spark, a word read out) restyled every text and box on the page and tripled the time a tick took on a slow phone;
+rolling numbers start once a redraw has measured, for the same reason. With Reduce Motion on, nothing slides,
 scales or sweeps: screens swap at once, sheets and changes use short fades, a finished task shows its tick in place before it
 fades, and celebrations are described instead of animated.
 

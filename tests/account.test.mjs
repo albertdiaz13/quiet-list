@@ -796,6 +796,25 @@ test('one IPv6 network counts as one address for every limit; an IPv4 address st
   assert.equal((await guess(31)).status, 429);
   db.close();
 });
+test('sync that names its account is refused, and changes nothing, when the browser\'s session belongs to someone else', async () => {
+  const ada = await account('named-ada'), ben = await account('named-ben');
+  const adaList = (await view(ada)).lists[0].id, benBefore = await ben.json('GET', '/api/state');
+  // ben's session, asked for ada's lists (the app holds ada's; ben signed in by another door in the same browser)
+  const look = await ben.json('GET', '/api/state', undefined, { 'x-quiet-user': 'named-ada' });
+  assert.equal(look.status, 401);
+  assert.deepEqual(look.body, { error: 'This browser is signed in to a different account.', otherAccount: true }, 'no lists in the answer, and the app can tell this from an ended session');
+  const sent = await ben.json('POST', '/api/ops', { ops: [op({ type: 'add_item', listId: adaList, id: randomUUID(), text: 'Meant for ada' }), op({ type: 'add_list', id: randomUUID(), name: 'Also meant for ada', color: 'teal' })] }, { 'x-quiet-user': 'named-ada' });
+  assert.equal(sent.status, 401);
+  assert.equal(sent.body.otherAccount, true);
+  assert.deepEqual(await ben.json('GET', '/api/state'), benBefore, 'ben\'s account is exactly as it was');
+  // the account the session belongs to, named or not (older apps name nobody), is served as before
+  assert.equal((await ben.json('GET', '/api/state', undefined, { 'x-quiet-user': 'named-ben' })).status, 200);
+  assert.deepEqual((await ada.json('POST', '/api/ops', { ops: [op({ type: 'add_item', listId: adaList, id: randomUUID(), text: 'Hers' })] }, { 'x-quiet-user': 'named-ada' })).body.results.map(r => r.ok), [true]);
+  // no session at all is still the plain "sign in first", so the app reads it as signed out
+  const none = await new Browser().json('GET', '/api/state', undefined, { 'x-quiet-user': 'named-ada' });
+  assert.deepEqual([none.status, none.body], [401, { error: 'Sign in first.' }]);
+});
+
 // The tables exactly as the deployed database has them today (migrations 0001 to 0003), frozen here on purpose.
 const DEPLOYED_SCHEMA = `
 CREATE TABLE IF NOT EXISTS users (id TEXT PRIMARY KEY, username TEXT UNIQUE NOT NULL, pw_hash TEXT NOT NULL, pw_salt TEXT NOT NULL, pw_iter INTEGER NOT NULL, created INTEGER NOT NULL);

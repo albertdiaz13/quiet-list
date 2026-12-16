@@ -40,7 +40,8 @@ let state = loaded.state;
 // Account mode: lists come from the server (with an on-device copy). Local mode: this browser only.
 let account = null;            // { username } while signed in
 let server = null;             // { signupOpen, signup, mcpUrl } once a server has answered
-const sync = createAccountSync({ storage, onChange: adoptRemote, onStatus: syncStatus, onSignedOut: () => accountTools.sessionSeen(null) });
+// A refused session settles a deletion sent from here that was never answered; someone else's session says nothing about it.
+const sync = createAccountSync({ storage, onChange: adoptRemote, onStatus: syncStatus, onSignedOut: ({ otherAccount }) => { if (!otherAccount) accountTools.sessionSeen(null); } });
 const resumed = sync.resume();
 if (resumed) { account = { username: resumed }; state = sync.current(); }
 let prefs = {};

@@ -3064,17 +3064,36 @@ const storeSafety = async page => {
   await tablet.waitForSelector('#account-in:not([hidden])');
   assert.equal((await holds(tablet, 'Not for other eyes')).account, true, 'signing in again brings the lists back');
   // a session that belongs to someone else (signed in by another door in the same browser) never replaces the lists
-  // this device holds: it shows as signed out, and what happens to them stays the person's choice
+  // this device holds: it shows as signed out, and what happens to them stays the person's choice. That other account
+  // is busier (a higher version), and an edit made here is still waiting to be sent: neither may cross over.
   await closeSettings(tablet);
+  await tablet.route('**/api/ops', route => (route.request().headers()['x-quiet-user'] ? route.abort('connectionreset') : route.continue()));     // the app's own edits wait
+  await tablet.evaluate(() => { location.hash = 'list-' + JSON.parse(localStorage.getItem('quiet-list-account')).base.lists[0].id; }); await tablet.waitForTimeout(400);
+  await addThought(tablet, 'Waiting for safety-lent');
+  await tablet.evaluate(() => document.activeElement.blur());
   assert.equal(await tablet.evaluate(async body => (await fetch('/api/login', { method: 'POST', headers: { 'content-type': 'application/json', 'x-quiet': '1' }, body })).status, JSON.stringify({ username: 'safety-other', password })), 200);
-  await tablet.reload(); await tablet.waitForSelector('#open .row');
+  assert.equal(await tablet.evaluate(async () => {
+    const { doc } = await (await fetch('/api/state')).json();
+    const ops = Array.from({ length: 12 }, (_, i) => ({ opId: crypto.randomUUID(), op: { type: 'add_item', listId: doc.lists[0].id, id: crypto.randomUUID(), text: `Someone else's task ${i}` } }));
+    return (await fetch('/api/ops', { method: 'POST', headers: { 'content-type': 'application/json', 'x-quiet': '1' }, body: JSON.stringify({ ops }) })).status;
+  }), 200);
+  await tablet.unroute('**/api/ops');
+  await tablet.reload(); await tablet.waitForSelector('#open .row', { state: 'attached' });
   await waitFor(async () => /Signed out/.test(await tablet.textContent('#sync-line')), 'someone else\'s session is not taken for this account\'s');
-  assert.equal((await holds(tablet, 'Not for other eyes')).account, true, 'the lists it held are still on it');
+  await tablet.waitForTimeout(800);
+  const held = await tablet.evaluate(() => { const cache = JSON.parse(localStorage.getItem('quiet-list-account')); return { username: cache.username, text: JSON.stringify(cache.base), queue: cache.queue.map(entry => entry.op.text) }; });
+  assert.equal(held.username, 'safety-lent');
+  assert.ok(held.text.includes('Not for other eyes') && !held.text.includes('Someone else'), 'the lists it held are still on it, and are still its own');
+  assert.deepEqual(held.queue, ['Waiting for safety-lent'], 'the waiting edit is still waiting, for its own account');
+  assert.equal(await tablet.evaluate(() => document.body.innerText.includes('Someone else')), false, 'the other account\'s tasks are not shown as this one\'s');
+  const otherDoc = (await e2e.db.get("SELECT json FROM docs WHERE user_id = (SELECT id FROM users WHERE username = 'safety-other')")).json;
+  assert.equal(otherDoc.includes('Waiting for safety-lent'), false, 'and nothing typed here reached the other account');
   await toAccount(tablet);
   assert.match(await tablet.textContent('#login-intro'), /signed out of “safety-lent”/);
   await tablet.fill('#login-password', password); await tablet.click('#login-submit');
   await tablet.waitForSelector('#account-in:not([hidden])');
   assert.match(await tablet.textContent('#account-name'), /^safety-lent$/);
+  await waitFor(async () => (await e2e.db.get("SELECT json FROM docs WHERE user_id = (SELECT id FROM users WHERE username = 'safety-lent')")).json.includes('Waiting for safety-lent'), 'signed in again, the waiting edit reaches its own account');
 
   // --- a deletion sent just as the connection goes, with no way to ask the server afterwards ---
   await tablet.evaluate(() => document.getElementById('account').scrollIntoView({ block: 'start' }));

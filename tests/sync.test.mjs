@@ -2,7 +2,7 @@
 // changes (fake timers), and which lists stay on a device after its account is deleted.
 import test, { mock } from 'node:test';
 import assert from 'node:assert/strict';
-import { pollDelay, createPoller, POLL_ACTIVE_MS, POLL_IDLE_MS, ACTIVE_FOR_MS } from '../dist/sync.js';
+import { pollDelay, createPoller, createAccountSync, POLL_ACTIVE_MS, POLL_IDLE_MS, ACTIVE_FOR_MS } from '../dist/sync.js';
 import { listsToKeep, createAside, APP_VERSION } from '../dist/account.js';
 import { validate, sample, LIMITS } from '../dist/model.js';
 
@@ -176,6 +176,53 @@ test('lists set aside before a deletion are kept until the server\'s word settle
   memory.set('quiet-list-kept', '{not json');
   assert.equal(aside.read(), null);
   assert.equal(aside.verdict(null), 'none');
+});
+
+test('sync names the account it holds, and a session that turns out to be someone else\'s never replaces its lists or takes its edits', async t => {
+  // the smallest browser: a window and a document to listen on, storage, and a server that answers as `serverAs`
+  t.mock.method(globalThis, 'setTimeout', () => 0);
+  t.mock.method(globalThis, 'clearTimeout', () => {});
+  globalThis.window = new EventTarget();
+  globalThis.document = Object.assign(new EventTarget(), { visibilityState: 'visible' });
+  t.after(() => { delete globalThis.window; delete globalThis.document; });
+  const memory = new Map();
+  const storage = { getItem: key => (memory.has(key) ? memory.get(key) : null), setItem: (key, value) => { memory.set(key, String(value)); }, removeItem: key => { memory.delete(key); } };
+  const adaDoc = doc([list('ada-1', 'Ada\'s list', [['t-1', 'Hers']])]), benDoc = doc([list('ben-1', 'Ben\'s list', [['t-9', 'His']])]);
+  const sent = [];
+  let serverAs = 'ada';
+  t.mock.method(globalThis, 'fetch', async (path, init) => {
+    sent.push({ path, method: init.method, user: init.headers['x-quiet-user'] });
+    const answer = (status, body) => new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } });
+    if (init.headers['x-quiet-user'] !== serverAs) return answer(401, { error: 'This browser is signed in to a different account.', otherAccount: true });
+    if (path === '/api/state') return answer(200, { version: serverAs === 'ada' ? 2 : 40, doc: serverAs === 'ada' ? adaDoc : benDoc });
+    return answer(200, { version: 3, doc: adaDoc, results: [] });
+  });
+  const refusals = [];
+  const sync = createAccountSync({ storage, onChange: () => {}, onStatus: () => {}, onSignedOut: why => refusals.push(why) });
+  assert.equal(await sync.begin('ada'), true);
+  assert.deepEqual(sent.map(r => [r.path, r.user]), [['/api/state', 'ada']], 'every sync request says whose lists it is about');
+  assert.deepEqual(sync.current(), adaDoc);
+  // ben signs in by another door in this browser; ada's edit waits to be sent
+  serverAs = 'ben';
+  sync.record([{ type: 'add_item', listId: 'ada-1', id: 't-2', text: 'Typed for ada' }]);
+  await sync.flush();
+  assert.deepEqual(sent.at(-1), { path: '/api/ops', method: 'POST', user: 'ada' });
+  assert.deepEqual(refusals, [{ otherAccount: true }], 'the app is told it is someone else\'s session, not that the account ended');
+  assert.equal(sync.isSignedOut(), true);
+  assert.equal(sync.pending(), 1, 'ada\'s edit still waits, for ada');
+  const before = sent.length;
+  await sync.pull(); await sync.flush();
+  assert.equal(sent.length, before, 'nothing more is asked or sent while signed out');
+  const cached = JSON.parse(memory.get('quiet-list-account'));
+  assert.equal(cached.username, 'ada');
+  assert.ok(JSON.stringify(cached).includes('Hers') && !JSON.stringify(cached).includes('His'), 'the copy on the device is still ada\'s lists, never ben\'s under her name');
+  // ada signs in again: her edit goes to her own account
+  serverAs = 'ada';
+  await sync.begin('ada');
+  for (let i = 0; i < 20 && sync.pending(); i++) await new Promise(resolve => setImmediate(resolve));      // begin() sends without waiting
+  assert.deepEqual(sent.slice(before).map(r => [r.path, r.user]), [['/api/state', 'ada'], ['/api/ops', 'ada']]);
+  assert.equal(sync.pending(), 0);
+  sync.stop();
 });
 
 test('the app has one version constant', () => {

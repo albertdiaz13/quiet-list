@@ -322,6 +322,12 @@ ul{margin:6px 0 0;padding-left:20px}code{word-break:break-all}.check{display:fle
   async function requireSession(request, secure) {
     const user = await sessionOf(request, secure);
     if (!user) throw new HttpError(401, 'Sign in first.');
+    // The app's sync names the account whose lists it holds. When this browser's session belongs to someone else
+    // (signed in by another door, such as an assistant's consent page), that account's lists are neither sent
+    // back as the held account's nor changed by its waiting edits: as far as the held account goes, this device
+    // is signed out.
+    const meant = request.headers.get('x-quiet-user');
+    if (meant != null && meant !== user.username) throw new HttpError(401, 'This browser is signed in to a different account.', { fields: { otherAccount: true } });
     return user;
   }
   // Checks a username and password. Throws 429 after repeated failures; returns null when wrong.
@@ -1378,7 +1384,7 @@ ${wantsWrite ? '<label class="check"><input type="checkbox" name="allow_write" v
       if (error instanceof HttpError && error.status === 302) response = redirect(error.extra.location);
       else if (error instanceof HttpError && path.startsWith('/oauth/') && path !== '/oauth/token' && path !== '/oauth/register') {
         response = page('Not connected', `<h1>Not connected</h1><p class="err">${escapeHtml(error.message)}</p>`, { status: error.status });
-      } else if (error instanceof HttpError) response = json({ error: error.message }, error.status);
+      } else if (error instanceof HttpError) response = json({ error: error.message, ...error.extra.fields }, error.status);
       else {
         console.error('server error:', error?.constructor?.name);     // never log request or list contents
         response = json({ error: 'Something went wrong on the server.' }, 500);

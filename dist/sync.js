@@ -66,7 +66,8 @@ export async function api(method, path, body, headers = {}) {
   return { status: response.status, ok: response.ok, data };
 }
 
-// `onSignedOut` is called when the server itself refuses this device's session (a 401 to one of its own requests).
+// `onSignedOut` is called when the server itself refuses this device's session (a 401 to one of its own requests),
+// with `{ otherAccount: true }` when the browser's session turned out to be a different account's.
 export function createAccountSync({ storage, onChange, onStatus, onSignedOut = () => {} }) {
   let username = null, base = null, version = 0, queue = [];
   let held = false, sending = false, online = true, signedOut = false, retry = 0;
@@ -76,7 +77,10 @@ export function createAccountSync({ storage, onChange, onStatus, onSignedOut = (
   // Whether the last request got through. The polling rhythm depends on it, so it is told when this flips.
   const reached = ok => { if (online !== ok) { online = ok; poller.refresh(); } };
   const active = () => !!username && !!base;
-  const refused = () => { signedOut = true; onSignedOut(); };
+  const refused = data => { signedOut = true; onSignedOut({ otherAccount: data?.otherAccount === true }); };
+  // Every sync request says whose lists it is about, so a session that belongs to someone else is refused
+  // instead of answered with (or changed by) the wrong account's lists.
+  const whose = () => ({ 'x-quiet-user': username });
 
   function current() {
     const doc = structuredClone(base);
@@ -87,9 +91,9 @@ export function createAccountSync({ storage, onChange, onStatus, onSignedOut = (
   async function pull() {
     if (!username || sending || signedOut) return;
     try {
-      const result = await api('GET', '/api/state', undefined, base ? { 'if-none-match': `"${version}"` } : {});
+      const result = await api('GET', '/api/state', undefined, { ...whose(), ...(base ? { 'if-none-match': `"${version}"` } : {}) });
       reached(true);
-      if (result.status === 401) refused();
+      if (result.status === 401) refused(result.data);
       else if (result.status === 200 && result.data?.doc && !sending && result.data.version >= version) {   // never step back to an older copy
         base = result.data.doc; version = result.data.version;
         persist(); onChange();
@@ -105,9 +109,9 @@ export function createAccountSync({ storage, onChange, onStatus, onSignedOut = (
     const batch = queue.slice(0, 100);
     const sent = new Set(batch.map(entry => entry.opId));
     try {
-      const result = await api('POST', '/api/ops', { ops: batch });
+      const result = await api('POST', '/api/ops', { ops: batch }, whose());
       reached(true);
-      if (result.status === 401) refused();
+      if (result.status === 401) refused(result.data);
       else if (result.ok && result.data?.doc) {
         queue = queue.filter(entry => !sent.has(entry.opId));
         base = result.data.doc; version = result.data.version;

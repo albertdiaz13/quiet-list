@@ -340,9 +340,16 @@ const reducedMotion = async page => {
   await page.click('#open .row:nth-child(1) .check');
   await page.waitForTimeout(60);
   assert.equal((await openTexts(page)).length, 4, 'completes at once');
-  const moving = () => page.evaluate(() => document.getAnimations().filter(a => a.playState === 'running' && (a.transitionProperty ? /transform|translate|scale|rotate|clip/.test(a.transitionProperty) : a.animationName !== 'fade-in')).length);
+  // A fade is opacity only, however it was started: a transition, a named animation, or one made in script.
+  const moving = () => page.evaluate(() => document.getAnimations().filter(a => a.playState === 'running' && (a.transitionProperty ? /transform|translate|scale|rotate|clip/.test(a.transitionProperty)
+    : a.animationName ? a.animationName !== 'fade-in' : a.effect.getKeyframes().some(frame => Object.keys(frame).some(key => /transform|translate|scale|rotate|clipPath/.test(key))))).length);
   assert.equal(await moving(), 0, 'nothing moves (short fades are allowed)');
-  assert.equal(await page.locator('.row-ghost, .spark').count(), 0, 'no leaving copies or sparks');
+  assert.equal(await page.locator('.spark').count(), 0, 'no sparks');
+  // The tick is still seen: the finished task stays where it was for a beat, ticked and struck through, then fades. It never travels.
+  assert.deepEqual(await page.evaluate(() => { const copy = document.querySelector('.row-ghost'); return copy && [getComputedStyle(copy.querySelector('.card')).transform, copy.querySelector('.check input').checked, copy.classList.contains('completing')]; }),
+    ['none', true, true], 'the finished task is shown ticked, in place');
+  await page.waitForTimeout(400);
+  assert.equal(await page.locator('.row-ghost').count(), 0, 'and is gone a moment later');
   const row = await center(page, '#open .row:nth-child(1) .text');
   await page.mouse.move(row.x, row.y); await page.mouse.down(); await page.mouse.move(row.x + 80, row.y, { steps: 4 }); await page.mouse.move(row.x + 200, row.y, { steps: 4 }); await page.mouse.up();
   await page.waitForTimeout(80);

@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; font-src 'self'; img-src 'self' data:; connect-src 'self'; manifest-src 'self'; worker-src 'self'; base-uri 'none'; form-action 'none'">
-<meta name="color-scheme" content="dark light">
+<meta name="color-scheme" content="dark">
 <title>Quiet List</title>
 <meta name="theme-color" content="#120a24">
 <meta name="mobile-web-app-capable" content="yes">
@@ -14,7 +14,14 @@
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="icon" href="icons/icon.svg" type="image/svg+xml">
 <link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
+<script src="boot.js"></script>
 <link rel="stylesheet" href="style.css">
+<link rel="preload" href="fonts/bricolage-grotesque-latin.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="modulepreload" href="model.js">
+<link rel="modulepreload" href="store.js">
+<link rel="modulepreload" href="sync.js">
+<link rel="modulepreload" href="sound.js">
+<link rel="modulepreload" href="motion.js">
 </head>
 <body>
 <svg class="sprite" aria-hidden="true" focusable="false">
@@ -54,6 +61,7 @@
   <symbol id="i-sweep" viewBox="0 0 24 24"><g transform="rotate(38 12 12) translate(0 .4)" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round"><path d="M12 1.2v7.4M8.8 9.9h6.4" stroke-width="2.2"/><path d="M10.2 13.1L7.5 20.2M12 13.1v7.3M13.8 13.1l2.7 7.1" stroke-width="3.2"/></g><path d="M19 16l.72 1.68 1.68.72-1.68.72-.72 1.68-.72-1.68-1.68-.72 1.68-.72z" fill="currentColor"/></symbol>
 </svg>
 
+<div id="boot" aria-hidden="true"><svg class="mark"><use href="#i-mark"/></svg></div>
 <div id="app" data-view="list">
   <section id="home" class="pane hue" aria-label="All lists">
     <header class="bar">

@@ -1,6 +1,33 @@
 <title>Quiet List</title>
 <meta name="claude:viewport-fit-sides" content="cover">
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,500..800&display=swap">
+<script>
+// Runs before the first paint, ahead of the stylesheet and the app. It puts the look that was on screen last
+// time straight back on the page (theme, text size, card style, surface, the open list's colour and the room's
+// own colour), so nothing is ever drawn in another one; and it holds the half-built shell back until the app
+// has drawn the real first screen (data-boot, lifted by app.js). The app writes what this reads: rememberLook().
+(function () {
+  var root = document.documentElement, look = null;
+  try { look = JSON.parse(localStorage.getItem('quiet-list-look')); } catch (error) { look = null; }
+  if (look && typeof look === 'object') {
+    var theme = look.auto ? (matchMedia('(prefers-color-scheme: light)').matches ? 'light' : 'jewel') : look.theme;
+    if (theme) root.dataset.theme = theme;
+    if (look.size) root.dataset.size = look.size;
+    if (look.cards) root.dataset.cards = look.cards;
+    if (look.surface) root.dataset.surface = look.surface;
+    if (look.glass != null) root.style.setProperty('--glass', String(look.glass));
+    if (look.tint && look.tint.length === 4) ['--cl', '--cc', '--h', '--h2'].forEach(function (name, i) { root.style.setProperty(name, String(look.tint[i])); });
+    // the room's colour as it was: on the page before the stylesheet has arrived, and on the phone's status bar
+    if (!look.auto && /^#[0-9a-f]{6}$/.test(look.room || '')) {
+      root.style.backgroundColor = look.room;
+      var bar = document.querySelector('meta[name="theme-color"]');
+      if (bar) bar.content = look.room;
+    }
+  }
+  root.setAttribute('data-boot', '');
+  setTimeout(function () { root.removeAttribute('data-boot'); }, 5000);      // whatever goes wrong, the app is never left hidden
+})();
+</script>
 <style>
 /* Layout: one screen, two panes. Phones show one pane at a time, with every action in the top bar,
    right of the title; wide screens show the lists as a sidebar.
@@ -60,7 +87,22 @@
   --ease: cubic-bezier(0.2, 0.8, 0.2, 1);
   --ease-out: cubic-bezier(0.16, 1, 0.3, 1);     /* arrivals: fast start, long soft landing */
   --ease-in: cubic-bezier(0.5, 0, 0.9, 0.4);     /* exits: quicker than arrivals */
-  --spring: cubic-bezier(0.3, 1.3, 0.5, 1);      /* a small overshoot, kept for confirmations only */
+  --spring: cubic-bezier(0.3, 1.3, 0.5, 1);      /* a small overshoot: only the stand-in for the two springs below, where an engine cannot draw them */
+  /* One motion system: everything that moves reads these (script mirrors them in motion.js).
+     Five durations, and what each is for. */
+  --t-press: 110ms;                 /* a finger goes down or comes up; a hover colour */
+  --t-quick: 160ms;                 /* a small state changes (toggle, chip, tick, fade), and every exit of a small thing */
+  --t-move: 260ms;                  /* something already on screen goes from A to B: a glide, a settle, a drop, the toast */
+  --t-enter: 380ms;                 /* a surface arrives: a sheet, a pane, a tile becoming the header */
+  --t-slow: 600ms;                  /* progress that fills (ring, bar). Nothing else */
+  --stagger: 30ms;                  /* between siblings arriving together; at most eight are staggered */
+  --rise: 12px;                     /* how far arriving content travels */
+  --press-s: 0.92; --press-m: 0.96; --press-l: 0.985;      /* pressed: round controls / buttons and chips / cards, rows and tiles */
+  --ease-drawer: cubic-bezier(0.32, 0.72, 0, 1);            /* sheets, panes and the header morph: no overshoot, nothing threw them */
+  /* Two springs. snap: where a finger let go (1.5% over; settles in --t-snap). pop: a confirmation of something
+     done, such as a tick, a star or a chip landing (12.6% over; settles in --t-pop). Nothing else overshoots. */
+  --spring-snap: var(--spring); --spring-pop: var(--spring);
+  --t-snap: 320ms; --t-pop: 460ms;
   /* The phone's status bar / Dynamic Island and home indicator. Everything reads these two. */
   --sat: env(safe-area-inset-top, 0px);
   --sab: env(safe-area-inset-bottom, 0px);
@@ -104,7 +146,12 @@
 }
 :root[data-theme="light"][data-surface="glass"] { --glow-strength: 0.9; }
 :root:is([data-theme="light"], [data-theme="sunset"], [data-theme="blossom"], [data-theme="moonstone"]) { --glint: oklch(1 0 0 / 0.75); }      /* light passing over a pale card is white, never grey */
+@supports (transition-timing-function: linear(0, 1)) { :root {
+  --spring-snap: linear(0, 0.024 3%, 0.104 6.8%, 0.198 10%, 0.534 20.5%, 0.711 27.3%, 0.833 33.5%, 0.92 40.3%, 0.981 48.5%, 1.01 58.5%, 1.015 69.5%, 1);
+  --spring-pop: linear(0, 0.029 2.3%, 0.128 5%, 0.268 7.8%, 0.683 15%, 0.794 17.3%, 0.89 19.5%, 0.969 21.8%, 1.03 24%, 1.075 26.3%, 1.104 28.5%, 1.125 32%, 1.121 36%, 1.018 52%, 0.988 61.3%, 1);
+} }
 @property --lit { syntax: "<number>"; inherits: true; initial-value: 0; }
+@property --dim { syntax: "<number>"; inherits: false; initial-value: 1; }      /* a sheet's dimming under a drag: read by its backdrop only, so the sheet's own contents are not restyled each frame */
 @property --far { syntax: "<number>"; inherits: false; initial-value: 0; }      /* not inherited: see .pane */
 
 /* ----- more themes. Each keeps a hue per list; only the room, surfaces and finish change. ----- */
@@ -193,7 +240,7 @@
   color-scheme: light;
 }
 /* Colours are composed where the hue is known: the root, and anything with its own hue. */
-:root, .hue {
+:root, .hue, :where(#list) {      /* (the list pane wears its list's colour itself, as each tile does) */
   --bg: oklch(var(--bg-lc) var(--room-hue, var(--h)));
   --surface: oklch(var(--surface-lc) var(--room-hue, var(--h)));
   --surface-hi: oklch(var(--surface-hi-lc) var(--room-hue, var(--h)));
@@ -223,14 +270,14 @@
     radial-gradient(90% 46% at 108% 104%, var(--glow-2, oklch(var(--glow-lc) calc(var(--h) + 36) / calc(var(--glow-strength) * 0.5))), transparent 68%),
     var(--bg);
 }
-:root[data-theme="aurora"], :root[data-theme="aurora"] .hue {
+:root[data-theme="aurora"], :root[data-theme="aurora"] .hue, :root[data-theme="aurora"] :where(#list) {
   --room:
     radial-gradient(120% 55% at 0% 0%, oklch(0.55 0.14 165 / 0.36), transparent 62%),
     radial-gradient(110% 50% at 100% 16%, oklch(0.48 0.17 300 / 0.36), transparent 60%),
     radial-gradient(90% 50% at 60% 110%, oklch(0.55 0.12 200 / 0.3), transparent 65%),
     var(--bg);
 }
-:root[data-theme="deepsea"], :root[data-theme="deepsea"] .hue {
+:root[data-theme="deepsea"], :root[data-theme="deepsea"] .hue, :root[data-theme="deepsea"] :where(#list) {
   --room:
     radial-gradient(circle at 17% 47%, oklch(0.86 0.13 190 / 0.45) 1px, oklch(0.8 0.13 190 / 0.13) 3px, transparent 7px),
     radial-gradient(circle at 84% 55%, oklch(0.82 0.12 200 / 0.22) 2px, transparent 9px),
@@ -247,7 +294,7 @@
     radial-gradient(80% 40% at 104% 58%, oklch(0.4 0.18 292 / 0.26), transparent 66%),
     var(--bg);
 }
-:root[data-theme="blossom"], :root[data-theme="blossom"] .hue {
+:root[data-theme="blossom"], :root[data-theme="blossom"] .hue, :root[data-theme="blossom"] :where(#list) {
   --room:
     radial-gradient(circle 9px at 85% 19%, oklch(0.84 0.11 2 / 0.5) 62%, transparent),                      /* a few petals near the eye */
     radial-gradient(circle 6px at 69% 8%, oklch(0.86 0.1 356 / 0.46) 60%, transparent),
@@ -262,7 +309,7 @@
     radial-gradient(circle 30px at 24% 80%, oklch(0.88 0.09 348 / 0.42) 56%, transparent),
     linear-gradient(174deg, oklch(0.988 0.012 75), oklch(0.978 0.017 24) 46%, oklch(0.955 0.034 2));
 }
-:root[data-theme="moonstone"], :root[data-theme="moonstone"] .hue {
+:root[data-theme="moonstone"], :root[data-theme="moonstone"] .hue, :root[data-theme="moonstone"] :where(#list) {
   --room:
     linear-gradient(118deg, transparent 30%, oklch(0.995 0.008 232 / 0.9) 46%, transparent 61%),            /* the band of light that floats across the stone */
     radial-gradient(82% 38% at 14% 2%, oklch(0.85 0.1 240 / 0.85), transparent 72%),
@@ -271,10 +318,10 @@
     radial-gradient(96% 40% at 78% 108%, oklch(0.88 0.08 192 / 0.8), transparent 70%),
     linear-gradient(165deg, oklch(0.925 0.016 262), oklch(0.9 0.022 288));
 }
-:root[data-theme="gilt"], :root[data-theme="gilt"] .hue {
+:root[data-theme="gilt"], :root[data-theme="gilt"] .hue, :root[data-theme="gilt"] :where(#list) {
   --room: radial-gradient(90% 150px at 50% 0%, oklch(0.8 0.01 90 / 0.13), transparent), var(--bg);
 }
-:root[data-theme="sunset"], :root[data-theme="sunset"] .hue {
+:root[data-theme="sunset"], :root[data-theme="sunset"] .hue, :root[data-theme="sunset"] :where(#list) {
   --room:
     radial-gradient(110% 50% at 10% -6%, oklch(var(--glow-lc) var(--h) / var(--glow-strength)), transparent 60%),
     linear-gradient(172deg, oklch(0.955 0.045 75), oklch(0.91 0.065 35) 48%, oklch(0.87 0.075 345));
@@ -282,7 +329,7 @@
 /* Deep Sea: every card is lit from above, as things are under water, and a list's header floats on the
    water with a line of cyan light where it meets it. */
 :root[data-theme="deepsea"] .card { background-image: linear-gradient(180deg, oklch(0.5 0.15 245 / 0.34), transparent 62%); }
-:root[data-theme="deepsea"] :is(#list, .pane.ghost) > .bar { box-shadow: inset 0 -1px 0 oklch(1 0 0 / 0.12), 0 1.5px 0 oklch(0.88 0.13 192 / 0.85), 0 12px 26px -16px oklch(0.76 0.14 196 / 0.6); }
+:root[data-theme="deepsea"] :is(:is(#list, .pane.ghost) > .bar, .morph-plate) { box-shadow: inset 0 -1px 0 oklch(1 0 0 / 0.12), 0 1.5px 0 oklch(0.88 0.13 192 / 0.85), 0 12px 26px -16px oklch(0.76 0.14 196 / 0.6); }
 /* Motes of living light hang in the water, and drift on the Lists screen. */
 :root[data-theme="deepsea"] #home::before {
   background:
@@ -325,7 +372,7 @@
 :root[data-theme="gilt"] #home .dock-btn.primary { background: var(--foil); color: oklch(0.2 0.04 80); box-shadow: inset 0 1px 0 oklch(1 0 0 / 0.5), 0 8px 20px -8px oklch(0.8 0.12 85 / 0.6); }
 :root[data-theme="gilt"] :where(.sheet) h3, :root[data-theme="gilt"] .brand { color: var(--accent); }
 :root[data-theme="gilt"] #home::before { display: none; }       /* nothing drifts in a black room; the one light is still */
-:root[data-theme="gilt"] :is(#list, .pane.ghost) > .bar {
+:root[data-theme="gilt"] :is(:is(#list, .pane.ghost) > .bar, .morph-plate) {
   --ink: oklch(var(--ink-lc) var(--room-hue)); --muted: oklch(var(--muted-lc) var(--room-hue)); color: var(--ink);
   background: linear-gradient(180deg, oklch(0.21 0.014 88), oklch(0.11 0.007 88) 58%, oklch(0.075 0.004 88));
   box-shadow: inset 0 -1.5px 0 oklch(0.86 0.115 88 / 0.8), 0 16px 34px -20px oklch(var(--tint-l) var(--tint-c) var(--h) / 0.9);
@@ -334,7 +381,7 @@
 :root[data-theme="gilt"] :is(#list, .pane.ghost) > .bar .title:not(.has-icon)::before { box-shadow: inset 0 1px 0 oklch(1 0 0 / 0.35), 0 0 12px 1px var(--jewel-glow); }
 :root[data-theme="gilt"] :is(#list, .pane.ghost) > .bar .dock-btn.primary { background: var(--jewel); color: var(--on-tile); }
 :root[data-theme="gilt"] #list > .bar :focus-visible { outline-color: var(--accent); }
-@media (hover: hover) { :root[data-theme="gilt"] #list > .bar .dock-btn:not(.primary):hover { background: oklch(var(--ink-lc) var(--room-hue) / 0.1); } }
+@media (hover: hover) and (pointer: fine) { :root[data-theme="gilt"] #list > .bar .dock-btn:not(.primary):hover { background: oklch(var(--ink-lc) var(--room-hue) / 0.1); } }
 :root[data-theme="gilt"] .progress { background: oklch(0.86 0.115 88 / 0.22); }
 :root[data-theme="gilt"] .progress i { background: var(--jewel); }
 /* a finished tick is a gold coin (the card styles keep their own) */
@@ -391,7 +438,7 @@ kbd { font: 600 0.8em var(--font-body); padding: 1px 6px; border-radius: 6px; ba
 #app { position: relative; height: 100%; overflow: hidden; overflow: clip; }   /* clip, so nothing inside can scroll the app frame itself */
 .pane {
   position: absolute; inset: 0; display: flex; flex-direction: column; background: var(--room);
-  transition: transform 0.34s var(--ease-out), opacity 0.22s ease-out, visibility 0s linear 0.34s;
+  transition: transform var(--t-enter) var(--ease-drawer), opacity var(--t-move) var(--ease-out), visibility 0s linear var(--t-enter);
 }
 #app[data-view="list"] #home { transform: scale(1.06); opacity: 0; visibility: hidden; }
 #app[data-view="home"] #list { transform: scale(0.94); opacity: 0; visibility: hidden; }
@@ -407,10 +454,6 @@ kbd { font: 600 0.8em var(--font-body); padding: 1px 6px; border-radius: 6px; ba
 .pane::after, .pane > .bar, .pane > .bar > .bar-title { --far: inherit; }
 .pane::after { content: ""; position: absolute; inset: 0; z-index: 2; pointer-events: none; background: oklch(0.05 0.02 var(--h)); opacity: calc(var(--far) * 0.42); }
 .pane.nav-drag .bar-title, .pane.nav-settle .bar-title { transform: translateX(calc(var(--far) * var(--side) * 48px)); }
-.pane.closing-to-tile { transform: none !important; visibility: visible !important; z-index: 2; transition: none !important; }   /* opacity is left to the fold animation */
-.pane.closing-to-tile > * { opacity: 0; transition: opacity 0.07s linear; }
-.pane.closing-to-tile { background: var(--surface); }               /* the surface that folds is the card it came from */
-.pane > .reveal-tint { position: absolute; inset: 0; z-index: 3; pointer-events: none; background: var(--surface); }
 
 #app[data-view="home"] #home, #app[data-view="list"] #list { transition-delay: 0s; }
 /* sideways list switching: the open list and the incoming one travel together */
@@ -432,10 +475,10 @@ kbd { font: 600 0.8em var(--font-body); padding: 1px 6px; border-radius: 6px; ba
 }
 .icon-btn {
   width: 48px; height: 48px; border-radius: 50%; display: grid; place-items: center; flex: none; color: var(--ink);
-  transition: background-color 0.2s, transform 0.2s var(--spring);
+  transition: background-color var(--t-quick), transform var(--t-quick) var(--spring-snap);
 }
-@media (hover: hover) { .icon-btn:hover { background: oklch(var(--ink-lc) var(--h) / 0.1); } }
-.icon-btn:active { transform: scale(0.88); }
+@media (hover: hover) and (pointer: fine) { .icon-btn:hover { background: oklch(var(--ink-lc) var(--h) / 0.1); } }
+.icon-btn:is(:active, [data-pressed]) { transform: scale(var(--press-s)); transition-duration: var(--t-press); transition-timing-function: var(--ease-out); }
 
 /* ---------- the top bar: every action for the screen, top right, never over the rows ---------- */
 .bar { flex-direction: column; align-items: stretch; gap: 6px; }
@@ -443,28 +486,30 @@ kbd { font: 600 0.8em var(--font-body); padding: 1px 6px; border-radius: 6px; ba
 .dock { margin-left: auto; display: flex; align-items: center; gap: 2px; }
 .dock-btn {
   position: relative; width: 44px; height: 44px; border-radius: 50%; display: grid; place-items: center; flex: none; color: var(--ink);
-  transition: background-color 0.2s, transform 0.3s var(--spring), box-shadow 0.3s;
+  transition: background-color var(--t-quick), transform var(--t-quick) var(--spring-snap), box-shadow var(--t-move);
 }
-.dock-btn svg { width: 24px; height: 24px; transition: transform 0.35s var(--spring); }
-@media (hover: hover) { .dock-btn:hover { background: oklch(var(--ink-lc) var(--h) / 0.1); } }
-.dock-btn:active { transform: scale(0.84); }
-.dock-btn:active svg { transform: rotate(-8deg) scale(1.08); }
+.dock-btn svg { width: 24px; height: 24px; transition: transform var(--t-snap) var(--spring-snap); }
+@media (hover: hover) and (pointer: fine) { .dock-btn:hover { background: oklch(var(--ink-lc) var(--h) / 0.1); } }
+.dock-btn:is(:active, [data-pressed]) { transform: scale(var(--press-s)); transition-duration: var(--t-press); transition-timing-function: var(--ease-out); }
+.dock-btn:is(:active, [data-pressed]) svg { transform: rotate(-8deg) scale(1.08); transition-duration: var(--t-press); }
 .back-btn { margin-left: -8px; }
 .dock-btn.primary {
   width: 48px; height: 48px; margin-left: 6px; background: var(--jewel); color: var(--on-tile); overflow: hidden; isolation: isolate;
   box-shadow: inset 0 1px 0 oklch(1 0 0 / 0.3), 0 8px 20px -8px var(--jewel-glow);
 }
 .dock-btn.primary svg { width: 26px; height: 26px; }
-.dock-btn.primary:active svg { transform: rotate(90deg) scale(0.9); }
+.dock-btn.primary:is(:active, [data-pressed]) svg { transform: rotate(90deg) scale(0.9); }
 /* a slow shimmer of light across the one primary button */
 .dock-btn.primary::before {
   content: ""; position: absolute; inset: -20%; z-index: -1; pointer-events: none;
   background: linear-gradient(110deg, transparent 38%, oklch(1 0 0 / 0.32) 50%, transparent 62%);
-  transform: translateX(-120%); animation: shimmer 6s var(--ease) 1.5s infinite;
+  transform: translateX(-120%); animation: shimmer 6s var(--ease) 1.5s 2;       /* twice as the screen arrives, then still */
 }
 @keyframes shimmer { 0%, 78% { transform: translateX(-120%); } 100% { transform: translateX(120%); } }
-@media (hover: hover) { .dock-btn.primary:hover { background: var(--jewel); filter: brightness(1.08); } }
-.dock-btn[data-on]::after { content: ""; position: absolute; top: 7px; right: 7px; width: 9px; height: 9px; border-radius: 50%; background: var(--accent); box-shadow: 0 0 0 2px var(--room); animation: beat 1.6s ease-in-out infinite; }
+.dock-btn.primary.relit::before { animation-name: shimmer-again; }      /* lit again as its screen arrives (script toggles the class) */
+@keyframes shimmer-again { 0%, 78% { transform: translateX(-120%); } 100% { transform: translateX(120%); } }
+@media (hover: hover) and (pointer: fine) { .dock-btn.primary:hover { background: var(--jewel); filter: brightness(1.08); } }
+.dock-btn[data-on]::after { content: ""; position: absolute; top: 7px; right: 7px; width: 9px; height: 9px; border-radius: 50%; background: var(--accent); box-shadow: 0 0 0 2px var(--room); animation: beat 1.6s ease-in-out 3; }
 @keyframes beat { 50% { transform: scale(1.3); } }
 
 /* ---------- home ---------- */
@@ -475,18 +520,17 @@ kbd { font: 600 0.8em var(--font-body); padding: 1px 6px; border-radius: 6px; ba
   display: inline-flex; align-items: center; gap: 6px; min-height: 32px; padding: 0 12px 0 9px; border-radius: 16px;
   font-size: 0.8125rem; font-weight: 700; font-variant-numeric: tabular-nums; color: var(--ink);
   background: oklch(var(--ink-lc) var(--h) / 0.08); border: 1px solid oklch(var(--ink-lc) var(--h) / 0.1);
-  animation: chip-in 0.5s var(--spring) both;
 }
-.pulse-chip:nth-child(2) { animation-delay: 70ms; } .pulse-chip:nth-child(3) { animation-delay: 140ms; }
-@keyframes chip-in { from { opacity: 0; transform: translateY(-6px) scale(0.9); } }
+.pulse-chip.fresh { animation: chip-in var(--t-pop) var(--spring-pop) both; }      /* one that has just been earned (script): never on a redraw */
+@keyframes chip-in { from { opacity: 0; transform: translateY(-6px) scale(0.9); } 40% { opacity: 1; } }
 .pulse-chip svg { width: 17px; height: 17px; }
 .pulse-chip.done svg { color: var(--accent); }
-.pulse-chip.streak svg { color: oklch(0.72 0.2 45); transform-origin: 50% 90%; animation: flicker 2.4s ease-in-out infinite; }
+.pulse-chip.streak svg { color: oklch(0.72 0.2 45); transform-origin: 50% 90%; animation: flicker 2.4s ease-in-out 2; }
 .pulse-chip.streak[data-hot="1"] { background: oklch(0.7 0.18 45 / 0.16); border-color: oklch(0.72 0.18 45 / 0.4); }
 .pulse-chip.streak[data-hot="2"] { background: linear-gradient(100deg, oklch(0.7 0.2 35 / 0.24), oklch(0.75 0.18 75 / 0.24)); border-color: oklch(0.75 0.18 55 / 0.55); box-shadow: 0 0 16px -4px oklch(0.72 0.2 45 / 0.6); }
 @keyframes flicker { 0%, 100% { transform: scale(1) rotate(0); } 30% { transform: scale(1.08, 0.94) rotate(-3deg); } 60% { transform: scale(0.95, 1.07) rotate(2deg); } }
 .pulse-chip.due { color: var(--ink); background: oklch(var(--fill-lc, var(--accent-lc)) var(--accent-h, var(--h)) / 0.16); border-color: oklch(var(--accent-lc) var(--accent-h, var(--h)) / 0.45); cursor: pointer; min-height: 36px; }
-.pulse-chip.due svg { color: var(--accent); animation: ring-bell 3s ease-in-out 1s infinite; transform-origin: 50% 15%; }
+.pulse-chip.due svg { color: var(--accent); animation: ring-bell 3s ease-in-out 1s 2; transform-origin: 50% 15%; }
 .pulse-chip.due[data-late] { background: color-mix(in oklch, var(--danger) 16%, transparent); border-color: color-mix(in oklch, var(--danger) 55%, transparent); }
 .pulse-chip.due[data-late] svg { color: var(--danger); }
 @keyframes ring-bell { 0%, 80%, 100% { transform: none; } 84% { transform: rotate(14deg); } 88% { transform: rotate(-12deg); } 92% { transform: rotate(8deg); } 96% { transform: rotate(-4deg); } }
@@ -516,7 +560,7 @@ kbd { font: 600 0.8em var(--font-body); padding: 1px 6px; border-radius: 6px; ba
   border: 1px solid oklch(1 0 0 / 0.16);
   box-shadow: inset 0 1px 0 oklch(1 0 0 / 0.28), 0 12px 26px -14px oklch(var(--tint-l) var(--tint-c) var(--h) / 0.75);
   touch-action: pan-y; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none;
-  transition: transform 0.2s var(--ease-out), --lit 0.5s ease-out;
+  transition: transform var(--t-quick) var(--spring-snap), --lit 0.5s ease-out;
 }
 /* While a card is being swiped or carried, it is solid, so what is under it never shows through. */
 [data-swipe] > .card, .dragging .card { background: var(--surface-hi); }
@@ -533,7 +577,7 @@ kbd { font: 600 0.8em var(--font-body); padding: 1px 6px; border-radius: 6px; ba
 }
 .glint .tile::after { animation: glint 0.9s var(--ease-out) both; animation-delay: calc(min(var(--i, 0), 6) * 55ms + 120ms); }
 @keyframes glint { 0% { transform: translateX(-62%); opacity: 0; } 25% { opacity: 1; } 100% { transform: translateX(62%); opacity: 0; } }
-.tile.pressed { --lit: 1; transform: scale(0.985); transition: transform 0.12s var(--ease-out), --lit 0.08s; }
+.tile.pressed { --lit: 1; transform: scale(var(--press-l)); transition: transform var(--t-press) var(--ease-out), --lit 0.08s; }
 .tile-open {
   position: relative; flex: 1; min-width: 0; text-align: left; padding: 12px 4px 12px 62px; display: grid; gap: 2px; align-content: center; color: inherit;
 }
@@ -543,17 +587,13 @@ kbd { font: 600 0.8em var(--font-body); padding: 1px 6px; border-radius: 6px; ba
 .ring circle { fill: none; stroke-width: 3; }
 .ring-track { stroke: oklch(var(--ink-lc) var(--h) / 0.14); }
 .tile .ring-track { stroke: var(--on-tile); stroke-opacity: 0.25; }
-.ring-arc { stroke: var(--accent); stroke-linecap: round; stroke-dasharray: var(--p) 100; transition: stroke-dasharray 0.7s var(--ease-out); filter: drop-shadow(0 0 3px oklch(var(--accent-lc) var(--accent-h, var(--h)) / 0.6)); }
+.ring-arc { stroke: var(--accent); stroke-linecap: round; stroke-dasharray: var(--p) 100; transition: stroke-dasharray var(--t-slow) var(--ease-out); filter: drop-shadow(0 0 3px oklch(var(--accent-lc) var(--accent-h, var(--h)) / 0.6)); }
 .ring-arc[style*="--p: 0;"] { opacity: 0; }
-.glint .ring-arc { animation: ring-fill 1.1s var(--ease-out) both; animation-delay: calc(min(var(--i, 0), 6) * 60ms + 150ms); }
-@keyframes ring-fill { from { stroke-dasharray: 0 100; } }
 .tile .ring-arc { stroke: var(--on-tile); filter: none; }
 .mark-dot { width: 13px; height: 13px; border-radius: 50%; background: var(--jewel); box-shadow: inset 0 1px 0 oklch(1 0 0 / 0.35), 0 3px 8px -2px var(--jewel-glow); }
 .mark-icon { font-size: 1.125rem; line-height: 1; }
 .tile .mark-dot, .tile .tile-mark[data-full] .mark-dot { background: var(--on-tile); box-shadow: none; }
 .tile-mark[data-full] .mark-dot { background: var(--accent); box-shadow: 0 0 10px oklch(var(--accent-lc) var(--accent-h, var(--h)) / 0.8); }
-.glint .tile-row:not([aria-current]) { animation: tile-in 0.55s var(--ease-out) both; animation-delay: calc(min(var(--i, 0), 8) * 45ms); }
-@keyframes tile-in { from { opacity: 0; transform: translateY(14px) scale(0.97); } }
 .tile-name { font: 700 1.1875rem/1.2 var(--font-display); letter-spacing: -0.015em; overflow-wrap: anywhere; }
 .tile-count { display: flex; align-items: center; gap: 6px; font-size: 0.875rem; font-weight: 500; color: var(--muted); font-variant-numeric: tabular-nums; }
 .tile-count svg { width: 16px; height: 16px; }
@@ -564,15 +604,15 @@ kbd { font: 600 0.8em var(--font-body); padding: 1px 6px; border-radius: 6px; ba
 }
 .tile-row .handle { color: var(--on-tile); opacity: 0.7; }
 .handle svg { width: 22px; height: 22px; }
-@media (hover: hover) { .handle:hover, .handle:focus-visible { opacity: 1; } }
+@media (hover: hover) and (pointer: fine) { .handle:hover, .handle:focus-visible { opacity: 1; } }
 .ghost-btn {
   display: flex; align-items: center; justify-content: center; gap: 8px; width: 100%; min-height: 56px; margin-top: 10px;
   border-radius: var(--r-tile); border: 1px dashed oklch(var(--line-lc) var(--room-hue, var(--h)) / 0.9); color: var(--muted); font-weight: 600;
-  transition: color 0.2s, background-color 0.2s, transform 0.15s var(--ease-out);
+  transition: color var(--t-quick), background-color var(--t-quick), transform var(--t-quick) var(--spring-snap);
 }
 .ghost-btn.small { min-height: 48px; margin-top: 8px; border-radius: 15px; }
-@media (hover: hover) { .ghost-btn:hover { color: var(--ink); background: oklch(var(--ink-lc) var(--h) / 0.06); } }
-.ghost-btn:active { transform: scale(0.98); }
+@media (hover: hover) and (pointer: fine) { .ghost-btn:hover { color: var(--ink); background: oklch(var(--ink-lc) var(--h) / 0.06); } }
+.ghost-btn:is(:active, [data-pressed]) { transform: scale(var(--press-l)); transition-duration: var(--t-press); transition-timing-function: var(--ease-out); }
 .fineprint { margin-top: 20px; font-size: 0.8125rem; color: var(--muted); text-align: center; }
 .link-btn { color: var(--accent); font-weight: 700; text-decoration: underline; text-underline-offset: 3px; min-height: 44px; padding: 0 4px; }
 .notice {
@@ -598,47 +638,48 @@ kbd { font: 600 0.8em var(--font-body); padding: 1px 6px; border-radius: 6px; ba
 }
 .title.has-icon { padding-left: 1.45em; }
 .title.has-icon::before { content: attr(data-icon); width: auto; height: auto; top: 0; margin: 0; background: none; box-shadow: none; font-size: 0.92em; line-height: 1.2; }
-.title.has-icon.pop::before { animation: icon-pop 0.5s var(--spring); }        /* only when the icon was just chosen, never when a list merely comes into view */
-@keyframes icon-pop { from { transform: scale(0.3) rotate(-25deg); } }
+.title.has-icon.pop::before { animation: icon-pop var(--t-pop) var(--spring-pop); }        /* only when the icon was just chosen, never when a list merely comes into view */
+@keyframes icon-pop { from { transform: scale(0.5) rotate(-25deg); } }
 .count { display: flex; align-items: center; gap: 6px; padding-left: 22px; font-size: 0.875rem; font-weight: 500; color: var(--muted); margin-top: 3px; font-variant-numeric: tabular-nums; }
 .count svg { width: 16px; height: 16px; }
 .pager { display: flex; justify-content: center; flex-wrap: wrap; min-height: 12px; padding: 0 16px; }
 .pager button, .pager span { width: 28px; height: 28px; display: grid; place-items: center; border-radius: 50%; }
 .pager button::before, .pager span::before {
-  content: ""; width: 7px; height: 7px; border-radius: 4px; background: oklch(var(--ink-lc) var(--h) / 0.26);
-  transition: width 0.3s var(--spring), background-color 0.25s;
+  content: ""; width: 20px; height: 7px; border-radius: 4px; background: oklch(var(--ink-lc) var(--h) / 0.26);
+  clip-path: inset(0 6.5px round 3.5px);        /* a dot is the pill, clipped: growing into the pill moves nothing around it */
+  transition: clip-path var(--t-snap) var(--spring-snap), background-color var(--t-quick);
 }
-.pager [aria-current="true"]::before { width: 20px; background: var(--accent); }
+.pager [aria-current="true"]::before { clip-path: inset(0 0 round 3.5px); background: var(--accent); }
 
 /* ---------- capture ---------- */
 .pull {
   position: absolute; left: 0; right: 0; top: 0; height: 56px; opacity: 0; pointer-events: none;
   display: flex; align-items: center; justify-content: center; gap: 8px; color: var(--muted); font-weight: 700;
 }
-.pull svg { transition: transform 0.25s var(--spring); }
+.pull svg { transition: transform var(--t-quick) var(--ease-out); }
 .pull.armed { color: var(--accent); }
 .pull.armed svg { transform: rotate(90deg) scale(1.25); }
-.pull span { transition: transform 0.25s var(--spring); }
+.pull span { transition: transform var(--t-quick) var(--ease-out); }
 .pull.deep { color: var(--on-tile); }
 .pull.deep span, .pull.deep svg { position: relative; }
-.pull.deep::before { content: ""; position: absolute; left: 50%; top: 8px; width: 232px; height: 42px; margin-left: -116px; border-radius: 21px; background: var(--jewel); box-shadow: 0 10px 24px -10px var(--jewel-glow); animation: deep-in 0.3s var(--spring); }
+.pull.deep::before { content: ""; position: absolute; left: 50%; top: 8px; width: 232px; height: 42px; margin-left: -116px; border-radius: 21px; background: var(--jewel); box-shadow: 0 10px 24px -10px var(--jewel-glow); animation: deep-in var(--t-pop) var(--spring-pop); }
 .pull.deep svg { transform: scale(1.15); }
-@keyframes deep-in { from { transform: scale(0.6); opacity: 0; } }
-#content.settle, #home-content.settle { transition: transform 0.3s var(--ease); }
+@keyframes deep-in { from { transform: scale(0.8); opacity: 0; } 40% { opacity: 1; } }
+#content.settle, #home-content.settle { transition: transform var(--t-move) var(--ease); }
 .capture {
   display: flex; align-items: center; gap: 4px; min-height: 56px; padding: 0 6px 0 14px; margin-bottom: 12px;
   border-radius: var(--r-row); background: var(--well); border: 1.5px solid var(--edge);
-  transition: border-color 0.2s, background-color 0.2s, box-shadow 0.25s;
+  transition: border-color var(--t-quick), background-color var(--t-quick), box-shadow var(--t-quick);
 }
 .capture:focus-within { border-color: var(--accent); background: var(--sunk); box-shadow: 0 0 0 4px oklch(var(--accent-lc) var(--accent-h, var(--h)) / 0.18); }
-.capture-plus { color: var(--muted); transition: color 0.2s, transform 0.3s var(--spring); }
+.capture-plus { color: var(--muted); transition: color var(--t-quick), transform var(--t-move) var(--ease-out); }
 .capture:focus-within .capture-plus { color: var(--accent); transform: rotate(90deg); }
 .capture input { flex: 1; min-width: 0; height: 52px; border: 0; background: none; outline: none; padding: 0 8px; }
 .capture input::placeholder { color: var(--muted); opacity: 1; }
 .add-btn {
   min-height: 42px; padding: 0 18px; border-radius: 12px; background: var(--jewel); color: var(--on-tile);
-  font-weight: 700; transform: scale(0.6); opacity: 0; visibility: hidden; box-shadow: inset 0 1px 0 oklch(1 0 0 / 0.3);
-  transition: transform 0.22s var(--spring), opacity 0.15s, visibility 0s linear 0.22s;
+  font-weight: 700; transform: scale(0.9); opacity: 0; visibility: hidden; box-shadow: inset 0 1px 0 oklch(1 0 0 / 0.3);
+  transition: transform var(--t-quick) var(--ease-out), opacity var(--t-quick), visibility 0s linear var(--t-quick);
 }
 .capture.has-text .add-btn { transform: none; opacity: 1; visibility: visible; transition-delay: 0s; }
 
@@ -651,7 +692,7 @@ kbd { font: 600 0.8em var(--font-body); padding: 1px 6px; border-radius: 6px; ba
 .row[data-swipe="delete"][data-can-step]:not([data-armed]) { background: var(--sunk); color: var(--ink); }
 .row[data-swipe], .tile-row[data-swipe] { overflow: hidden; }
 .reveal { position: absolute; top: 0; bottom: 0; width: 76px; display: grid; place-items: center; opacity: 0; }
-.reveal svg { grid-area: 1 / 1; transition: transform 0.2s var(--spring), opacity 0.12s; }
+.reveal svg { grid-area: 1 / 1; transition: transform var(--t-quick) var(--ease-out), opacity var(--t-press); }
 .reveal.left { left: 0; } .reveal.right { right: 0; }
 [data-swipe="complete"] > .reveal.left, [data-swipe="delete"] > .reveal.right { opacity: 1; }
 [data-armed] > .reveal svg { transform: scale(1.45); }
@@ -665,23 +706,24 @@ kbd { font: 600 0.8em var(--font-body); padding: 1px 6px; border-radius: 6px; ba
   border: 1px solid var(--edge); box-shadow: var(--shadow);
   touch-action: pan-y; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none;
 }
-.spring { transition: transform 0.34s var(--spring); }
+.spring { transition: transform var(--t-snap) var(--ease-drawer); }      /* home, without an overshoot that would show the strip's colour on the far side */
 .fling { transition: transform 0.2s ease-in; }
 .check { position: relative; width: 50px; height: 58px; display: grid; place-items: center; cursor: pointer; }
 .check input {
   appearance: none; -webkit-appearance: none; margin: 0; width: 26px; height: 26px; border-radius: 50%; cursor: pointer;
   border: 2px solid oklch(var(--accent-lc) var(--accent-h, var(--h)) / 0.8); background: transparent; display: grid; place-items: center;
-  transition: border-color 0.15s, box-shadow 0.2s;
+  transition: border-color var(--t-quick), box-shadow var(--t-quick), background-color var(--t-press), transform var(--t-quick) var(--spring-snap);
 }
 .check input::after {
   content: ""; width: 11px; height: 6px; margin-top: -3px; border: solid var(--on-tile); border-width: 0 0 2.6px 2.6px;
-  transform: rotate(-45deg) scale(0); transition: transform 0.22s var(--spring);
+  transform: rotate(-45deg); clip-path: inset(0 100% 0 0); transition: clip-path var(--t-quick) var(--ease-out);
 }
 .check input:checked { background: var(--jewel); border-color: transparent; }
-.check input:checked::after { transform: rotate(-45deg) scale(1); }
-@media (hover: hover) { .check input:hover { border-color: var(--accent); box-shadow: 0 0 0 4px oklch(var(--accent-lc) var(--accent-h, var(--h)) / 0.16); } }
-.row.completing .check input { animation: pop 0.3s var(--spring); }
-@keyframes pop { 40% { transform: scale(1.26); } }
+.check input:checked::after { clip-path: inset(0 0 0 0); }
+.check input:not(:checked)::after { transition-duration: 0s; }       /* un-ticking simply clears */
+@media (hover: hover) and (pointer: fine) { .check input:hover { border-color: var(--accent); box-shadow: 0 0 0 4px oklch(var(--accent-lc) var(--accent-h, var(--h)) / 0.16); } }
+.row.completing .check input { animation: pop var(--t-move) var(--ease-out); }
+@keyframes pop { from { transform: scale(0.86); } 45% { transform: scale(1.18); } }
 .row.completing > .card > .check::after { content: ""; position: absolute; width: 26px; height: 26px; border-radius: 50%; border: 2px solid var(--accent); pointer-events: none; animation: ring 0.46s var(--ease-out) forwards; }
 @keyframes ring { from { transform: scale(1); opacity: 0.85; } to { transform: scale(2.4); opacity: 0; } }
 .row-ghost { z-index: 4; pointer-events: none; margin: 0; list-style: none; display: block; }
@@ -696,15 +738,12 @@ kbd { font: 600 0.8em var(--font-body); padding: 1px 6px; border-radius: 6px; ba
 .text .t {
   background: linear-gradient(currentColor, currentColor) 0 56% / 0 2px no-repeat;
   -webkit-box-decoration-break: clone; box-decoration-break: clone;
-  transition: background-size 0.2s var(--ease-out), color 0.2s;
+  transition: background-size var(--t-quick) var(--ease-out), color var(--t-quick);
 }
 .row.completing .text .t, .row[data-done] .text .t { background-size: 100% 2px; color: var(--muted); }
 .row .handle { height: 58px; width: 44px; }
 /* a new task drops into place */
-.row.entering { animation: arrive 0.36s var(--ease-out); }
-/* rows rise in one after another when a list opens */
-.stagger > li { animation: rise 0.4s var(--ease-out) both; animation-delay: calc(var(--i, 0) * 26ms); }
-@keyframes rise { from { opacity: 0; transform: translateY(18px) scale(0.96); } }
+.row.entering { animation: arrive var(--t-move) var(--ease-out); }
 /* spread-to-insert: the rows part and a slot appears */
 .spreading > li { transition: transform 0.12s linear; }
 .spread-slot {
@@ -722,14 +761,14 @@ kbd { font: 600 0.8em var(--font-body); padding: 1px 6px; border-radius: 6px; ba
 @keyframes arrive { from { opacity: 0; transform: translateY(-22px) scale(0.92); } 70% { opacity: 1; } }
 .dragging { z-index: 5; }
 .dragging .card, .dragging .tile { box-shadow: var(--lift), 0 0 0 1.5px var(--accent); }
-.sorting > :not(.dragging) { transition: transform 0.22s var(--ease); }
+.sorting > :not(.dragging) { transition: transform var(--t-move) var(--ease); }
 .is-dragging, .is-dragging * { cursor: grabbing !important; }
 
 /* done rows are quieter and sit lower */
 .row[data-done] .card { background: oklch(var(--sunk-lc) var(--room-hue, var(--h)) / calc(var(--sa) * 0.6)); box-shadow: none; }
 .row[data-done] .text { cursor: default; font-weight: 450; }
 .row-x { width: 44px; height: 58px; display: grid; place-items: center; color: var(--muted); }
-@media (hover: hover) { .row-x:hover { color: var(--danger); } }
+@media (hover: hover) and (pointer: fine) { .row-x:hover { color: var(--danger); } }
 
 /* steps: two or three small things under one task */
 .steps-chip {
@@ -738,8 +777,8 @@ kbd { font: 600 0.8em var(--font-body); padding: 1px 6px; border-radius: 6px; ba
 }
 .steps-chip svg { width: 18px; height: 18px; }
 .steps-chip[aria-expanded="true"] { color: var(--accent); }
-@media (hover: hover) { .steps-chip:hover { background: oklch(var(--ink-lc) var(--h) / 0.08); color: var(--ink); } }
-.steps { grid-column: 1 / -1; display: grid; grid-template-columns: minmax(0, 1fr); padding: 0 6px 8px 50px; user-select: auto; -webkit-user-select: auto; animation: steps-in 0.24s var(--ease-out); }
+@media (hover: hover) and (pointer: fine) { .steps-chip:hover { background: oklch(var(--ink-lc) var(--h) / 0.08); color: var(--ink); } }
+.steps { grid-column: 1 / -1; display: grid; grid-template-columns: minmax(0, 1fr); padding: 0 6px 8px 50px; user-select: auto; -webkit-user-select: auto; }
 @keyframes steps-in { from { opacity: 0; transform: translateY(-6px); } }
 .step { display: flex; align-items: center; gap: 2px; min-height: 46px; border-top: 1px solid oklch(var(--ink-lc) var(--h) / 0.08); }
 .step .check { width: 44px; height: 46px; margin-left: -11px; flex: none; }
@@ -752,7 +791,7 @@ kbd { font: 600 0.8em var(--font-body); padding: 1px 6px; border-radius: 6px; ba
 .step-x { width: 44px; height: 44px; display: grid; place-items: center; flex: none; color: var(--muted); border-radius: 12px; }
 .step-x svg, .step-plus svg { width: 18px; height: 18px; }
 .step-plus { width: 33px; height: 44px; display: grid; place-items: center; flex: none; color: var(--muted); }
-@media (hover: hover) { .step-x:hover { color: var(--danger); } }
+@media (hover: hover) and (pointer: fine) { .step-x:hover { color: var(--danger); } }
 .steps-note { font-size: 0.8125rem; color: var(--muted); padding: 8px 0 4px; border-top: 1px solid oklch(var(--ink-lc) var(--h) / 0.08); }
 
 /* editing in place */
@@ -766,13 +805,13 @@ kbd { font: 600 0.8em var(--font-body); padding: 1px 6px; border-radius: 6px; ba
   display: flex; align-items: center; gap: 4px; min-height: 44px; padding: 0 9px; border-radius: 12px;
   font-size: 0.875rem; font-weight: 600; color: var(--muted);
 }
-@media (hover: hover) { .edit-tools button:hover:not(:disabled) { background: oklch(var(--ink-lc) var(--h) / 0.1); color: var(--ink); } }
+@media (hover: hover) and (pointer: fine) { .edit-tools button:hover:not(:disabled) { background: oklch(var(--ink-lc) var(--h) / 0.1); color: var(--ink); } }
 .edit-tools button:disabled { opacity: 0.35; cursor: default; }
 .edit-tools svg { width: 20px; height: 20px; }
 .edit-tools .icon-only span { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
-@media (hover: hover) { .edit-tools .tool-delete:hover { color: var(--danger); } }
+@media (hover: hover) and (pointer: fine) { .edit-tools .tool-delete:hover { color: var(--danger); } }
 .edit-tools .tool-save { margin-left: auto; color: var(--accent); font-weight: 700; padding: 0 12px; }
-@media (hover: hover) { .edit-tools .tool-save, .edit-tools .tool-save:hover:not(:disabled) { background: var(--jewel); color: var(--on-tile); padding: 0 18px; box-shadow: inset 0 1px 0 oklch(1 0 0 / 0.3); } }
+@media (hover: hover) and (pointer: fine) { .edit-tools .tool-save, .edit-tools .tool-save:hover:not(:disabled) { background: var(--jewel); color: var(--on-tile); padding: 0 18px; box-shadow: inset 0 1px 0 oklch(1 0 0 / 0.3); } }
 
 /* ---------- done section + empty ---------- */
 .done-head { display: flex; align-items: center; justify-content: space-between; margin-top: 18px; min-height: 48px; }
@@ -780,15 +819,15 @@ kbd { font: 600 0.8em var(--font-body); padding: 1px 6px; border-radius: 6px; ba
 .done-toggle { margin-left: -4px; }
 .done-toggle::before {
   content: ""; width: 7px; height: 7px; border: solid currentColor; border-width: 0 2.4px 2.4px 0;
-  transform: rotate(-45deg); transition: transform 0.2s var(--ease);
+  transform: rotate(-45deg); transition: transform var(--t-quick) var(--ease-out);
 }
 .done-toggle[aria-expanded="true"]::before { transform: rotate(45deg) translate(-2px, -2px); }
 /* Sweep: the button twin of pulling up past the end of the list. Always there when something is done. */
-.sweep-btn { margin-right: -4px; transition: background-color 0.2s, color 0.2s, transform 0.16s var(--ease-out); }
-.sweep-btn svg { width: 20px; height: 20px; transition: transform 0.3s var(--spring); }
-.sweep-btn:active { transform: scale(0.96); }
-.sweep-btn:active svg { transform: rotate(-14deg) scale(1.12); }
-@media (hover: hover) { .done-toggle:hover, .sweep-btn:hover { background: oklch(var(--ink-lc) var(--h) / 0.1); color: var(--ink); } }
+.sweep-btn { margin-right: -4px; transition: background-color var(--t-quick), color var(--t-quick), transform var(--t-quick) var(--spring-snap); }
+.sweep-btn svg { width: 20px; height: 20px; transition: transform var(--t-snap) var(--spring-snap); }
+.sweep-btn:is(:active, [data-pressed]) { transform: scale(var(--press-m)); transition-duration: var(--t-press); transition-timing-function: var(--ease-out); }
+.sweep-btn:is(:active, [data-pressed]) svg { transform: rotate(-14deg) scale(1.12); transition-duration: var(--t-press); }
+@media (hover: hover) and (pointer: fine) { .done-toggle:hover, .sweep-btn:hover { background: oklch(var(--ink-lc) var(--h) / 0.1); color: var(--ink); } }
 .done-rows { margin-top: 4px; }
 .empty { display: grid; justify-items: center; gap: 6px; padding: 44px 12px 16px; text-align: center; position: relative; }
 .empty-art { display: grid; place-items: center; margin-bottom: 6px; transform: rotate(-6deg); }
@@ -823,7 +862,7 @@ kbd { font: 600 0.8em var(--font-body); padding: 1px 6px; border-radius: 6px; ba
 }
 @keyframes hint-in { from { opacity: 0; transform: translate(-50%, -14px) scale(0.94); } }
 /* while armed, the list leans back a touch, as if already on its way out */
-#list #scroller { transition: transform 0.2s var(--ease-out); transform-origin: 50% 30%; }
+#list #scroller { transition: transform var(--t-quick) var(--ease-out); transform-origin: 50% 30%; }
 #list.release-armed #scroller { transform: scale(0.985); }
 
 /* ---------- sheets (dialogs): fixed header, scrolling middle, pinned actions ---------- */
@@ -831,7 +870,7 @@ kbd { font: 600 0.8em var(--font-body); padding: 1px 6px; border-radius: 6px; ba
    handle and the action buttons are all within reach. Its top can never enter the status bar /
    Dynamic Island (--sat), its buttons clear the home indicator (--sab), and when the keyboard is up
    it sits on top of the keyboard (--vv-bottom, --vv-h). */
-dialog.sheet, .sheet-ghost {
+dialog.sheet {
   position: fixed; inset: auto 0 var(--vv-bottom) 0; margin: 0 auto; padding: 0;
   width: min(520px, 100vw); max-width: 100vw; max-height: calc(var(--vv-h) - var(--sat) - 10px);
   border: 1px solid var(--edge); border-bottom: 0; border-radius: 28px 28px 0 0; overflow: hidden;
@@ -839,18 +878,16 @@ dialog.sheet, .sheet-ghost {
   -webkit-backdrop-filter: var(--frost); backdrop-filter: var(--frost);
   box-shadow: inset 0 1px 0 var(--shine), 0 -22px 60px -14px oklch(0 0 0 / 0.55);
 }
-dialog.sheet[open], .sheet-ghost { display: flex; }
-dialog.sheet[open] { animation: sheet-up 0.42s var(--ease-out); }
-dialog.sheet.tall, .sheet-ghost.tall { height: min(800px, calc(var(--vv-h) - var(--sat) - 10px)); }
-dialog.sheet.dragging { animation: none; transition: none; }
-dialog.sheet.settling { animation: none; transition: transform 0.3s var(--ease-out); }
-dialog.sheet::backdrop { background: var(--scrim); animation: scrim-in 0.3s ease-out; }
-@keyframes sheet-up { from { transform: translateY(102%); } }
+dialog.sheet:is([open], .leaving) { display: flex; }
+dialog.sheet.tall { height: min(800px, calc(var(--vv-h) - var(--sat) - 10px)); }
+/* A sheet's entrance, its exit and its settle after a drag are started from script (openSheet, leaveSheet), each
+   from wherever the sheet is drawn at that moment: nothing here can replay one. */
+dialog.sheet.dragging { transition: none; }
+dialog.sheet::backdrop { background: var(--scrim); --dim: inherit; opacity: var(--dim, 1); animation: scrim-in var(--t-move) var(--ease-out); }
 @keyframes scrim-in { from { opacity: 0; } }
 @keyframes fade-in { from { opacity: 0; } }
-/* the leaving copy of a sheet: the real one has already closed, so nothing waits on this */
-.sheet-ghost { z-index: 60; pointer-events: none; }
-.sheet-ghost * { animation: none !important; transition: none !important; }     /* it leaves exactly as it looked */
+/* A sheet that has closed and is on its way out: already out of the way of every touch and of the keyboard. */
+dialog.sheet.leaving { z-index: 60; pointer-events: none; }
 .sheet-scrim { position: fixed; inset: 0; z-index: 59; pointer-events: none; background: var(--scrim); }
 .sheet-frame { flex: 1; min-width: 0; min-height: 0; display: flex; flex-direction: column; position: relative; }
 .sheet-grab { flex: none; height: 24px; display: grid; place-items: center; touch-action: none; cursor: grab; }
@@ -884,7 +921,7 @@ dialog.sheet::backdrop { background: var(--scrim); animation: scrim-in 0.3s ease
 legend b { color: var(--ink); font-weight: 800; }
 .swatches { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 4px; max-width: 330px; }
 .swatch { position: relative; aspect-ratio: 1; min-height: 44px; display: grid; place-items: center; cursor: pointer; }
-.swatch input { appearance: none; -webkit-appearance: none; margin: 0; width: 38px; height: 38px; border-radius: 50%; background: var(--jewel); cursor: pointer; border: 1px solid oklch(1 0 0 / 0.2); box-shadow: inset 0 1px 0 oklch(1 0 0 / 0.35); transition: transform 0.2s var(--spring); }
+.swatch input { appearance: none; -webkit-appearance: none; margin: 0; width: 38px; height: 38px; border-radius: 50%; background: var(--jewel); cursor: pointer; border: 1px solid oklch(1 0 0 / 0.2); box-shadow: inset 0 1px 0 oklch(1 0 0 / 0.35); transition: transform var(--t-quick) var(--ease-out); }
 .swatch input:checked { transform: scale(0.8); box-shadow: 0 0 0 3px var(--surface), 0 0 0 6px var(--tile); }
 .swatch input:focus-visible { outline: 3px solid var(--ink); outline-offset: 8px; }
 .swatch input:disabled { opacity: 0.4; cursor: default; }
@@ -893,7 +930,7 @@ legend b { color: var(--ink); font-weight: 800; }
 .icon-pick input { position: absolute; inset: 0; opacity: 0; margin: 0; cursor: pointer; }
 .icon-pick span {
   width: 46px; height: 46px; display: grid; place-items: center; border-radius: 14px; font-size: 1.375rem; line-height: 1;
-  background: var(--well); border: 1.5px solid transparent; transition: transform 0.25s var(--spring), border-color 0.2s, background-color 0.2s;
+  background: var(--well); border: 1.5px solid transparent; transition: transform var(--t-quick) var(--ease-out), border-color var(--t-quick), background-color var(--t-quick);
 }
 .icon-pick span:empty::before { content: ""; width: 18px; height: 2px; border-radius: 1px; background: var(--muted); transform: rotate(-45deg); }
 .icon-pick input:checked + span { border-color: var(--accent); background: oklch(var(--fill-lc, var(--accent-lc)) var(--accent-h, var(--h)) / 0.16); transform: scale(1.08); }
@@ -902,21 +939,21 @@ legend b { color: var(--ink); font-weight: 800; }
 .error { color: var(--danger); font-size: 0.875rem; min-height: 1.3em; margin-top: 4px; }
 .dialog-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; margin-top: 12px; }
 .spacer { flex: 1; }
-.solid-btn, .quiet-btn, .danger-text { min-height: 50px; padding: 0 20px; border-radius: 16px; font-weight: 700; transition: transform 0.15s var(--spring), filter 0.15s; }
+.solid-btn, .quiet-btn, .danger-text { min-height: 50px; padding: 0 20px; border-radius: 16px; font-weight: 700; transition: transform var(--t-quick) var(--spring-snap), filter var(--t-quick); }
 .solid-btn { background: var(--jewel); color: var(--on-tile); border: 1px solid oklch(1 0 0 / 0.14); box-shadow: inset 0 1px 0 oklch(1 0 0 / 0.3), 0 8px 18px -10px var(--jewel-glow); }
-.solid-btn:active, .quiet-btn:active { transform: scale(0.95); }
+.solid-btn:is(:active, [data-pressed]), .quiet-btn:is(:active, [data-pressed]) { transform: scale(var(--press-m)); transition-duration: var(--t-press); transition-timing-function: var(--ease-out); }
 .solid-btn:disabled { filter: saturate(0.25) brightness(0.85); opacity: 0.7; cursor: default; }
 .solid-btn.danger { background: var(--danger); color: var(--on-danger); box-shadow: inset 0 1px 0 oklch(1 0 0 / 0.3); }
 .quiet-btn { color: var(--muted); }
 .quiet-btn.strong { color: var(--accent); }
-@media (hover: hover) { .quiet-btn:hover { background: oklch(var(--ink-lc) var(--h) / 0.1); color: var(--ink); } }
+@media (hover: hover) and (pointer: fine) { .quiet-btn:hover { background: oklch(var(--ink-lc) var(--h) / 0.1); color: var(--ink); } }
 .danger-text { color: var(--danger); padding: 0 10px; }
 .danger-text:disabled { opacity: 0.4; cursor: default; }
 .confirm { margin-top: 14px; padding: 14px; border-radius: 18px; background: var(--well); border: 1px solid var(--edge); }
 .note { font-size: 0.875rem; color: var(--muted); line-height: 1.5; }
 .stack { display: grid; gap: 8px; margin: 12px 0 4px; }
 .row-btn { min-height: 54px; padding: 0 16px; border-radius: 16px; background: var(--well); border: 1px solid var(--edge); text-align: left; font-weight: 600; }
-@media (hover: hover) { .row-btn:hover { background: oklch(var(--ink-lc) var(--h) / 0.1); } }
+@media (hover: hover) and (pointer: fine) { .row-btn:hover { background: oklch(var(--ink-lc) var(--h) / 0.1); } }
 #login-form .note { margin-bottom: 12px; }
 .copy-row { display: flex; align-items: center; gap: 6px; margin-top: 8px; padding: 4px 4px 4px 14px; border-radius: 16px; background: var(--well); border: 1px solid var(--edge); }
 .copy-row code { flex: 1; min-width: 0; overflow-wrap: anywhere; font-size: 0.875rem; }
@@ -935,12 +972,12 @@ legend b { color: var(--ink); font-weight: 800; }
 #list-extras .setting { margin-top: 8px; }
 .switch {
   position: relative; flex: none; width: 60px; height: 36px; border-radius: 18px; background: oklch(var(--ink-lc) var(--room-hue, var(--h)) / 0.16); border: 1px solid var(--edge);
-  transition: background-color 0.2s;
+  transition: background-color var(--t-quick);
 }
 .switch::before { content: ""; position: absolute; inset: -6px 0; }      /* taller touch target */
 .switch::after {
   content: ""; position: absolute; top: 3px; left: 3px; width: 28px; height: 28px; border-radius: 50%; background: oklch(0.97 0.01 290);
-  box-shadow: 0 2px 6px oklch(0 0 0 / 0.4); transition: transform 0.25s var(--spring);
+  box-shadow: 0 2px 6px oklch(0 0 0 / 0.4); transition: transform var(--t-snap) var(--spring-snap);
 }
 .switch[aria-checked="true"] { background: var(--jewel); }
 .switch[aria-checked="true"]::after { transform: translateX(24px); }
@@ -969,7 +1006,7 @@ summary { min-height: 44px; display: flex; align-items: center; cursor: pointer;
 .paste-items button { width: 44px; height: 44px; display: grid; place-items: center; border-radius: 12px; color: var(--muted); }
 .paste-items button:disabled { opacity: 0.3; cursor: default; }
 .paste-items svg { width: 20px; height: 20px; }
-@media (hover: hover) { .paste-items button:hover:not(:disabled) { background: oklch(var(--ink-lc) var(--h) / 0.1); color: var(--ink); } }
+@media (hover: hover) and (pointer: fine) { .paste-items button:hover:not(:disabled) { background: oklch(var(--ink-lc) var(--h) / 0.1); color: var(--ink); } }
 #paste-count { margin-top: 18px; }
 .tidy-list { display: grid; gap: 10px; margin-top: 12px; }
 .tidy-card { padding: 14px; border-radius: 18px; background: var(--well); border: 1px solid var(--edge); }
@@ -1002,7 +1039,7 @@ dialog.stage::backdrop { background: var(--bg); }
 .kicker { font-size: 0.8125rem; font-weight: 700; letter-spacing: 0.08em; text-transform: uppercase; color: var(--accent); }
 .stage h2 { font-size: 1.75rem; margin-top: 4px; outline: none; text-wrap: balance; }
 .pips { display: flex; align-items: center; gap: 8px; margin-top: 12px; font-size: 0.875rem; font-weight: 600; color: var(--muted); font-variant-numeric: tabular-nums; }
-.pips i { width: 26px; height: 6px; border-radius: 3px; background: oklch(var(--ink-lc) var(--h) / 0.18); transition: background-color 0.25s; }
+.pips i { width: 26px; height: 6px; border-radius: 3px; background: oklch(var(--ink-lc) var(--h) / 0.18); transition: background-color var(--t-quick); }
 .pips i.on { background: var(--accent); }
 .focus-cards { flex: 1; min-height: 0; display: grid; grid-auto-rows: minmax(0, 1fr); gap: 12px; overflow-y: auto; }
 .focus-card {
@@ -1045,9 +1082,8 @@ dialog.stage::backdrop { background: var(--bg); }
   .pager { display: none; }
   .scroll { padding-top: 12px; padding-bottom: 60px; }
   #toast { bottom: 26px; }
-  dialog.sheet, .sheet-ghost { inset: max(12px, 9vh) 0 auto 0; width: min(460px, calc(100vw - 24px)); max-height: calc(100vh - 2 * max(12px, 9vh)); border-bottom: 1px solid var(--edge); border-radius: 26px; box-shadow: var(--lift); }
-  dialog.sheet[open] { animation: sheet-in 0.3s var(--ease-out); }
-  dialog.sheet.tall, .sheet-ghost.tall { height: auto; max-height: min(760px, calc(100vh - 18vh)); }
+  dialog.sheet { inset: max(12px, 9vh) 0 auto 0; width: min(460px, calc(100vw - 24px)); max-height: calc(100vh - 2 * max(12px, 9vh)); border-bottom: 1px solid var(--edge); border-radius: 26px; box-shadow: var(--lift); }
+  dialog.sheet.tall { height: auto; max-height: min(760px, calc(100vh - 18vh)); }
   .sheet-grab { display: none; }
   .sheet-head { padding-top: 10px; touch-action: auto; }
   /* two panes are visible, so the open list is marked in the sidebar */
@@ -1081,9 +1117,7 @@ dialog.stage::backdrop { background: var(--bg); }
   box-shadow: inset 0 1px 0 oklch(1 0 0 / 0.35), 0 12px 22px -10px oklch(0 0 0 / 0.55);
   transform: rotate(6deg);
 }
-#combo.bump { animation: combo 0.34s var(--spring); }
-#combo.leave { transition: opacity 0.4s, transform 0.4s; opacity: 0; transform: rotate(6deg) translateY(-12px) scale(0.9); }
-@keyframes combo { from { transform: rotate(-8deg) scale(0.5); } 60% { transform: rotate(10deg) scale(1.25); } }
+#combo.leave { transition: opacity var(--t-quick), transform var(--t-quick) var(--ease-out); opacity: 0; transform: rotate(6deg) translateY(-12px) scale(0.9); }
 #finale { position: absolute; inset: 0; z-index: 30; width: 100%; height: 100%; pointer-events: none; }
 #banner, .preview-strip {
   display: flex; align-items: center; gap: 12px; padding: 12px 18px 12px 14px; border-radius: 22px;
@@ -1110,13 +1144,13 @@ dialog.stage::backdrop { background: var(--bg); }
 
 /* ---------- pick one, move, recently deleted, trophies ---------- */
 .pick-task { font: 700 1.75rem/1.2 var(--font-display); letter-spacing: -0.025em; overflow-wrap: anywhere; text-wrap: balance; padding: 14px 0 10px; }
-.pick-task.roll { animation: roll 0.4s var(--spring); }
+.pick-task.roll { animation: roll var(--t-pop) var(--spring-pop); }
 @keyframes roll { from { opacity: 0; transform: translateY(14px) rotate(-3deg) scale(0.94); } }
 .target-btn { position: relative; display: flex; align-items: center; justify-content: space-between; gap: 10px; min-height: 58px; padding: 0 18px 0 42px; border-radius: 18px; text-align: left;
   background: var(--well); color: var(--ink); border: 1px solid var(--edge); font: 700 1.0625rem/1.2 var(--font-display); overflow-wrap: anywhere; }
 .target-btn::before { content: ""; position: absolute; left: 18px; width: 12px; height: 12px; border-radius: 50%; background: var(--jewel); }
 .target-btn small { font: 500 0.8125rem var(--font-body); color: var(--muted); flex: none; }
-@media (hover: hover) { .target-btn:hover { background: oklch(var(--ink-lc) var(--h) / 0.1); } }
+@media (hover: hover) and (pointer: fine) { .target-btn:hover { background: oklch(var(--ink-lc) var(--h) / 0.1); } }
 .trash-list li > span { text-decoration: none; }
 .trash-list .quiet-btn { color: var(--accent); flex: none; }
 .tally { display: flex; align-items: baseline; gap: 10px; margin: 4px 0 4px; }
@@ -1149,7 +1183,7 @@ dialog.stage::backdrop { background: var(--bg); }
 .trophy .lock-tag { margin-top: 4px; }                    /* in the flow, under the name, so it never sits on the trophy itself */
 .preview-btn { display: inline-flex; align-items: center; gap: 6px; min-height: 44px; padding: 0 14px 0 11px; border-radius: 12px; font-size: 0.875rem; font-weight: 700; color: var(--accent); flex: none; }
 .preview-btn svg { width: 15px; height: 15px; }
-@media (hover: hover) { .preview-btn:hover { background: oklch(var(--ink-lc) var(--h) / 0.1); } }
+@media (hover: hover) and (pointer: fine) { .preview-btn:hover { background: oklch(var(--ink-lc) var(--h) / 0.1); } }
 .choice-row { display: flex; align-items: center; gap: 4px; }
 .choice-row .choice { flex: 1; min-width: 0; }
 .choice { position: relative; display: flex; align-items: center; gap: 12px; min-height: 56px; padding: 8px 16px; margin: 0; border-radius: 16px; background: var(--well); border: 1.5px solid var(--edge); cursor: pointer; }
@@ -1205,12 +1239,11 @@ dialog.stage::backdrop { background: var(--bg); }
 .pack-mark[data-pack="arcade"] { --b1: 50%; --b2: 100%; --b3: 50%; --b4: 100%; --b5: 50%; }      /* square steps */
 .pack-mark[data-pack="hush"] { --b1: 14%; --b2: 26%; --b3: 38%; --b4: 26%; --b5: 14%; }          /* barely there */
 
-@keyframes sheet-in { from { opacity: 0; transform: translateY(-14px) scale(0.97); } }
 
 /* Reduce Motion: nothing slides, scales or sweeps. Short fades that confirm a change remain. */
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation: none !important; transition-property: opacity, color, background-color, border-color, box-shadow !important; transition-duration: 0.12s !important; }
-  dialog.sheet[open], dialog.stage[open] { animation: fade-in 0.14s ease-out !important; }
+  dialog.stage[open] { animation: fade-in 0.14s ease-out !important; }
   .pane { transition: none !important; }
   .tile::after { display: none; }
   #finale, .finale-layer { display: none !important; }
@@ -1271,9 +1304,12 @@ dialog.stage::backdrop { background: var(--bg); }
 .card-chip { display: flex; align-items: center; gap: 8px; height: 46px; padding: 0 10px; border-radius: 12px; border: 1px solid var(--card-rim, var(--edge)); background: var(--card-bg, var(--card)); box-shadow: var(--card-glow, none); }
 .card-chip i { width: 16px; height: 16px; border-radius: 50%; border: 2px solid var(--accent); flex: none; }
 .card-chip b { flex: 1; height: 7px; border-radius: 4px; background: var(--ink); opacity: 0.8; }
-/* a run of quick ticks: a wave of light travels down the rest of the list */
-.card.wave { animation: wave 0.6s ease-out both; animation-delay: calc(var(--w, 0) * 55ms); }
-@keyframes wave { 35% { box-shadow: 0 0 0 2px var(--accent), 0 0 24px -4px var(--accent); filter: brightness(1.12); } }
+/* a run of quick ticks: a wave of light travels down the rest of the list (script: comboWave fades each one in turn) */
+.card > .sheen {
+  position: absolute; inset: -1px; border-radius: inherit; pointer-events: none; opacity: 0;
+  background: linear-gradient(100deg, transparent 8%, oklch(var(--accent-lc) var(--accent-h, var(--h)) / 0.3) 46%, oklch(var(--accent-lc) var(--accent-h, var(--h)) / 0.12) 60%, transparent 92%);
+  box-shadow: inset 0 0 0 1.5px oklch(var(--accent-lc) var(--accent-h, var(--h)) / 0.7);
+}
 
 /* ---------- due dates ---------- */
 .chips { grid-column: 2 / -1; display: flex; flex-wrap: wrap; align-items: center; gap: 2px 6px; margin: -12px 0 4px -8px; }
@@ -1287,16 +1323,16 @@ dialog.stage::backdrop { background: var(--bg); }
 .due-chip[data-when="today"] { color: var(--ink); background: oklch(var(--fill-lc, var(--accent-lc)) var(--accent-h, var(--h)) / 0.28); box-shadow: inset 0 0 0 1px oklch(var(--accent-lc) var(--accent-h, var(--h)) / 0.5); }
 .due-chip[data-when="today"] svg { color: var(--accent); }
 .due-chip[data-when="late"] { color: var(--ink); background: color-mix(in oklch, var(--danger) 22%, transparent); box-shadow: inset 0 0 0 1px color-mix(in oklch, var(--danger) 55%, transparent); }
-.due-chip[data-when="late"] svg { color: var(--danger); animation: ring-bell 3s ease-in-out 0.6s infinite; transform-origin: 50% 15%; }
+.due-chip[data-when="late"] svg { color: var(--danger); animation: ring-bell 3s ease-in-out 0.6s 2; transform-origin: 50% 15%; }
 .row[data-done] .due-chip { background: none; }
 .due-quick { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; margin: 12px 0 16px; }
 .due-quick button {
   display: grid; gap: 2px; justify-items: start; min-height: 60px; padding: 10px 14px; border-radius: 16px; text-align: left;
-  background: var(--well); border: 1.5px solid transparent; transition: transform 0.2s var(--spring), border-color 0.2s, background-color 0.2s;
+  background: var(--well); border: 1.5px solid transparent; transition: transform var(--t-quick) var(--spring-snap), border-color var(--t-quick), background-color var(--t-quick);
 }
 .due-quick button small { color: var(--muted); font-size: 0.8125rem; font-weight: 500; }
 .due-quick button[aria-pressed="true"] { border-color: var(--accent); background: oklch(var(--fill-lc, var(--accent-lc)) var(--accent-h, var(--h)) / 0.15); }
-.due-quick button:active { transform: scale(0.96); }
+.due-quick button:is(:active, [data-pressed]) { transform: scale(var(--press-m)); transition-duration: var(--t-press); transition-timing-function: var(--ease-out); }
 .due-fields { display: grid; grid-template-columns: minmax(0, 1.3fr) minmax(0, 1fr); gap: 10px; margin-bottom: 8px; }
 .due-fields label { display: grid; gap: 6px; font-weight: 700; font-size: 0.875rem; }
 .due-fields label small { font-weight: 500; color: var(--muted); }
@@ -1316,19 +1352,20 @@ dialog.stage::backdrop { background: var(--bg); }
 
 /* ---------- round 6 ---------- */
 /* A list's room: its header wears the list's own solid colour, with a bar that fills as things get done. */
-#list > .bar, .pane.ghost > .bar {
+#list > .bar, .pane.ghost > .bar, .morph-plate {
   --ink: var(--on-tile); --muted: var(--on-tile);
   color: var(--on-tile);
   background: radial-gradient(120% 160% at 0% 0%, oklch(1 0 0 / 0.16), transparent 55%), linear-gradient(150deg, var(--tile), var(--tile2));
-  position: relative; border-radius: 0 0 26px 26px; padding-bottom: 14px; margin-bottom: 4px;
+  border-radius: 0 0 26px 26px;
   box-shadow: inset 0 -1px 0 oklch(1 0 0 / 0.12), 0 16px 34px -20px oklch(var(--tint-l) var(--tint-c) var(--h) / 0.9);
 }
+#list > .bar, .pane.ghost > .bar { position: relative; padding-bottom: 14px; margin-bottom: 4px; }
 #list > .bar .dock-btn.primary, .pane.ghost > .bar .dock-btn.primary { background: var(--on-tile); color: var(--tile); box-shadow: 0 8px 18px -10px oklch(0 0 0 / 0.5); }
 #list > .bar .dock-btn.primary::before, .pane.ghost > .bar .dock-btn.primary::before { opacity: 0.5; }
-@media (hover: hover) { #list > .bar .dock-btn:hover { background: color-mix(in oklch, var(--on-tile) 14%, transparent); } #list > .bar .dock-btn.primary:hover { background: var(--on-tile); } }
+@media (hover: hover) and (pointer: fine) { #list > .bar .dock-btn:hover { background: color-mix(in oklch, var(--on-tile) 14%, transparent); } #list > .bar .dock-btn.primary:hover { background: var(--on-tile); } }
 #list > .bar :focus-visible { outline-color: var(--on-tile); }
 .progress { position: absolute; left: max(20px, calc(env(safe-area-inset-left, 0px) + 4px)); right: max(14px, calc(env(safe-area-inset-right, 0px) + 4px)); bottom: 6px; height: 4px; border-radius: 3px; background: color-mix(in oklch, var(--on-tile) 24%, transparent); overflow: hidden; }
-.progress i { display: block; height: 100%; border-radius: inherit; background: var(--on-tile); transform: translateX(calc(var(--p, 0) * 1% - 100%)); transition: transform 0.7s var(--ease-out); }
+.progress i { display: block; height: 100%; border-radius: inherit; background: var(--on-tile); transform: translateX(calc(var(--p, 0) * 1% - 100%)); transition: transform var(--t-slow) var(--ease-out); }
 /* Another list has taken the pane (script sets .swap for that one redraw): its bar, its colours on the buttons
    and the field are simply there. Nothing cross-fades from the last list's. The pane's own entrance is untouched. */
 #list.swap *, #list.swap *::before, #list.swap *::after { transition: none !important; }
@@ -1339,7 +1376,7 @@ dialog.stage::backdrop { background: var(--bg); }
   display: inline-flex; align-items: center; gap: 6px; min-height: 36px; margin: 8px 0 2px; padding: 0 8px 0 10px; border-radius: 18px;
   font-size: 0.875rem; font-weight: 700; color: var(--ink);
   background: oklch(var(--fill-lc, var(--accent-lc)) var(--accent-h, var(--h)) / 0.2); box-shadow: inset 0 0 0 1px oklch(var(--accent-lc) var(--accent-h, var(--h)) / 0.5);
-  animation: chip-in 0.32s var(--spring) both;
+  animation: chip-in var(--t-pop) var(--spring-pop) both;
 }
 .when-chip[hidden] { display: none; }
 .when-chip svg { width: 16px; height: 16px; color: var(--accent); }
@@ -1351,10 +1388,10 @@ dialog.stage::backdrop { background: var(--bg); }
 .repeat-picks { clear: both; display: flex; flex-wrap: wrap; gap: 6px; padding-top: 4px; }
 .repeat-picks button {
   min-height: 40px; padding: 0 14px; border-radius: 20px; font-size: 0.875rem; font-weight: 700; color: var(--muted);
-  background: var(--well); border: 1.5px solid transparent; transition: transform 0.2s var(--spring), border-color 0.2s, color 0.2s;
+  background: var(--well); border: 1.5px solid transparent; transition: transform var(--t-quick) var(--spring-snap), border-color var(--t-quick), color var(--t-quick);
 }
 .repeat-picks button[aria-checked="true"] { color: var(--ink); border-color: var(--accent); background: oklch(var(--fill-lc, var(--accent-lc)) var(--accent-h, var(--h)) / 0.15); }
-.repeat-picks button:active { transform: scale(0.94); }
+.repeat-picks button:is(:active, [data-pressed]) { transform: scale(var(--press-m)); transition-duration: var(--t-press); transition-timing-function: var(--ease-out); }
 .due-chip .again { width: 14px; height: 14px; margin-left: -1px; opacity: 0.85; }
 
 /* Stars: pinned to the top, with a little light of their own */
@@ -1363,9 +1400,9 @@ dialog.stage::backdrop { background: var(--bg); }
 .row[data-star] > .card { border-color: oklch(0.83 0.15 85 / 0.75); box-shadow: var(--shadow), 0 0 0 1px oklch(0.83 0.15 85 / 0.35), 0 8px 24px -12px oklch(0.8 0.16 80 / 0.7); }
 .tool-star[aria-pressed="true"] svg { color: oklch(0.8 0.16 82); }
 .card.starring { animation: starring 0.7s var(--ease-out); }
-.card.starring .star-mark { animation: star-pop 0.6s var(--spring); }
+.card.starring .star-mark { animation: star-pop var(--t-pop) var(--spring-pop) backwards; }
 @keyframes starring { 0% { box-shadow: var(--shadow), 0 0 0 0 oklch(0.85 0.17 85 / 0.8); } 100% { box-shadow: var(--shadow), 0 0 0 14px oklch(0.85 0.17 85 / 0); } }
-@keyframes star-pop { from { transform: scale(0) rotate(-90deg); } }
+@keyframes star-pop { from { transform: scale(0.4) rotate(-90deg); opacity: 0; } 30% { opacity: 1; } }
 
 /* Today: what is due, across every list, above them all */
 .today-tile {
@@ -1375,33 +1412,33 @@ dialog.stage::backdrop { background: var(--bg); }
   color: oklch(0.22 0.05 60);
   background: radial-gradient(120% 160% at 0% 0%, oklch(1 0 0 / 0.25), transparent 55%), linear-gradient(140deg, oklch(var(--tl) var(--tc) var(--th)), oklch(calc(var(--tl) - 0.06) var(--tc) var(--t2)));
   border: 1px solid oklch(1 0 0 / 0.2); box-shadow: inset 0 1px 0 oklch(1 0 0 / 0.35), 0 14px 30px -16px oklch(0.75 0.16 60 / 0.8);
-  animation: tile-in 0.5s var(--ease-out) both;
+  transition: transform var(--t-quick) var(--spring-snap);
 }
 .today-tile[hidden] { display: none; }
 .today-tile[data-late] { --tl: 0.5; --tc: 0.19; --th: 28; --t2: 12; color: oklch(0.99 0.01 20); box-shadow: inset 0 1px 0 oklch(1 0 0 / 0.25), 0 14px 30px -16px oklch(0.5 0.19 25 / 0.9); }
 .today-mark { flex: none; width: 42px; height: 42px; border-radius: 50%; display: grid; place-items: center; background: color-mix(in oklch, currentColor 14%, transparent); }
-.today-mark svg { width: 22px; height: 22px; animation: ring-bell 3s ease-in-out 1s infinite; transform-origin: 50% 15%; }
+.today-mark svg { width: 22px; height: 22px; animation: ring-bell 3s ease-in-out 1s 2; transform-origin: 50% 15%; }
 .today-body { flex: 1; min-width: 0; display: grid; gap: 1px; }
 .today-title { font: 750 1.1875rem/1.15 var(--font-display); letter-spacing: -0.015em; }
 .today-count { font-size: 0.875rem; font-weight: 700; }
 .today-names { font-size: 0.8125rem; font-weight: 500; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .today-go { flex: none; width: 22px; height: 22px; transform: scaleX(-1); opacity: 0.8; }
-.today-tile:active { transform: scale(0.985); transition: transform 0.12s; }
+.today-tile:is(:active, [data-pressed]) { transform: scale(var(--press-l)); transition-duration: var(--t-press); transition-timing-function: var(--ease-out); }
 
 /* Harmonise */
 .harmony-picks { clear: both; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; padding-top: 4px; }
 .harmony-picks button {
   display: grid; gap: 8px; padding: 10px 12px 12px; border-radius: 16px; text-align: left; font-weight: 700; font-size: 0.875rem;
-  background: var(--well); border: 1.5px solid transparent; transition: transform 0.2s var(--spring), border-color 0.2s;
+  background: var(--well); border: 1.5px solid transparent; transition: transform var(--t-quick) var(--spring-snap), border-color var(--t-quick);
 }
 .harmony-picks button i { display: block; height: 22px; border-radius: 11px; box-shadow: inset 0 1px 0 oklch(1 0 0 / 0.3); }
-.harmony-picks button:active { transform: scale(0.96); }
-@media (hover: hover) { .harmony-picks button:hover { border-color: var(--accent); } }
+.harmony-picks button:is(:active, [data-pressed]) { transform: scale(var(--press-m)); transition-duration: var(--t-press); transition-timing-function: var(--ease-out); }
+@media (hover: hover) and (pointer: fine) { .harmony-picks button:hover { border-color: var(--accent); } }
 @media (prefers-reduced-motion: reduce) { .progress i { transition: none; } .today-tile, .when-chip, .card.starring, .card.starring .star-mark, .today-mark svg { animation: none !important; } }
 
 /* ---------- round 7: rename in place, tap below to add, sweep done ---------- */
 .title, .tile-name { -webkit-touch-callout: none; -webkit-user-select: none; user-select: none; }
-.tile-name { justify-self: start; max-width: 100%; transition: transform 0.35s var(--spring); }
+.tile-name { justify-self: start; max-width: 100%; transition: transform var(--t-snap) var(--spring-snap); }
 .title.holding, .tile-name.holding { animation: hold-swell 0.46s var(--ease-out) forwards; }
 @keyframes hold-swell { to { transform: scale(1.035); text-shadow: 0 0 18px color-mix(in oklch, currentColor 45%, transparent); } }
 .title.renaming { padding-bottom: 2px; }
@@ -1409,7 +1446,7 @@ dialog.stage::backdrop { background: var(--bg); }
   display: block; width: 100%; min-width: 0; margin: 0; padding: 0 0 3px; border: 0; border-radius: 0; background: none; color: inherit;
   font: inherit; letter-spacing: inherit; caret-color: currentColor; outline: none;
   background-image: linear-gradient(currentColor, currentColor); background-repeat: no-repeat; background-position: 0 100%; background-size: 100% 2px;
-  animation: rename-in 0.42s var(--spring);
+  animation: rename-in var(--t-pop) var(--spring-pop);
 }
 .rename-field::selection { background: color-mix(in oklch, currentColor 28%, transparent); }
 @keyframes rename-in { from { background-size: 0% 2px; transform: scale(1.06); filter: drop-shadow(0 0 10px color-mix(in oklch, currentColor 50%, transparent)); } }
@@ -1418,13 +1455,13 @@ dialog.stage::backdrop { background: var(--bg); }
   position: absolute; z-index: 2; top: var(--top); left: var(--left); right: 56px; width: auto;
   font: 700 1.1875rem/1.2 var(--font-display); letter-spacing: -0.015em;
 }
-.renamed { animation: renamed 0.6s var(--spring); }
+.renamed { animation: renamed var(--t-pop) var(--ease-out); }
 @keyframes renamed { 30% { transform: scale(1.06); } }
 
 .tail { position: relative; min-height: max(120px, 22vh); margin-top: 6px; display: flex; justify-content: center; padding-top: 18px; cursor: text; }
-.tail-hint { display: inline-flex; align-items: center; gap: 6px; height: 28px; padding: 0 12px; border-radius: 14px; font-size: 0.8125rem; font-weight: 600; color: var(--muted); opacity: 0; transition: opacity 0.25s; pointer-events: none; }
+.tail-hint { display: inline-flex; align-items: center; gap: 6px; height: 28px; padding: 0 12px; border-radius: 14px; font-size: 0.8125rem; font-weight: 600; color: var(--muted); opacity: 0; transition: opacity var(--t-quick); pointer-events: none; }
 .tail-hint svg { width: 15px; height: 15px; }
-@media (hover: hover) { .tail:hover .tail-hint { opacity: 1; } }
+@media (hover: hover) and (pointer: fine) { .tail:hover .tail-hint { opacity: 1; } }
 .tail:active .tail-hint { opacity: 1; }
 #content, .ghost-content { position: relative; }
 /* Pulling up past the end of a list: a pill rises from the bottom edge. Script moves it with the finger
@@ -1475,18 +1512,110 @@ dialog.stage::backdrop { background: var(--bg); }
 .swept-ride { position: absolute; inset: 0; }
 .swept-ride > * { position: absolute; margin: 0; }
 
+/* ================= MOTION (round 8) =================
+   Everything new for the motion overhaul lives in this one block. It reads the tokens in :root
+   (--t-*, --ease-*, --spring-*, --press-*) and never a raw duration, so the whole app moves with one voice. */
+
+/* numbers that roll when they change (script: rollText). The digits themselves are always the new value;
+   while they roll they are unpainted and two stand-ins move in their place. */
+.num { display: inline-block; position: relative; }
+.num.rolling { -webkit-text-fill-color: transparent; }
+.num.rolling::before, .num.rolling::after { position: absolute; left: 0; top: 0; -webkit-text-fill-color: currentColor; pointer-events: none; }
+.num.rolling::before { content: attr(data-was); }
+.num.rolling::after { content: attr(data-now); }
+
+/* a row that crosses others on its way (a star, a reopen, an Undo): solid, on top, lifted for the trip */
+.row.travelling { z-index: 3; }
+.row.travelling > .card { background: var(--surface-hi); }
+.row.travelling > .card::after, .dragging > .card::after, .dragging > .tile::after { opacity: 1; }
+.row > .card::after {
+  content: ""; position: absolute; inset: 0; z-index: -1; border-radius: inherit; pointer-events: none; opacity: 0;
+  box-shadow: 0 22px 44px -12px oklch(0 0 0 / 0.7); transition: opacity var(--t-quick) var(--ease-out);
+}
+
+/* A tile and its list's header are one thing (script: runMorph). While one becomes the other the list pane is
+   simply there, with no paint of its own: a plate wearing the header's paint travels between the two places
+   and the room fades in or out behind it. Transform and opacity only, on two small layers. */
+.pane.morphing { transition: none !important; transform: none !important; opacity: 1 !important; visibility: visible !important; background: none; }
+.pane.morphing > .bar { background: none !important; box-shadow: none !important; }
+.pane.morphing.folding { pointer-events: none; }                      /* going back: the Lists screen underneath already takes every touch */
+.pane.under { transition: none !important; transform: none !important; opacity: 1 !important; visibility: visible !important; }
+.pane.morphing, .pane.under { isolation: isolate; }                  /* each pane keeps its own layers: nothing of the screen underneath shows over the plate */
+.pane.gone { transition: none !important; }
+.pane > .morph-room, .pane > .morph-plate { position: absolute; z-index: 0; pointer-events: none; }
+.pane > .morph-plate { z-index: 2; }                                  /* over the rows, which rise in or fade out beneath it, */
+.pane.morphing > .bar { z-index: 3; }                                 /* and under the header's own words and buttons */
+.pane > .morph-room { inset: 0; background: var(--room); }
+.pane > .morph-plate { left: 0; top: 0; transform-origin: 0 0; will-change: transform; overflow: hidden; }
+/* the tile's own paint over the plate at the tile's end of the move: where a theme paints the two differently
+   (Black Gold), the colour is carried across rather than cut */
+.morph-plate > i {
+  position: absolute; inset: 0;
+  background: radial-gradient(120% 140% at 0% 0%, oklch(1 0 0 / 0.16), transparent 55%), linear-gradient(150deg, var(--tile), var(--tile2));
+}
+.tile-row.is-source { visibility: hidden; }
+#title { transform-origin: 0 0; }
+
+/* Launch (boot.js sets data-boot before the first paint; app.js lifts it when the first screen is drawn).
+   Until then only the room's colour shows: never a half-built header, never another theme. If the start
+   takes long enough to notice, the mark fades in to say the app is on its way. */
+[data-boot] #app > * { visibility: hidden; }
+[data-boot] .pane { transition: none; }
+#boot { position: fixed; inset: 0; z-index: 70; display: grid; place-items: center; pointer-events: none; opacity: 0; color: var(--accent); }
+#boot .mark { width: 56px; height: 56px; }
+[data-boot] #boot { animation: boot-in 0.3s 0.4s both; }
+@keyframes boot-in { to { opacity: 0.9; } }
+
+/* Pressed. Script marks whatever a finger lands on with data-pressed in the same frame (touch does not reliably
+   give :active at touch-down); :active covers the mouse and the keyboard. Down in --t-press, back up with
+   --spring-snap. Three depths: round controls, buttons and chips, and whole cards. No sound: a press is not an action. */
+@media (prefers-reduced-motion: no-preference) {
+  :is(.row-btn, .target-btn, .link-btn, .danger-text, .done-toggle, .when-chip, #toast-undo, .steps-chip, .due-chip, .row-x, .step-x, .edit-tools button, .pager button, .handle, .segmented label, .swatch, .icon-pick) {
+    transition: transform var(--t-quick) var(--spring-snap), background-color var(--t-quick), color var(--t-quick), opacity var(--t-quick);
+  }
+  :is(.row-btn, .target-btn, .link-btn, .danger-text, .done-toggle, .when-chip, #toast-undo, .steps-chip, .due-chip, .edit-tools button, .segmented label):is(:active, [data-pressed]) {
+    transform: scale(var(--press-m)); transition-duration: var(--t-press); transition-timing-function: var(--ease-out);
+  }
+  :is(.row-x, .step-x, .pager button, .swatch, .icon-pick):is(:active, [data-pressed]) { transform: scale(var(--press-s)); transition-duration: var(--t-press); transition-timing-function: var(--ease-out); }
+  .capture.has-text .add-btn:is(:active, [data-pressed]) { transform: scale(var(--press-m)); transition-duration: var(--t-press); }
+  :is(.agenda-item, .result, .notice, .theme-card, .pack-card) { transition: transform var(--t-quick) var(--spring-snap), border-color var(--t-quick), background-color var(--t-quick), filter var(--t-press); }
+  :is(.agenda-item, .result, .notice):is(:active, [data-pressed]), label:is(:active, [data-pressed]) > :is(.theme-card, .pack-card) { transform: scale(var(--press-l)); transition-duration: var(--t-press); transition-timing-function: var(--ease-out); }
+  /* the tick circle: it dips and fills a little before it is let go */
+  .check:is(:active, [data-pressed]) input { transform: scale(0.86); border-color: var(--accent); background-color: oklch(var(--accent-lc) var(--accent-h, var(--h)) / 0.18); transition-duration: var(--t-press); transition-timing-function: var(--ease-out); }
+  .check:is(:active, [data-pressed]) input:checked { background: var(--jewel); }
+  /* the grip wakes */
+  .handle svg { transition: transform var(--t-quick) var(--spring-snap), opacity var(--t-quick); }
+  .handle:is(:active, [data-pressed]) svg { transform: scale(1.2); opacity: 1; transition-duration: var(--t-press); }
+  /* the row's own body: a moment later than the rest, so a scroll that begins on a row never flashes. It uses
+     `scale`, not transform, which belongs to the swipe. This is also the first beat of the hold that lifts a row. */
+  .row > .card { transition: scale var(--t-quick) var(--spring-snap); }
+  .row > .card:has(> .text:is(:active, [data-pressed])) { scale: var(--press-l); transition: scale var(--t-press) var(--ease-out) 70ms; }
+  /* switches: the thumb leans the way it is about to go */
+  .switch::after { transform-origin: 0 50%; }
+  .switch[aria-checked="true"]::after { transform-origin: 100% 50%; }
+  .switch:is(:active, [data-pressed])::after { transform: scaleX(1.15); }
+  .switch[aria-checked="true"]:is(:active, [data-pressed])::after { transform: translateX(24px) scaleX(1.15); }
+}
+/* Hover: only where a pointer can really hover, colour and light only, never a move. */
+@media (hover: hover) and (pointer: fine) {
+  .tile, .today-tile, #list .row:not([data-done]) > .card, .result, .agenda-item, .theme-card, .pack-card { transition-property: transform, scale, filter, --lit, border-color, background-color; }
+  .tile:hover, .today-tile:hover { filter: brightness(1.06); }
+  #list .row:not([data-done], .draft) > .card:not(.editing):hover, .result:hover, .agenda-item:hover, label:hover > :is(.theme-card, .pack-card) { filter: brightness(1.07); }
+}
+/* ================= end of MOTION (round 8) ================= */
+
 /* Swiping a list: the card follows the finger to a stop and is held there (script). The strip behind it stays
    quiet on the way and, at a stop, takes that stop's colour, mark and words together: gold to sweep the done
    tasks, red to delete the list, the accent to add a task. Letting go is never a guess. */
 [data-swipe] > .tile { transition: --lit 0.5s ease-out; }                      /* under the finger: no lag at all */
-[data-swipe] > .tile.snap { transition: transform 0.28s var(--spring), --lit 0.5s ease-out; }      /* caught by a stop, or let go of by one */
-[data-swipe] > .tile.spring, .tile.spring { transition: transform 0.42s cubic-bezier(0.32, 0.72, 0, 1), --lit 0.5s ease-out; }   /* home, without a bounce that would show the strip on the far side */
-.tile-row[data-swipe] { background: var(--sunk); color: var(--ink); transition: background-color 0.16s, color 0.16s; }
+[data-swipe] > .tile.snap { transition: transform 0.28s var(--spring-snap), --lit 0.5s ease-out; }      /* caught by a stop, or let go of by one */
+[data-swipe] > .tile.spring, .tile.spring { transition: transform 0.42s var(--ease-drawer), --lit 0.5s ease-out; }   /* home, without a bounce that would show the strip on the far side */
+.tile-row[data-swipe] { background: var(--sunk); color: var(--ink); transition: background-color var(--t-quick), color var(--t-quick); }
 .tile-row[data-swipe="complete"][data-armed] { background: var(--accent); color: var(--on-accent); }
 .tile-row[data-swipe="delete"][data-armed] { background: var(--danger); color: var(--on-danger); }
 .tile-row[data-swipe="delete"][data-zone="sweep"]:not([data-armed]) { background: oklch(0.84 0.15 85); color: oklch(0.26 0.06 70); }
 .tile-row > .reveal { width: 118px; }
-.act { grid-area: 1 / 1; display: grid; justify-items: center; gap: 2px; opacity: 0; transform: scale(0.84); pointer-events: none; transition: opacity 0.14s, transform 0.3s var(--spring); }
+.act { grid-area: 1 / 1; display: grid; justify-items: center; gap: 2px; opacity: 0; transform: scale(0.84); pointer-events: none; transition: opacity 0.14s, transform var(--t-quick) var(--ease-out); }
 .act svg, .tile-row[data-armed] > .reveal .act svg { width: 24px; height: 24px; transform: none; }
 .act b { font-size: 0.75rem; font-weight: 700; line-height: 1.2; white-space: nowrap; opacity: 0; transition: opacity 0.14s; }
 /* which mark is on show: the one the swipe is heading for, then the one it has reached */
@@ -1552,6 +1681,7 @@ dialog.stage::backdrop { background: var(--bg); }
   <symbol id="i-sweep" viewBox="0 0 24 24"><g transform="rotate(38 12 12) translate(0 .4)" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round"><path d="M12 1.2v7.4M8.8 9.9h6.4" stroke-width="2.2"/><path d="M10.2 13.1L7.5 20.2M12 13.1v7.3M13.8 13.1l2.7 7.1" stroke-width="3.2"/></g><path d="M19 16l.72 1.68 1.68.72-1.68.72-.72 1.68-.72-1.68-1.68-.72 1.68-.72z" fill="currentColor"/></symbol>
 </svg>
 
+<div id="boot" aria-hidden="true"><svg class="mark"><use href="#i-mark"/></svg></div>
 <div id="app" data-view="list">
   <section id="home" class="pane hue" aria-label="All lists">
     <header class="bar">
@@ -3349,7 +3479,9 @@ function createSound({ enabled = true, pack = 'classic' } = {}) {
   // Lets tests (and nothing else) observe which cues were asked for.
   const tell = detail => document.dispatchEvent(new CustomEvent('quiet:cue', { detail }));
 
+  let lastAt = -Infinity;          // when a cue was last asked for: lets a smaller cue give way to one that has just sounded
   function play(name, detail) {
+    lastAt = performance.now();
     const played = SOUND_CUES.includes(name) && sounding(() => kit(current).cues[name](detail));
     tell({ name, played, step: detail?.step, pack: current });
     return played;
@@ -3375,6 +3507,7 @@ function createSound({ enabled = true, pack = 'classic' } = {}) {
   return {
     play,
     demo,
+    get lastAt() { return lastAt; },
     get enabled() { return on; },
     setEnabled(value) {
       on = !!value;
@@ -3386,6 +3519,122 @@ function createSound({ enabled = true, pack = 'classic' } = {}) {
     // Chooses the pack every cue is played in from now on. An unknown name changes nothing. Returns the pack in use.
     setPack(id) { if (VOICES[id]) current = id; return current; },
   };
+}
+
+// One motion system for the whole app. The stylesheet holds the same values as custom properties
+// (--t-press, --t-quick, --t-move, --t-enter, --t-slow, --ease-drawer, --spring-snap, --spring-pop);
+// this is their mirror for animations started from script. Nothing here knows about lists or tasks.
+//
+// What each value is for:
+//   press  a finger goes down or comes up                    quick  a small state changes; every exit of a small thing
+//   move   something on screen goes from A to B              enter  a surface arrives (sheet, pane, tile into header)
+//   slow   progress that fills, and nothing else
+//   out    arrivals and answers        ease  A-to-B moves        drawer  sheets, panes and the header morph
+//   snap   where a finger let go (settles in 320ms)          pop    a confirmation of something done (460ms)
+
+const REAL_SPRINGS = typeof CSS !== 'undefined' && CSS.supports?.('transition-timing-function', 'linear(0, 1)');
+const SPRING_FALLBACK = 'cubic-bezier(0.3, 1.3, 0.5, 1)';        // an engine that cannot parse linear() would throw on it
+const MOTION = {
+  press: 110, quick: 160, move: 260, enter: 380, slow: 600, stagger: 30, rise: 12,
+  snapFor: 320, popFor: 460,
+  out: 'cubic-bezier(0.16, 1, 0.3, 1)',
+  ease: 'cubic-bezier(0.2, 0.8, 0.2, 1)',
+  drawer: 'cubic-bezier(0.32, 0.72, 0, 1)',
+  in: 'cubic-bezier(0.5, 0, 0.9, 0.4)',        // only for a card that has been thrown or sent off the screen: it gathers speed as it goes
+  snap: REAL_SPRINGS ? 'linear(0, 0.024 3%, 0.104 6.8%, 0.198 10%, 0.534 20.5%, 0.711 27.3%, 0.833 33.5%, 0.92 40.3%, 0.981 48.5%, 1.01 58.5%, 1.015 69.5%, 1)' : SPRING_FALLBACK,
+  pop: REAL_SPRINGS ? 'linear(0, 0.029 2.3%, 0.128 5%, 0.268 7.8%, 0.683 15%, 0.794 17.3%, 0.89 19.5%, 0.969 21.8%, 1.03 24%, 1.075 26.3%, 1.104 28.5%, 1.125 32%, 1.121 36%, 1.018 52%, 0.988 61.3%, 1)' : SPRING_FALLBACK,
+};
+// Reduce Motion: meaning stays (what appeared, what left, what is chosen), travel goes.
+const stillMotion = matchMedia('(prefers-reduced-motion: reduce)');
+
+// Runs `then` when an animation has ended, however it ended (finished, cancelled, or its node removed).
+const afterMotion = (animation, then) => { animation.finished.then(then, then); return animation; };
+
+// Arriving content: each node rises a little and fades in, one after another. At most eight are staggered;
+// the rest arrive with the eighth. Nothing is set on the nodes, so a redraw cannot replay it and nothing
+// needs cleaning up. With Reduce Motion: one short fade, no travel.
+function riseIn(nodes, { delay = 0, step = MOTION.stagger, by = MOTION.rise, duration = MOTION.enter } = {}) {
+  const list = [...nodes].filter(node => node?.isConnected);
+  if (stillMotion.matches) return list.map(node => node.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 120, easing: 'linear' }));
+  return list.map((node, i) => node.animate(
+    [{ opacity: 0, transform: `translateY(${by}px)` }, { opacity: 1, transform: 'none' }],
+    { duration, delay: delay + Math.min(i, 7) * step, easing: MOTION.out, fill: 'backwards' }));
+}
+
+// The frame a node is drawn in right now, mid-animation or not: what an interrupted move starts from.
+const shownTransform = node => { const now = getComputedStyle(node).transform; return now === 'none' ? 'none' : now; };
+const shownY = node => new DOMMatrixReadOnly(getComputedStyle(node).transform).m42;
+
+// How fast a finger is moving, in px/ms, from its last few samples (so one late event cannot zero it).
+function speedometer() {
+  const seen = [];
+  return {
+    add(value, time) { seen.push([value, time]); if (seen.length > 5) seen.shift(); },
+    // at the moment of letting go (`now`): a finger that stopped and rested before lifting has no speed left
+    at(now) {
+      if (seen.length < 2) return 0;
+      const [v1, t1] = seen.at(-1), [v0, t0] = seen.find(([, t]) => t1 - t <= 100);
+      return t1 > t0 && now - t1 < 90 ? (v1 - v0) / (t1 - t0) : 0;
+    },
+  };
+}
+// Past an edge the thing follows less and less: it slows before it stops, as real things do.
+const rubberBand = (over, room, give = 0.55) => (over * room * give) / (room + give * Math.abs(over));
+
+// A number that changed rolls: the old one leaves upward as the new one comes up from below. The node's own
+// text is already the new value (screen readers and tests read it at once); what moves is two painted
+// stand-ins (its ::before and ::after, fed from data-was and data-now) while the real digits are unpainted.
+const rolling = new WeakMap();   // node -> the two animations of a roll in progress
+function rollText(node, from, to, { delay = 0 } = {}) {
+  if (stillMotion.matches || from === to || !node?.isConnected) return;
+  for (const running of rolling.get(node) ?? []) running.cancel();
+  node.dataset.was = from; node.dataset.now = to;
+  node.classList.add('rolling');
+  const timing = { duration: MOTION.quick + 20, delay, easing: MOTION.out, fill: 'both' };
+  let pair = [];
+  try {
+    pair = [node.animate([{ opacity: 1, transform: 'none' }, { opacity: 0, transform: 'translateY(-70%)' }], { ...timing, pseudoElement: '::before' }),
+      node.animate([{ opacity: 0, transform: 'translateY(70%)' }, { opacity: 1, transform: 'none' }], { ...timing, pseudoElement: '::after' })];
+  } catch { /* an engine that cannot animate a pseudo-element simply shows the new number */ }
+  rolling.set(node, pair);
+  const rest = () => {
+    if (rolling.get(node) !== pair) return;
+    for (const move of pair) move.cancel();
+    rolling.delete(node); node.classList.remove('rolling'); delete node.dataset.was; delete node.dataset.now;
+  };
+  if (pair.length) pair[1].finished.then(rest, () => {}); else rest();
+}
+// Writes a short line such as "5 open · 2 done" with each number in its own box, so that a number which
+// changes can roll while the words around it stay still. Says whether any number changed.
+function writeCount(node, text, { roll = false, delay = 0 } = {}) {
+  const parts = String(text).split(/(\d+)/), words = parts.filter((_, i) => i % 2 === 0).join('#');
+  const boxes = [...node.querySelectorAll(':scope > .num')];
+  if (node.dataset.words === words && boxes.length === (parts.length - 1) / 2) {
+    let changed = false;
+    boxes.forEach((box, i) => {
+      const now = parts[i * 2 + 1], was = box.dataset.now ?? box.textContent;
+      if (box.textContent === now) return;
+      box.textContent = now; changed = true;
+      if (roll) rollText(box, was, now, { delay });
+    });
+    return changed;
+  }
+  node.dataset.words = words;
+  node.replaceChildren(...parts.map((part, i) => {
+    if (i % 2 === 0) return document.createTextNode(part);
+    const box = document.createElement('span'); box.className = 'num'; box.textContent = part; return box;
+  }));
+  return true;
+}
+
+// A box whose height has just changed is shown growing (or closing) to its new size: it is clipped from
+// its old lower edge to its new one, in step with whatever is gliding below it. `extra` is how much taller
+// it became (negative: shorter, in which case the caller keeps the old content on show while it closes).
+function growClip(node, extra, { duration = MOTION.move, easing = MOTION.ease, radius = '16px' } = {}) {
+  if (stillMotion.matches || !node?.isConnected || Math.abs(extra) < 1) return null;
+  const from = extra > 0 ? `inset(0 0 ${extra}px 0 round ${radius})` : `inset(0 0 0 0 round ${radius})`;
+  const to = extra > 0 ? `inset(0 0 0 0 round ${radius})` : `inset(0 0 ${-extra}px 0 round ${radius})`;
+  return node.animate([{ clipPath: from }, { clipPath: to }], { duration, easing });
 }
 
 
@@ -3407,12 +3656,15 @@ const GEMS = Object.fromEntries(WHEEL.map(key => [key, PALETTE[key][0]]));
 const colourOf = color => PALETTE[color] ?? PALETTE.lavender;
 const hueOf = list => colourOf(list?.color)[3];
 // Paints a node (and everything inside it) in a list's colour.
+// A colour that is already there is not written again: a redraw must not restyle everything under the node.
 const tint = (node, color) => {
-  const [, l, c, h, h2] = colourOf(color);
-  node.style.setProperty('--h', h); node.style.setProperty('--h2', h2);
-  node.style.setProperty('--cl', l); node.style.setProperty('--cc', c);
+  const [, l, c, h, h2] = colourOf(color), style = node.style;
+  if (style.getPropertyValue('--h') === String(h) && style.getPropertyValue('--cl') === String(l) && style.getPropertyValue('--cc') === String(c)) return;
+  style.setProperty('--h', h); style.setProperty('--h2', h2);
+  style.setProperty('--cl', l); style.setProperty('--cc', c);
 };
 const UI_KEY = 'quiet-list-ui';
+const LOOK_KEY = 'quiet-list-look';        // the look last on screen, for boot.js
 const SVG = 'http://www.w3.org/2000/svg';
 
 const storage = safeStorage();
@@ -3448,6 +3700,17 @@ function applyTheme() {
   const glass = prefs.surface === 'glass';
   root.dataset.surface = glass ? 'glass' : 'solid';
   root.style.setProperty('--glass', glass ? String(glassLevel() / 100) : '0');
+  rememberLook();
+}
+// What the page looks like right now, kept for the next launch: boot.js puts it back before anything is drawn.
+function rememberLook(room) {
+  const root = document.documentElement, style = root.style;
+  let look = {};
+  try { look = JSON.parse(storage.getItem(LOOK_KEY)) || {}; } catch { look = {}; }
+  Object.assign(look, { theme: root.dataset.theme, auto: themeChoice() === 'auto', size: root.dataset.size, cards: root.dataset.cards, surface: root.dataset.surface, glass: style.getPropertyValue('--glass') });
+  if (style.getPropertyValue('--h')) look.tint = ['--cl', '--cc', '--h', '--h2'].map(name => style.getPropertyValue(name));
+  if (room) look.room = room;
+  try { storage.setItem(LOOK_KEY, JSON.stringify(look)); } catch { /* cosmetic only */ }
 }
 applyTheme();
 // Sheets size themselves to the part of the screen that is actually visible (the keyboard shrinks it).
@@ -3533,9 +3796,14 @@ function sharedWords(list) {
   if (shared.role === 'member') return `Shared by ${shared.with}`;
   return shared.pending ? 'Invitation waiting' : `Shared with ${shared.with}`;
 }
-function fillMeta(node, list, text) {
-  node.textContent = text;
+function fillMeta(node, list, text, { roll = false, delay = 0 } = {}) {
+  let line = node.querySelector(':scope > .count-words');
+  if (!line) { line = el('span', 'count-words'); node.replaceChildren(line); }
+  writeCount(line, text, { roll, delay });
   const words = sharedWords(list);
+  if (node.dataset.shared === words) return;
+  node.dataset.shared = words;
+  while (line.nextSibling) line.nextSibling.remove();
   if (words) node.append(icon('i-people'), el('span', 'shared-words', words));
 }
 /* ---------- due dates ---------- */
@@ -3642,22 +3910,76 @@ function undo() {
 }
 
 /* ---------- rendering ---------- */
-function measure() {
-  const tops = new Map();
-  for (const li of content.querySelectorAll('.row')) tops.set(li.dataset.id, li.getBoundingClientRect().top);
-  for (const node of [$('done-wrap'), $('empty')]) if (!node.hidden) tops.set('#' + node.id, node.getBoundingClientRect().top);
-  for (const li of listsEl.children) tops.set(li.dataset.id, li.getBoundingClientRect().top);
-  return tops;
+// On a phone one screen is on show at a time, and only that one is drawn in the frame that answers a touch.
+const homeOnShow = () => wide.matches || view === 'home';
+const listOnShow = () => wide.matches || view === 'list';
+// What glides when the screen is redrawn: on a list its rows, the Done line and the empty note; on the Lists
+// screen the tiles and what sits around them. A screen that is not on show is never measured.
+function gliders() {
+  const nodes = [];
+  if (listOnShow()) nodes.push(...content.querySelectorAll('.row'), $('done-wrap'), $('empty'));
+  if (homeOnShow()) nodes.push($('due-open'), ...listsEl.children, $('new-list'), $('sync-line').parentElement);
+  return nodes.filter(node => !node.hidden);
 }
-function playFlip(before) {
-  for (const li of [...content.querySelectorAll('.row'), ...listsEl.children, $('done-wrap'), $('empty')]) {
-    const old = before.get(li.dataset.id ?? '#' + li.id);
-    if (old == null || li.classList.contains('entering')) continue;
-    const dy = old - li.getBoundingClientRect().top;
-    if (Math.abs(dy) > 1) {
-      li.animate([{ transform: `translateY(${dy}px)` }, { transform: 'none' }], { duration: 280, easing: 'cubic-bezier(0.2, 0.8, 0.2, 1)' });
-    }
-  }
+const gliderKey = node => node.dataset.id ?? '#' + (node.id || node.className);
+function measure() {
+  const seen = new Map();
+  for (const node of gliders()) seen.set(gliderKey(node), { top: node.getBoundingClientRect().top, zone: node.parentElement, rank: seen.size });
+  return seen;
+}
+// Everything that moved because of one change glides to its new place together. Read first, then write: every
+// position is taken in one pass before any animation starts, so layout is worked out once however long the list.
+//   delay: the others wait this long (a tick is being shown) before closing up
+//   skip:  a row that is leaving as a copy: its real node does not also cross the list
+//   lift:  the row the person moved: it travels on top of the ones it passes
+//   from:  a row that was not there before comes in from this many px to the side (an Undo); otherwise it fades in
+//   quick: a move made from the keyboard, where keys repeat
+const gliding = new Map();       // node -> its glide, while one is running
+function playFlip(before, { delay = 0, skip = null, lift = null, from = 0, quick = false } = {}) {
+  const nodes = gliders().filter(node => node.dataset.id !== skip || !node.classList.contains('row'));
+  for (const glide of gliding.values()) glide.cancel();        // one still running starts again from where it is drawn (it was measured there)
+  gliding.clear();
+  const now = nodes.map(node => node.getBoundingClientRect());
+  const wrapAt = nodes.indexOf($('done-wrap')), wrapWas = before.get('#done-wrap');
+  const wrapBy = wrapAt >= 0 && wrapWas ? wrapWas.top - now[wrapAt].top : 0;
+  // which rows changed their place among the others (a star, a reopen), as against being pushed along by one that did
+  const stayed = nodes.filter(node => node.classList.contains('row') && before.has(gliderKey(node)));
+  const order = stayed.map(gliderKey).sort((a, b) => before.get(a).rank - before.get(b).rank);
+  const jumped = new Set(stayed.filter((node, i) => Math.abs(order.indexOf(gliderKey(node)) - i) >= 2));
+  const arriving = [];
+  nodes.forEach((node, i) => {
+    const was = before.get(gliderKey(node)), row = node.classList.contains('row');
+    if (node.classList.contains('entering')) return;
+    if (!was) { if (row) arriving.push(node); return; }
+    // rows inside Done ride on their section, which glides as a whole: only the difference is theirs to make up
+    const dy = was.top - now[i].top - (node.parentElement === doneEl && Math.abs(wrapBy) > 1 ? wrapBy : 0);
+    if (Math.abs(dy) <= 1) return;
+    const far = row && (was.zone !== node.parentElement || jumped.has(node) || node.dataset.id === lift);
+    if (far && Math.abs(dy) > innerHeight) { arriving.push(node); return; }          // too far to follow: it appears where it now belongs
+    const glide = node.animate([{ transform: `translateY(${dy}px)` }, { transform: 'none' }],
+      { duration: quick ? 120 : far ? MOTION.move + Math.min(120, Math.abs(dy) / 4) : MOTION.move, delay, easing: MOTION.ease, fill: 'backwards' });
+    gliding.set(node, glide);
+    if (far) node.classList.add('travelling');
+    afterMotion(glide, () => { if (gliding.get(node) === glide) { gliding.delete(node); node.classList.remove('travelling'); } });
+  });
+  appear(arriving, { delay, from });
+}
+// Rows that were not there a moment ago (an Undo, a restore, a change made on another device) arrive where they
+// belong, one after another; an Undo brings its row back from the side it left by. Never with a sound.
+function appear(rows, { delay = 0, from = 0 } = {}) {
+  if (!rows.length || document.querySelector('.swept-away')) return;          // (not through a sweep that is still leaving)
+  rows.forEach((row, i) => {
+    if (calm.matches) { row.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 120 }); return; }
+    row.animate([{ opacity: 0, transform: from ? `translateX(${from}px)` : 'scale(0.97)' }, { opacity: 1, transform: 'none' }],
+      { duration: MOTION.move, delay: delay + Math.min(i, 7) * 40, easing: MOTION.out, fill: 'backwards' });
+  });
+}
+// Puts `nodes` into `parent` in this order, moving only what is out of place and dropping whatever else was there.
+function arrange(parent, nodes) {
+  const wanted = new Set(nodes);
+  for (const child of [...parent.children]) if (!wanted.has(child)) child.remove();
+  let at = parent.firstElementChild;
+  for (const node of nodes) { if (at === node) at = at.nextElementSibling; else parent.insertBefore(node, at); }
 }
 
 let expandedId = null;           // the open task whose steps are showing
@@ -3835,6 +4157,25 @@ function commitDraft({ keepFocus = true } = {}) {
 
 // How much of a list is done, 0 to 100: the bar on its header.
 const progressOf = list => (list.tasks.length ? Math.round(100 * list.tasks.filter(t => t.done).length / list.tasks.length) : 0);
+// A row is kept from one redraw to the next: a task that reads the same is the same node afterwards. So nothing
+// about it starts again (an entrance, a bell, a fade half-way), and a redraw costs what changed, not the list.
+const rowCache = new Map();      // task id -> { sig, li }
+function keptRow(task, index, openTasks) {
+  const editing = editingId === task.id;
+  const sig = JSON.stringify([task, task.due ? dueLabel(task.due) + dueState(task.due) : 0, expandedId === task.id,
+    editing ? [index, openTasks.length, state.lists.filter(l => !isGuest(l)).length < 2 || isGuest(current())] : 0]);
+  const kept = rowCache.get(task.id), li = kept?.li;
+  if (kept?.sig === sig && !li.hasAttribute('data-swipe') && !li.classList.contains('dragging')) {
+    li.classList.remove('entering');
+    li.style.transform = '';                                   // (it may have been parted to make room for a drag)
+    const box = li.querySelector(':scope > .card > .check input');
+    if (box) box.checked = task.done;                          // a tick the model refused is taken back
+    return li;
+  }
+  const fresh = rowEl(task, index, openTasks);
+  rowCache.set(task.id, { sig, li: fresh });
+  return fresh;
+}
 let paintedListId = null;        // the list the header is showing
 function renderList() {
   const list = current();
@@ -3847,36 +4188,38 @@ function renderList() {
   const swapped = paintedListId !== list.id;        // another list: it appears as it is, nothing animates across from the last one
   paintedListId = list.id;
   listPane.classList.toggle('swap', swapped);
+  if (swapped) rowCache.clear();
   if (renaming?.where !== 'title') title.textContent = list.name;
   title.classList.toggle('pop', !swapped && !!list.icon && title.dataset.icon !== list.icon);   // the icon pops only when it was just chosen
   title.dataset.icon = list.icon ?? '';
   title.classList.toggle('has-icon', !!list.icon);
-  fillMeta($('count'), list, countText(list));
+  fillMeta($('count'), list, countText(list), { roll: !swapped && listOnShow(), delay: rollDelay });
   bar.style.setProperty('--p', String(progressOf(list)));
   $('focus-open').toggleAttribute('data-on', !!focusSession());
   $('focus-open').setAttribute('aria-label', focusSession() ? 'Back to your three tasks' : 'Focus on three tasks');
-  document.title = `${list.name} · Quiet List`;
-  tint(document.documentElement, list?.color);
-  // The Lists screen has its own copy, refreshed only while it is on show, so opening a list
-  // does not recolour the screen being left before the new one has covered it.
-  if (wide.matches || view === 'home') tint(home, list?.color);
-  paintBrowserChrome();
 
-  openEl.replaceChildren(...openTasks.map((t, i) => rowEl(t, i, openTasks)));
+  const rows = openTasks.map((t, i) => keptRow(t, i, openTasks));
   if (draft) {
-    const before = draft.beforeId ? openEl.querySelector(`.row[data-id="${CSS.escape(draft.beforeId)}"]`) : null;
-    openEl.insertBefore(draftEl(), before);
+    draft.li ??= draftEl();
+    const at = draft.beforeId ? rows.findIndex(li => li.dataset.id === draft.beforeId) : -1;
+    rows.splice(at < 0 ? rows.length : at, 0, draft.li);
   }
+  arrange(openEl, rows);
   openEl.hidden = !openTasks.length && !draft;
-  doneEl.replaceChildren(...doneTasks.map(t => rowEl(t)));
+  arrange(doneEl, doneTasks.map(t => keptRow(t)));
+  const live = new Set(list.tasks.map(t => t.id));
+  for (const id of rowCache.keys()) if (!live.has(id)) rowCache.delete(id);
 
   $('empty').hidden = openTasks.length > 0 || !!draft;
   [$('empty-title').textContent, $('empty-text').textContent] = emptyWords(list);
   $('empty').dataset.kind = list.tasks.length ? 'clear' : 'fresh';
 
   $('done-wrap').hidden = !doneTasks.length;
-  $('done-toggle').textContent = `${doneTasks.length} done`;
-  $('done-toggle').setAttribute('aria-expanded', String(doneOpen));
+  const toggle = $('done-toggle');
+  if (writeCount(toggle, `${doneTasks.length} done`, { roll: !swapped && listOnShow(), delay: rollDelay }) && rollDelay && !swapped && !calm.matches && doneTasks.length) {
+    toggle.animate([{ transform: 'scale(1)' }, { transform: 'scale(1.08)' }, { transform: 'scale(1)' }], { duration: MOTION.move, delay: rollDelay, easing: MOTION.out });   // "N done" answers once the task has gone into it
+  }
+  toggle.setAttribute('aria-expanded', String(doneOpen));
   doneEl.hidden = !doneOpen;
   $('clear-done').setAttribute('aria-label', `Sweep ${plural(doneTasks.length, 'done task')}`);
 
@@ -3893,30 +4236,46 @@ function renderList() {
   for (const area of content.querySelectorAll('.edit-text')) autosize(area);
   if (swapped) { void listPane.offsetWidth; listPane.classList.remove('swap'); }       // the new colours and the bar are in place before transitions are allowed again
 }
+let rollDelay = 0;               // ms a changed count waits before it rolls: the task that caused it is still on its way
 
 // The mark beside a list's name: a ring that fills as its tasks get done, around its icon (or a small stone).
+// Painting it again only moves the ring, so the fill is seen to grow from where it was.
 function paintMark(node, list, glyph) {
   const total = list?.tasks.length ?? 0, done = list ? list.tasks.filter(t => t.done).length : 0;
-  const ring = document.createElementNS(SVG, 'svg'); ring.setAttribute('viewBox', '0 0 36 36'); ring.setAttribute('class', 'ring');
-  const track = document.createElementNS(SVG, 'circle'), arc = document.createElementNS(SVG, 'circle');
-  for (const c of [track, arc]) { c.setAttribute('cx', '18'); c.setAttribute('cy', '18'); c.setAttribute('r', '15.5'); c.setAttribute('pathLength', '100'); }
-  track.setAttribute('class', 'ring-track'); arc.setAttribute('class', 'ring-arc');
   const share = total ? Math.round(done / total * 100) : 0;
-  arc.style.setProperty('--p', String(share));
+  let arc = node.querySelector('.ring-arc');
+  if (!arc || node.dataset.glyph !== (glyph ?? '')) {
+    const ring = document.createElementNS(SVG, 'svg'); ring.setAttribute('viewBox', '0 0 36 36'); ring.setAttribute('class', 'ring');
+    const track = document.createElementNS(SVG, 'circle'); arc = document.createElementNS(SVG, 'circle');
+    for (const c of [track, arc]) { c.setAttribute('cx', '18'); c.setAttribute('cy', '18'); c.setAttribute('r', '15.5'); c.setAttribute('pathLength', '100'); }
+    track.setAttribute('class', 'ring-track'); arc.setAttribute('class', 'ring-arc');
+    ring.append(track, arc);
+    node.dataset.glyph = glyph ?? '';
+    node.replaceChildren(ring, glyph ? el('span', 'mark-icon', glyph) : el('span', 'mark-dot'));
+  }
+  if (arc.style.getPropertyValue('--p') !== String(share)) arc.style.setProperty('--p', String(share));
   if (share === 100) node.dataset.full = ''; else delete node.dataset.full;
-  ring.append(track, arc);
-  node.replaceChildren(ring, glyph ? el('span', 'mark-icon', glyph) : el('span', 'mark-dot'));
 }
-// "4 done today · 3-day streak · 2 due": the Lists screen's pulse.
+// "4 done today · 3-day streak": the Lists screen's pulse. The chips stay; only their numbers change (and roll).
 function renderPulse() {
   const today = localDay(), doneToday = daysOf(state)[today] ?? 0, streak = streakOf(state, today);
-  const due = dueSummary();
-  const bits = [];
-  const chip = (cls, iconName, text, label) => { const b = el('span', 'pulse-chip ' + cls); if (iconName) b.append(icon(iconName)); b.append(el('span', '', text)); if (label) b.setAttribute('aria-label', label); return b; };
-  bits.push(chip('done', 'i-check', `${doneToday} done today`));
-  if (streak > 0) { const flame = chip('streak', 'i-flame', `${streak}-day streak`); flame.dataset.hot = streak >= 7 ? '2' : streak >= 3 ? '1' : '0'; bits.push(flame); }
-  $('pulse').replaceChildren(...bits);
-  renderToday(due);
+  const pulse = $('pulse'), first = !pulse.children.length;
+  const chip = (cls, iconName) => {
+    let node = pulse.querySelector('.pulse-chip.' + cls);
+    if (!node) { node = el('span', 'pulse-chip ' + cls); node.append(icon(iconName), el('span', 'chip-words')); if (!first) node.classList.add('fresh'); }
+    return node;
+  };
+  const done = chip('done', 'i-check');
+  writeCount(done.lastElementChild, `${doneToday} done today`, { roll: homeOnShow() });
+  const chips = [done];
+  if (streak > 0) {
+    const flame = chip('streak', 'i-flame');
+    writeCount(flame.lastElementChild, `${streak}-day streak`, { roll: homeOnShow() });
+    flame.dataset.hot = streak >= 7 ? '2' : streak >= 3 ? '1' : '0';
+    chips.push(flame);
+  }
+  arrange(pulse, chips);
+  renderToday(dueSummary());
 }
 // Today: a tile above the lists with what is due today or overdue, across every list.
 function renderToday(due = dueSummary()) {
@@ -3939,49 +4298,97 @@ function updateBadge() {
   shownBadge = n;
   (n ? navigator.setAppBadge(n) : navigator.clearAppBadge()).catch(() => {});
 }
+// A list's tile. Built once; what changes often (its count, its ring, which one is open) is painted onto the
+// same node afterwards, so a redraw restarts nothing and the ring fills from where it stood.
+function tileEl(list) {
+  const li = el('li', 'tile-row hue');
+  li.dataset.id = list.id;
+  tint(li, list?.color);
+  const act = (kind, iconName) => { const a = el('span', 'act for-' + kind); a.append(icon(iconName), el('b')); return a; };
+  const left = el('span', 'reveal left'); left.append(act('add', 'i-plus'));
+  const right = el('span', 'reveal right');
+  right.append(act('sweep', 'i-sweep'), act('delete', 'i-trash'));
+  left.querySelector('b').textContent = 'Add a task'; right.querySelector('.for-delete b').textContent = 'Delete list';
+  for (const side of [left, right]) side.setAttribute('aria-hidden', 'true');
+  const tile = el('div', 'tile');
+  const open = el('button', 'tile-open'); open.type = 'button'; open.dataset.fk = 'l:' + list.id;
+  open.append(el('span', 'tile-mark'), el('span', 'tile-name', list.name), el('span', 'tile-count'));
+  const handle = el('button', 'handle'); handle.type = 'button'; handle.dataset.fk = 'lh:' + list.id;
+  handle.setAttribute('aria-label', `Reorder list: ${list.name}. Use the up and down arrow keys.`);
+  handle.append(icon('i-grip'));
+  tile.append(open, handle);
+  li.append(left, right, tile);
+  return li;
+}
+function paintTile(li, list, index) {
+  if (li.style.getPropertyValue('--i') !== String(index)) li.style.setProperty('--i', String(index));
+  if (list.id === activeId) li.setAttribute('aria-current', 'true'); else li.removeAttribute('aria-current');
+  const doneCount = list.tasks.filter(t => t.done).length;
+  li.toggleAttribute('data-can-sweep', doneCount > 0);
+  const sweep = li.querySelector('.for-sweep b'), words = `Sweep ${doneCount} done`;
+  if (sweep.textContent !== words) sweep.textContent = words;
+  fillMeta(li.querySelector('.tile-count'), list, summary(list));
+  paintMark(li.querySelector('.tile-mark'), list, list.icon);
+}
+const tileCache = new Map();     // list id -> { sig, li }
+function keptTile(list, index) {
+  const sig = JSON.stringify([list.name, list.color, list.icon ?? '']);
+  const kept = tileCache.get(list.id);
+  let li = kept?.li;
+  // one still under a finger (or just let go, with its strip showing) is left to finish; the new one is drawn beside it as before
+  if (kept?.sig !== sig || li.hasAttribute('data-swipe') || li.classList.contains('dragging')) { li = tileEl(list); tileCache.set(list.id, { sig, li }); }
+  else li.style.transform = '';                                // (it may have been parted to make room for a drag)
+  paintTile(li, list, index);
+  return li;
+}
 function renderHome() {
   renderSearch();
   renderTidyNotice();
   renderPulse();
   // The room's slow drifting light takes its colours from the first few lists.
-  state.lists.slice(0, 3).forEach((list, i) => home.style.setProperty('--a' + (i + 1), hueOf(list)));
+  state.lists.slice(0, 3).forEach((list, i) => { if (home.style.getPropertyValue('--a' + (i + 1)) !== String(hueOf(list))) home.style.setProperty('--a' + (i + 1), hueOf(list)); });
   if (renaming?.where === 'tile' && listsEl.contains(renaming.input)) return;      // leave the field being typed in alone
-  listsEl.replaceChildren(...state.lists.map(list => {
-    const li = el('li', 'tile-row hue');
-    li.dataset.id = list.id;
-    tint(li, list?.color);
-    li.style.setProperty('--i', String(state.lists.indexOf(list)));
-    if (list.id === activeId) li.setAttribute('aria-current', 'true');
-    const doneCount = list.tasks.filter(t => t.done).length;
-    const act = (kind, iconName, words) => { const a = el('span', 'act for-' + kind); a.append(icon(iconName), el('b', '', words)); return a; };
-    const left = el('span', 'reveal left'); left.append(act('add', 'i-plus', 'Add a task'));
-    const right = el('span', 'reveal right');
-    right.append(act('sweep', 'i-sweep', `Sweep ${doneCount} done`), act('delete', 'i-trash', 'Delete list'));
-    for (const side of [left, right]) side.setAttribute('aria-hidden', 'true');
-    if (doneCount) li.setAttribute('data-can-sweep', '');
-    const tile = el('div', 'tile');
-    const open = el('button', 'tile-open'); open.type = 'button'; open.dataset.fk = 'l:' + list.id;
-    const meta = el('span', 'tile-count'); fillMeta(meta, list, summary(list));
-    const mark = el('span', 'tile-mark'); paintMark(mark, list, list.icon);
-    open.append(mark, el('span', 'tile-name', list.name), meta);
-    const handle = el('button', 'handle'); handle.type = 'button'; handle.dataset.fk = 'lh:' + list.id;
-    handle.setAttribute('aria-label', `Reorder list: ${list.name}. Use the up and down arrow keys.`);
-    handle.append(icon('i-grip'));
-    tile.append(open, handle);
-    li.append(left, right, tile);
-    return li;
-  }));
+  arrange(listsEl, state.lists.map(keptTile));
+  for (const id of tileCache.keys()) if (!state.lists.some(l => l.id === id)) tileCache.delete(id);
 }
 
-function render({ flip = true, focus = null } = {}) {
+// What both screens share: the page's name and the open list's colour on the room.
+let chromeShows = '';
+// `landing`: a tile is turning into this list's header. The list pane wears the list's colour itself; the room
+// (toast, sheets, status bar) follows when the move has landed, so the whole document is not restyled mid-tap.
+function paintChrome(landing = false) {
+  const list = current(), name = `${list.name} · Quiet List`;
+  if (document.title !== name) document.title = name;
+  tint(listPane, list?.color);
+  if (!landing) tint(document.documentElement, list?.color);
+  // The Lists screen has its own copy, refreshed only while it is on show, so opening a list
+  // does not recolour the screen being left before the new one has covered it.
+  if (homeOnShow()) tint(home, list?.color);
+  const look = `${list?.color}|${document.documentElement.dataset.theme}`;
+  if (look !== chromeShows) { chromeShows = look; afterPaint(paintBrowserChrome); }      // it reads computed styles: never inside the frame that answers a touch
+}
+// The screen that is not on show is redrawn when nothing else is going on, so it is never what a tap waits for.
+let staleHome = false, staleList = false, catchingUp = 0;
+const whenIdle = window.requestIdleCallback ? run => requestIdleCallback(run, { timeout: 500 }) : run => setTimeout(run, 200);
+function catchUp() {
+  catchingUp = 0;
+  if (staleHome) { staleHome = false; renderHome(); }
+  if (staleList) { staleList = false; renderList(); }
+}
+function render({ flip = true, focus = null, landing = false, ...glide } = {}) {
   const key = focus ?? document.activeElement?.dataset?.fk;
   const before = flip && !calm.matches ? measure() : null;
-  renderHome();
-  renderList();
+  const had = flip && calm.matches && listOnShow() ? new Set(rowCache.keys()) : null;
+  paintChrome(landing);
+  if (homeOnShow()) { staleHome = false; renderHome(); } else staleHome = true;
+  if (listOnShow()) { staleList = false; renderList(); } else staleList = true;
   updateBadge();
-  if (before) playFlip(before);
+  if (before) playFlip(before, glide);
+  else if (had) appear([...content.querySelectorAll('.row:not(.entering)')].filter(row => row.dataset.id && !had.has(row.dataset.id)));
   enteringId = null;
+  rollDelay = 0;
   if (key) document.querySelector(`[data-fk="${CSS.escape(key)}"]`)?.focus({ preventScroll: true });
+  if ((staleHome || staleList) && !catchingUp) catchingUp = whenIdle(catchUp);
 }
 
 // Tints the phone's status bar / browser toolbar to match the open list.
@@ -3994,9 +4401,10 @@ function paintBrowserChrome() {
     paint.fillRect(0, 0, 1, 1);
     const [r, g, b] = paint.getImageData(0, 0, 1, 1).data;
     themeMeta.content = '#' + [r, g, b].map(v => v.toString(16).padStart(2, '0')).join('');
+    rememberLook(themeMeta.content);
   } catch { /* cosmetic only */ }
 }
-phoneIsLight.addEventListener('change', () => { applyTheme(); paintBrowserChrome(); });
+phoneIsLight.addEventListener('change', () => { applyTheme(); paintChrome(); });
 
 function autosize(area) {
   if (CSS.supports('field-sizing', 'content')) return;
@@ -4005,10 +4413,17 @@ function autosize(area) {
 }
 
 /* ---------- navigation ---------- */
-function applyView() {
+// Which screen is on show. The one arriving can be used at once. Taking the other out of reach restyles everything
+// on it, so while one screen is turning into the other (`later`) that half waits until the move has landed:
+// it is covered, or lets touches through, in the meantime.
+function applyView({ later = false } = {}) {
   app.dataset.view = view;
-  home.inert = !wide.matches && view !== 'home';
-  listPane.inert = !wide.matches && view !== 'list';
+  reach(later);
+}
+function reach(arrivingOnly = false) {
+  const noHome = !wide.matches && view !== 'home', noList = !wide.matches && view !== 'list';
+  if (home.inert !== noHome && !(arrivingOnly && noHome)) home.inert = noHome;
+  if (listPane.inert !== noList && !(arrivingOnly && noList)) listPane.inert = noList;
 }
 // The Lists screen's address. It must not equal any element's id: browsers scroll to the element
 // whose id matches the address, which is what used to push the search field out of view.
@@ -4019,81 +4434,142 @@ function setHash(hash, replace) {
     if (replace) location.replace('#' + hash); else location.hash = hash;
   } catch { /* sandboxed frames may refuse; the view has already changed */ }
 }
+// One soft pass of light over the tiles when the Lists screen comes back into view: an occasional touch, not a habit.
 let lastGlint = -Infinity;
 function glint() {
-  if (calm.matches || performance.now() - lastGlint < 20000) return;       // an occasional touch, not a habit
+  if (calm.matches || performance.now() - lastGlint < 20000 || listsEl.classList.contains('glint')) return;
   lastGlint = performance.now();
-  listsEl.classList.remove('glint');
-  void listsEl.offsetWidth;
   listsEl.classList.add('glint');
   setTimeout(() => listsEl.classList.remove('glint'), 2200);
 }
-// Going back, the list folds into the tile it came from.
-function foldIntoTile() {
-  if (wide.matches || calm.matches) return;
-  const tile = listsEl.querySelector(`.tile-row[data-id="${CSS.escape(activeId)}"]`);
-  if (!tile) return;
-  const frame = app.getBoundingClientRect(), pane = home.getBoundingClientRect(), box = tile.getBoundingClientRect();
-  const scale = pane.width / home.offsetWidth || 1, cx = pane.left + pane.width / 2, cy = pane.top + pane.height / 2;
-  const at = (value, centre) => centre + (value - centre) / scale;          // where the tile will be once the screen has settled
-  const top = at(box.top, cy) - frame.top, left = at(box.left, cx) - frame.left, right = frame.right - at(box.right, cx), bottom = frame.bottom - at(box.bottom, cy);
-  if (top < 0 || bottom < 0) return;                                        // its tile is scrolled out of view: a plain fade is clearer
-  const small = `inset(${top}px ${right}px ${bottom}px ${left}px round 20px)`;
-  listPane.classList.add('closing-to-tile');
-  // The list's content goes at once (CSS); its coloured surface shrinks onto its own tile and then dissolves into it.
-  const fold = listPane.animate([
-    { clipPath: 'inset(0px 0px 0px 0px round 0px)', opacity: 1, offset: 0, easing: 'cubic-bezier(0.16, 1, 0.3, 1)' },
-    { clipPath: small, opacity: 0.9, offset: 0.55, easing: 'ease-out' },
-    { clipPath: small, opacity: 0, offset: 1 },
-  ], { duration: 250 });
-  const done = () => {                        // hand back to the normal hidden state without replaying a fade
-    listPane.style.transition = 'none';
-    listPane.classList.remove('closing-to-tile');
-    void listPane.offsetWidth;
-    listPane.style.transition = '';
+// The Lists screen arriving as a whole (at launch, after a list is deleted from inside it, from the address
+// bar): its chips, the Today tile and the tiles rise in once. Coming back from a list is not this: there the
+// screen is already at rest under the header as it folds away.
+function arriveHome() {
+  riseIn([...$('pulse').children, $('due-open'), ...listsEl.children, $('new-list')].filter(node => !node.hidden), { step: 40 });
+  relight($('home-add'));
+}
+// The list's own content arriving: the field, then the rows, one after another.
+function arriveList(delay = 0) {
+  riseIn([$('capture'), $('thought-when'), ...openEl.children, $('empty'), $('done-wrap')].filter(node => !node.hidden), { delay });
+  relight($('fab'));
+}
+// The one primary button catches the light twice as its screen arrives, then rests (CSS: shimmer).
+const litAt = new Map([[$('fab'), performance.now()], [$('home-add'), performance.now()]]);
+function relight(button) {
+  if (calm.matches || performance.now() - litAt.get(button) < 14000) return;      // still passing
+  litAt.set(button, performance.now());
+  button.classList.toggle('relit');                 // (either way round names the same light anew, so it starts again)
+}
+
+/* A list's tile and its header are one thing. Opening a list, the tile grows into the header: its colour never
+   leaves the screen and its name travels and grows into the title. Going back, the header folds into the tile.
+   Only transform and opacity move (plus the corners of one small plate), so it holds its frames on a slow phone.
+   The plate is the header's paint, laid out once at the header's size and moved by transform; the room fades
+   in behind it. Either way round can be interrupted: the next move starts from wherever these are drawn. */
+let morph = null;                // { plate, room, tile, bar, moves, end } while one is running
+const textBox = node => { const range = document.createRange(); range.selectNodeContents(node); return range.getBoundingClientRect(); };
+const NAME_SCALE = 1.1875 / 1.875;                  // a tile's name beside a header's title (their font sizes)
+function tilePlace(bar, tile) {
+  const sx = tile.width / bar.width, sy = tile.height / bar.height;
+  return { transform: `translate(${tile.left - bar.left}px, ${tile.top - bar.top}px) scale(${sx}, ${sy})`, radius: `${20 / sx}px / ${20 / sy}px` };
+}
+const titlePlace = ({ name, title, words }) =>
+  `translate(${name.left - title.left - (words.left - title.left) * NAME_SCALE}px, ${name.top - title.top - (words.top - title.top) * NAME_SCALE}px) scale(${NAME_SCALE})`;
+// Everything the move needs to know about the header, read in one go while nothing is waiting to be laid out.
+const headerRects = () => ({ bar: $('list-bar').getBoundingClientRect(), title: $('title').getBoundingClientRect(), words: textBox($('title')) });
+// Starts (or turns round) the move. `to`: 'list' (tile into header) or 'home' (header into tile).
+function runMorph(to, tileRow, rects) {
+  const was = morph, opening = to === 'list', title = $('title'), bar = $('list-bar');
+  // where things are drawn at this moment, if a move is being turned round
+  const now = was && { plate: shownTransform(was.plate), radius: getComputedStyle(was.plate).borderRadius, room: getComputedStyle(was.room).opacity, title: shownTransform(title) };
+  const plate = was?.plate ?? el('div', 'morph-plate hue'), room = was?.room ?? el('div', 'morph-room');
+  const skin = plate.firstChild ?? plate.appendChild(el('i'));
+  const skinNow = was && getComputedStyle(skin).opacity;
+  was?.stop();
+  listPane.classList.add('morphing');
+  listPane.classList.toggle('folding', !opening);
+  home.classList.add('under');
+  tileRow.classList.add('is-source');
+  if (!was) {
+    tint(plate, current().color);
+    Object.assign(plate.style, { width: `${rects.bar.width}px`, height: `${rects.bar.height}px` });
+    listPane.prepend(room, plate);
+  }
+  const atTile = tilePlace(rects.bar, rects.tile), atName = titlePlace(rects);
+  const duration = opening ? MOTION.enter : MOTION.move, timing = { duration, easing: MOTION.drawer, fill: 'both' };
+  const here = { transform: 'none', radius: '0px 0px 26px 26px', title: 'none' }, there = { transform: atTile.transform, radius: atTile.radius, title: atName };
+  const from = opening ? there : here, goal = opening ? here : there;
+  const moves = [
+    plate.animate([{ transform: now?.plate ?? from.transform }, { transform: goal.transform }], timing),
+    plate.animate([{ borderRadius: now?.radius ?? from.radius }, { borderRadius: goal.radius }], timing),
+    title.animate([{ transform: now?.title ?? from.title }, { transform: goal.title }], timing),
+    room.animate([{ opacity: now?.room ?? (opening ? 0 : 1) }, { opacity: opening ? 1 : 0 }], { duration: opening ? 200 : MOTION.quick, fill: 'both' }),
+    skin.animate([{ opacity: skinNow ?? (opening ? 1 : 0) }, { opacity: opening ? 0 : 1 }], { duration: opening ? 230 : duration, easing: opening ? 'linear' : MOTION.drawer, fill: 'both' }),
+  ];
+  // the rest of the header, and the list below it, come and go around the move
+  const chrome = [bar.querySelector('.bar-row'), $('count'), bar.querySelector('.progress'), $('pager')];
+  if (opening) {
+    for (const node of chrome) moves.push(node.animate([{ opacity: 0 }, { opacity: 1 }], { duration: MOTION.quick, delay: was ? 0 : 140, fill: 'backwards' }));
+    if (!was) arriveList(80);
+  } else {
+    for (const node of [...chrome, scroller]) moves.push(node.animate([{ opacity: 0 }], { duration: 100, fill: 'both' }));       // (from however visible each is now)
+  }
+  let over = false;
+  const stop = () => { over = true; for (const move of moves) move.cancel(); };
+  const end = () => {                                 // the real header, or the real tile, takes over: the same pixels
+    if (over) return;
+    stop();
+    morph = null;
+    plate.remove(); room.remove();
+    home.classList.remove('under');
+    listsEl.querySelector('.is-source')?.classList.remove('is-source');
+    listPane.classList.add('gone');                   // (so the pane does not play its own exit now that the move has made it)
+    listPane.classList.remove('morphing', 'folding');
+    afterPaint(() => listPane.classList.remove('gone'));
+    reach();
+    tint(document.documentElement, current()?.color);
+    if (!opening) glint();
   };
-  fold.finished.then(done, done);
+  morph = { plate, room, stop, end };
+  afterMotion(moves[0], end);
 }
 function showHome({ focus = true, fold = false } = {}) {
   const wasList = view === 'list';
   const folding = fold && wasList && !wide.matches && !calm.matches;
+  const from = folding ? headerRects() : null;
   view = 'home';
   editingId = null; draft = null; expandedId = null;
-  // When the list folds back into its tile, the Lists screen is already at rest underneath it.
-  if (folding) home.style.transition = 'none';
-  applyView();
+  applyView({ later: folding });
   render({ flip: false });
-  if (folding) { void home.offsetWidth; home.style.transition = ''; foldIntoTile(); }
-  if (wasList) setTimeout(glint, folding ? 270 : 0);                 // the light pass waits until the fold has gone
-  setHash(HOME_HASH);
+  const tileRow = listsEl.querySelector(`.tile-row[data-id="${CSS.escape(activeId)}"]`);
   if (focus && !wide.matches) {
-    const tile = document.querySelector(`[data-fk="l:${CSS.escape(activeId)}"]`);
-    tile?.focus({ preventScroll: true });
-    tile?.scrollIntoView({ block: 'nearest' });
+    tileRow?.querySelector('.tile-open').focus({ preventScroll: true });
+    tileRow?.scrollIntoView({ block: 'nearest' });
   }
+  if (folding && tileRow) runMorph('home', tileRow, { ...from, tile: tileRow.querySelector('.tile').getBoundingClientRect(), name: textBox(tileRow.querySelector('.tile-name')) });
+  else { morph?.end(); if (wasList && !wide.matches) arriveHome(); }
+  setHash(HOME_HASH);
 }
-// Rows rise in one after another when a list appears.
-function stagger() {
-  if (calm.matches) return;
-  [...openEl.children].slice(0, 12).forEach((li, i) => li.style.setProperty('--i', i));
-  openEl.classList.remove('stagger');
-  void openEl.offsetWidth;
-  openEl.classList.add('stagger');
-  setTimeout(() => openEl.classList.remove('stagger'), 900);
-}
-function openList(listId, { replace = false, focus = false } = {}) {
+// `from`: the tile that was tapped (phones): the list opens out of it.
+function openList(listId, { replace = false, focus = false, from = null } = {}) {
   if (!state.lists.some(l => l.id === listId)) return;
-  const changed = listId !== activeId;
+  const changed = listId !== activeId, wasHome = view === 'home';
+  const growing = !!from && wasHome && !wide.matches && !calm.matches;
+  const rects = growing ? { tile: from.querySelector('.tile').getBoundingClientRect(), name: textBox(from.querySelector('.tile-name')) } : null;
+  const scrolled = scroller.scrollTop;
   if (changed) { run = 0; draft = null; expandedId = null; $('combo').hidden = true; }
   activeId = listId;
   view = 'list';
   editingId = null;
   savePrefs();
-  applyView();
-  render({ flip: false });
-  if (changed) scroller.scrollTop = 0;
+  applyView({ later: growing });
+  render({ flip: false, landing: growing });
+  if (changed && scrolled) scroller.scrollTop = 0;
+  if (growing) runMorph('list', from, { ...rects, ...headerRects() });
+  else { morph?.end(); if (wasHome && !wide.matches) arriveList(); }
   setHash('list-' + listId, replace);
-  if (focus) $('title').focus({ preventScroll: true });
+  if (focus) afterPaint(() => { if (view === 'list' && !document.querySelector('dialog[open]')) $('title').focus({ preventScroll: true }); });
 }
 function stepList(direction) {
   const next = state.lists[state.lists.findIndex(l => l.id === activeId) + direction];
@@ -4120,49 +4596,68 @@ function route() {
 let usingKeyboard = false;
 addEventListener('keydown', () => { usingKeyboard = true; }, true);
 addEventListener('pointerdown', () => { usingKeyboard = false; }, true);
+// Every control answers a finger as it lands, not when it lifts: the thing pressed is marked (data-pressed) and
+// the stylesheet gives it its pressed look. A touch that turns into a scroll or a swipe (8px of travel) lets go.
+let pressed = null;              // { node, x, y, id } while something is held
+const letGo = () => { pressed?.node.removeAttribute('data-pressed'); pressed = null; };
+addEventListener('pointerdown', event => {
+  letGo();
+  const node = event.button ? null : event.target.closest?.('button, label, [role="switch"], [role="button"]');
+  if (!node || node.disabled || node.closest('[inert]')) return;
+  node.setAttribute('data-pressed', '');
+  pressed = { node, x: event.clientX, y: event.clientY, id: event.pointerId };
+}, true);
+addEventListener('pointermove', event => { if (pressed && event.pointerId === pressed.id && Math.hypot(event.clientX - pressed.x, event.clientY - pressed.y) > 8) letGo(); }, { capture: true, passive: true });
+for (const type of ['pointerup', 'pointercancel']) addEventListener(type, letGo, true);
 
-// A finished or deleted row leaves as a copy that floats above the list, while the real list
-// has already closed the gap. Nothing is ever waiting on an animation.
-function sendOff(li, kind) {
-  if (calm.matches || !li?.isConnected) return;
-  const from = li.getBoundingClientRect(), frame = app.getBoundingClientRect();
+// A finished, deleted or moved row leaves as a copy above the list, while the real list closes the gap beneath
+// it. Nothing ever waits on it. The copy is clipped from below in step with the rows closing up, so its lower
+// edge rides on the upper edge of the row moving in: its colour, tick or bin are never drawn over another task.
+//   kind: 'done' | 'delete' | 'move'     toward: which side it leaves by (1 right, -1 left)
+//   speed: how fast the finger was going when it let go of a swipe, px/ms
+// Returns how long the rows around it should wait before closing up: a tapped tick is shown first.
+const TICK_BEAT = 120;           // ms a tapped tick is seen, on its own, before anything else moves
+function sendOff(li, kind, { toward = kind === 'done' ? 1 : -1, speed = 0 } = {}) {
+  if (!li?.isConnected) return 0;
+  const done = kind === 'done';
   const liveCard = li.querySelector('.card');
   const swipedAt = liveCard?.style.transform || '';
+  if (calm.matches && (!done || swipedAt)) return 0;                // Reduce Motion: only a tapped tick is kept, shown still, then faded
+  const from = li.getBoundingClientRect(), frame = app.getBoundingClientRect();
   const ghost = li.cloneNode(true);
   ghost.classList.add('row-ghost');
-  ghost.classList.remove('entering', 'found');
+  ghost.classList.remove('entering', 'found', 'travelling');
   ghost.removeAttribute('data-id');
   ghost.inert = true;
   ghost.setAttribute('aria-hidden', 'true');
   for (const node of ghost.querySelectorAll('[data-fk]')) node.removeAttribute('data-fk');
+  for (const node of ghost.querySelectorAll('[data-pressed]')) node.removeAttribute('data-pressed');
   Object.assign(ghost.style, { position: 'absolute', left: `${from.left - frame.left}px`, top: `${from.top - frame.top}px`, width: `${from.width}px`, height: `${from.height}px` });
   const card = ghost.querySelector('.card');
-  const done = kind === 'done';
   if (done) { const box = ghost.querySelector('.check input'); if (box) box.checked = true; }
+  if (!swipedAt) { ghost.style.background = 'transparent'; if (done) ghost.classList.add('completing'); }      // a tap: nothing behind the card to show
   app.append(ghost);
   const gone = () => ghost.remove();
-  if (swipedAt) {                                   // carry on in the direction of the swipe
+  if (calm.matches) { afterMotion(ghost.animate([{ opacity: 1 }, { opacity: 0 }], { duration: 120, delay: 160, fill: 'forwards' }), gone); return 0; }
+  const wait = swipedAt || !done ? 0 : TICK_BEAT;
+  const off = `translateX(${toward * 112}%)`;
+  if (swipedAt) {
+    // thrown: it carries on at the speed it was let go at (let go of at rest, it simply leaves)
+    const at = new DOMMatrixReadOnly(swipedAt).m41, left = Math.max(0, from.width * 1.12 - Math.abs(at)), fast = Math.abs(speed) > 0.5;
     card.classList.remove('spring', 'fling');
-    card.animate([{ transform: swipedAt }, { transform: `translateX(${done ? 112 : -112}%)` }], { duration: 190, easing: 'cubic-bezier(0.5, 0, 0.9, 0.4)', fill: 'forwards' });
-    ghost.animate([{ opacity: 1 }, { opacity: 1, offset: 0.55 }, { opacity: 0 }], { duration: 300, fill: 'forwards' }).finished.then(gone, gone);
+    card.animate([{ transform: swipedAt }, { transform: off }], { duration: Math.max(110, Math.min(220, left / Math.max(Math.abs(speed), 0.5))), easing: fast ? 'linear' : MOTION.ease, fill: 'forwards' });
   } else {
-    // Stays solid the whole way (no see-through overlap with the rows closing up beneath it):
-    // a finished task shows its tick and strike for a beat, then slides off to the done side; a deleted one leaves the other way at once.
-    ghost.style.background = 'transparent';
-    if (done) requestAnimationFrame(() => ghost.classList.add('completing'));
-    const hold = done ? 0.34 : 0;
-    card.animate([
-      { transform: 'translateX(0)', offset: 0 },
-      { transform: 'translateX(0)', offset: hold, easing: 'cubic-bezier(0.5, 0, 0.9, 0.4)' },
-      { transform: `translateX(${done ? 112 : -112}%)`, offset: 1 },
-    ], { duration: done ? 330 : 200, fill: 'forwards' }).finished.then(gone, gone);
+    card.animate([{ transform: 'translateX(0)' }, { transform: off }], { duration: MOTION.move, delay: wait, easing: MOTION.ease, fill: 'forwards' });      // off to its side at once, as the gap closes behind it
   }
+  const closing = { duration: MOTION.move, delay: wait, easing: MOTION.ease, fill: 'forwards' };
+  afterMotion(ghost.animate([{ clipPath: 'inset(0 0 0 0 round 16px)' }, { clipPath: 'inset(0 0 100% 0 round 16px)' }], closing), gone);
+  return wait;
 }
 
 let run = 0, lastDoneAt = 0;       // tasks finished in quick succession
 const RUN_WINDOW = 3200;           // ms between completions that still count as the same run
 const pendingCheers = [];         // lists cleared from the focus screen; celebrated when it closes
-async function setDone(taskId, done, li, { swiped = false, listId = null, staged = false } = {}) {
+async function setDone(taskId, done, li, { speed = 0, listId = null, staged = false } = {}) {
   const list = listId ? state.lists.find(l => l.id === listId) : current();
   const task = list?.tasks.find(t => t.id === taskId);
   if (done && task && !task.done && dueOf(task)?.repeat) { rollRepeat(list, task, li, staged); return; }
@@ -4179,15 +4674,19 @@ async function setDone(taskId, done, li, { swiped = false, listId = null, staged
     reward = { counted: clearedOf(state) > before, total: clearedOf(state) };
   }
   sound.play(cleared && !staged ? 'clear' : done ? 'done' : 'undone', { step: run - 1 });
+  let wait = 0;
   if (done) {
     buzz(12);
     if (!staged) showRun();
-    if (li) { sparks(li); sendOff(li, 'done'); }
-    if (run >= 2 && !staged) setTimeout(comboWave, 120);
+    if (li) { sparks(li); wait = sendOff(li, 'done', { speed }); }
+    if (run >= 2 && !staged) setTimeout(comboWave, wait + 120);
     const streak = streakOf(state);
     if (streak > streakBefore && STREAK_MARKS.includes(streak) && !cleared) setTimeout(() => { sound.play('streak'); showBanner(`${streak}-day streak`, STREAK_WORDS[STREAK_MARKS.indexOf(streak)]); }, 500);
-  }
-  render({ focus: staged ? 'none' : done ? null : 'c:' + taskId });
+  } else buzz(6);
+  // "N done" and the header's count answer once the task has gone into them; a reopened task travels up on top
+  rollDelay = done && li && !calm.matches ? wait + 140 : 0;
+  render({ focus: staged ? 'none' : done ? null : 'c:' + taskId, delay: wait, skip: done && li ? taskId : null, lift: done ? null : taskId });
+  if (done && li && doneOpen && !staged) riseIn([doneEl.querySelector(`.row[data-id="${CSS.escape(taskId)}"]`)], { delay: wait + 160, by: 6, duration: MOTION.move });       // with Done open it arrives there, in place
   if (cleared && staged) pendingCheers.push({ list, reward });
   else if (cleared) celebrate(list, reward);
   if (done && !staged) thoughtOrNext();
@@ -4226,15 +4725,17 @@ function toggleStar(taskId) {
 const STREAK_MARKS = [3, 7, 14, 30, 50, 100];
 const STREAK_WORDS = ['Three days running. It is becoming a habit.', 'A whole week. Look at you go.', 'Two weeks without a gap.',
   'A month of showing up.', 'Fifty days. Quietly unstoppable.', 'One hundred days. Legendary.'];
-// A run of quick ticks sends a wave of light down the rest of the list.
+// A run of quick ticks sends a wave of light down the rest of the list: a soft band that fades in and out on
+// each card in turn. Opacity only, so no card is repainted, and it leaves no class or style behind.
 function comboWave() {
   if (calm.matches || view !== 'list') return;
-  const rows = [...openEl.querySelectorAll(':scope > .row:not(.completing)')].slice(0, 12);
-  rows.forEach((row, i) => {
-    const card = row.querySelector('.card'); if (!card) return;
-    card.classList.remove('wave'); void card.offsetWidth;
-    card.style.setProperty('--w', String(i)); card.classList.add('wave');
-    card.addEventListener('animationend', () => card.classList.remove('wave'), { once: true });
+  [...openEl.querySelectorAll(':scope > .row:not(.draft) > .card')].slice(0, 8).forEach((card, i) => {
+    if (card.querySelector(':scope > .sheen')) return;                      // the last wave is still passing
+    const sheen = el('i', 'sheen');
+    sheen.setAttribute('aria-hidden', 'true');
+    card.append(sheen);
+    card.classList.add('wave');
+    afterMotion(sheen.animate([{ opacity: 0 }, { opacity: 1, offset: 0.35 }, { opacity: 0 }], { duration: 2 * MOTION.move, delay: i * 55, easing: 'ease-out', fill: 'both' }), () => { sheen.remove(); card.classList.remove('wave'); });
   });
 }
 let runTimer = 0;
@@ -4244,10 +4745,9 @@ function showRun() {
   if (run < 2) { badge.hidden = true; return; }
   badge.textContent = `×${run}`;
   badge.hidden = false;
-  badge.classList.remove('leave', 'bump');
-  void badge.offsetWidth;
-  badge.classList.add('bump');
-  runTimer = setTimeout(() => { badge.classList.add('leave'); runTimer = setTimeout(() => { badge.hidden = true; }, calm.matches ? 0 : 420); }, RUN_WINDOW - 500);
+  badge.classList.remove('leave');
+  if (!calm.matches) badge.animate([{ transform: 'rotate(-8deg) scale(0.6)' }, { transform: 'rotate(6deg)' }], { duration: MOTION.popFor, easing: MOTION.pop });       // lands with a bounce each time it climbs
+  runTimer = setTimeout(() => { badge.classList.add('leave'); runTimer = setTimeout(() => { badge.hidden = true; }, calm.matches ? 0 : MOTION.quick + 20); }, RUN_WINDOW - 500);
 }
 function sparks(li) {
   if (calm.matches) return;
@@ -4272,13 +4772,16 @@ function thoughtOrNext() {
   if (usingKeyboard && document.activeElement === document.body) (openEl.querySelector('.check input') || thought).focus({ preventScroll: true });
 }
 
-async function removeTask(taskId, li) {
+// `speed`: the finger's, if a swipe threw it. `armed`: the swipe's own tick has already been felt.
+async function removeTask(taskId, li, { speed = 0, armed = false } = {}) {
   const list = current();
   if (!act({ type: 'delete_item', listId: list.id, itemId: taskId }, { toast: 'Deleted', undo: true })) return;
   sound.play('delete');
+  if (!armed) buzz(10);
   if (editingId === taskId) editingId = null;
-  sendOff(li, 'delete');
-  render();
+  sendOff(li, 'delete', { speed });
+  rollDelay = calm.matches ? 0 : 140;
+  render({ skip: taskId });
   thoughtOrNext();
 }
 
@@ -4341,8 +4844,8 @@ function finishEdit({ save = true, refocus = true } = {}) {
   const li = content.querySelector(`.row[data-id="${CSS.escape(taskId)}"]`);
   const open = current().tasks.filter(t => !t.done);
   const index = open.findIndex(t => t.id === taskId);
-  if (li && index >= 0) li.replaceWith(rowEl(open[index], index, open)); else render({ flip: false });
-  renderHome();
+  if (li && index >= 0) li.replaceWith(keptRow(open[index], index, open)); else render({ flip: false });
+  if (homeOnShow()) renderHome(); else staleHome = true;
   if (refocus) document.querySelector(`[data-fk="t:${CSS.escape(taskId)}"]`)?.focus({ preventScroll: true });
 }
 
@@ -4460,7 +4963,7 @@ function watchItems(container, { scrollBox, itemSelector, onDrop, swipe, onSteps
       return;
     }
     const card = li.querySelector(cardSelector);
-    const x0 = event.clientX, y0 = event.clientY;
+    const x0 = event.clientX, y0 = event.clientY, pace = speedometer();
     let mode = null, dx = 0, armed = false, lastY = y0;
     // A swipe has stops: `near` is the first (steps aside, it is the only one for a task), `far` the one beyond a
     // list's sweep stop. Where the item stays put (lists), the stops are magnetic: the card follows the finger
@@ -4484,6 +4987,7 @@ function watchItems(container, { scrollBox, itemSelector, onDrop, swipe, onSteps
     const move = ev => {
       if (ev.pointerId !== event.pointerId) return;
       dx = ev.clientX - x0; lastY = ev.clientY;
+      pace.add(ev.clientX, ev.timeStamp);
       const dy = ev.clientY - y0;
       if (!mode) {
         if (Math.hypot(dx, dy) < 8) return;
@@ -4498,7 +5002,7 @@ function watchItems(container, { scrollBox, itemSelector, onDrop, swipe, onSteps
       }
       ev.preventDefault();
       li.dataset.swipe = dx > 0 ? 'complete' : 'delete';
-      const reach = Math.abs(dx), slack = magnetic ? 10 : 0;
+      const reach = Math.abs(dx), slack = magnetic ? 10 : 12;          // once past a stop it takes this much coming back to leave it: a resting finger gives one tick, not a rattle
       const tiered = !!sweep && dx < 0 && li.hasAttribute('data-can-sweep');
       const level = tiered && reach > far - (stop === 2 ? slack : 0) ? 2 : reach > near - (stop >= 1 ? slack : 0) ? 1 : 0;
       if (level !== stop) {
@@ -4511,11 +5015,11 @@ function watchItems(container, { scrollBox, itemSelector, onDrop, swipe, onSteps
       }
       card.style.transform = `translateX(${Math.sign(dx) * (magnetic ? place(reach) : reach)}px)`;
       const inSweep = tiered && level === 1, now = tiered ? level === 2 : level === 1;
-      if (inSweep !== (li.dataset.zone === 'sweep')) { if (inSweep) { li.dataset.zone = 'sweep'; buzz(5); sound.play('tick'); } else delete li.dataset.zone; }
-      if (now !== armed) { armed = now; li.toggleAttribute('data-armed', armed); if (armed) { buzz(6); sound.play('tick'); } }
+      if (inSweep !== (li.dataset.zone === 'sweep')) { if (inSweep) { li.dataset.zone = 'sweep'; buzz(6); sound.play('arm'); } else delete li.dataset.zone; }
+      if (now !== armed) { armed = now; li.toggleAttribute('data-armed', armed); if (armed) { buzz(6); sound.play('arm'); } }
       if (canStep) {
         const inZone = dx <= -STEPS_AT && !armed;
-        if (inZone !== (li.dataset.zone === 'steps')) { if (inZone) { li.dataset.zone = 'steps'; buzz(4); } else delete li.dataset.zone; }
+        if (inZone !== (li.dataset.zone === 'steps')) { if (inZone) { li.dataset.zone = 'steps'; buzz(6); } else delete li.dataset.zone; }
       }
     };
     const settle = () => {
@@ -4533,6 +5037,9 @@ function watchItems(container, { scrollBox, itemSelector, onDrop, swipe, onSteps
       if (mode !== 'swipe') return;
       gesture = null;
       suppressClick(li);
+      const speed = pace.at(ev.timeStamp);
+      // A quick flick to the right completes without reaching the stop (never to the left: that side deletes).
+      if (!armed && fling && ev.type === 'pointerup' && dx > 40 && speed > 0.5) { swipe(li, 'complete', { speed }); return; }
       if (!armed) {
         const openSteps = canStep && dx <= -STEPS_AT && ev.type === 'pointerup';
         const sweepNow = li.dataset.zone === 'sweep' && ev.type === 'pointerup';
@@ -4543,7 +5050,7 @@ function watchItems(container, { scrollBox, itemSelector, onDrop, swipe, onSteps
       }
       const action = dx > 0 ? 'complete' : 'delete';
       if (!fling) { settle(); swipe(li, action); return; }     // the item stays; the action opens something
-      swipe(li, action);                         // the row's exit continues from where the finger left it; nothing waits
+      swipe(li, action, { speed, armed: true });   // the row's exit continues from where the finger left it, at the speed it was let go; nothing waits
     };
     const cancel = ev => {
       if (ev.pointerId !== event.pointerId) return;
@@ -4563,10 +5070,10 @@ watchItems(content, {
   scrollBox: scroller,
   itemSelector: '.row',
   onDrop: (taskId, beforeId) => { act({ type: 'move_item', listId: current().id, itemId: taskId, beforeId }); render(); },
-  swipe: (li, action) => {
+  swipe: (li, action, thrown) => {
     const taskId = li.dataset.id;
-    if (action === 'delete') removeTask(taskId, li);
-    else setDone(taskId, !('done' in li.dataset), li, { swiped: true });
+    if (action === 'delete') removeTask(taskId, li, thrown);
+    else setDone(taskId, !('done' in li.dataset), li, thrown);
   },
   onSteps: (li, dx) => toggleSteps(li.dataset.id, { open: true, from: dx }),
   edges: true,
@@ -5443,20 +5950,10 @@ listsEl.addEventListener('click', event => {
   // browser never sends a dblclick for the pair; the second click says it is the second.
   if (open && event.detail === 2 && event.target.closest('.tile-name')) { startRename(open.closest('.tile-row').dataset.id, 'tile'); return; }
   if (open) {
-    const from = open.closest('.tile-row').getBoundingClientRect(), frame = app.getBoundingClientRect();
-    sound.play('open');
+    const row = open.closest('.tile-row');
+    sound.play('open'); buzz(6);
     clearSearch();
-    openList(open.closest('.tile-row').dataset.id, { focus: !wide.matches });
-    if (!wide.matches && !calm.matches) {
-      const inset = `inset(${from.top - frame.top}px ${frame.right - from.right}px ${frame.bottom - from.bottom}px ${from.left - frame.left}px round 20px)`;
-      listPane.animate([{ clipPath: inset, opacity: 1 }, { clipPath: 'inset(0px 0px 0px 0px round 0px)', opacity: 1 }], { duration: 400, easing: 'cubic-bezier(0.16, 1, 0.3, 1)' });
-      listPane.animate([{ transform: 'scale(1)' }, { transform: 'scale(1)' }], { duration: 400 });
-      const tint = el('div', 'reveal-tint');
-      listPane.append(tint);
-      const drop = () => tint.remove();
-      tint.animate([{ opacity: 1 }, { opacity: 0 }], { duration: 230, easing: 'cubic-bezier(0.4, 0, 0.6, 1)', fill: 'forwards' }).finished.then(drop, drop);     // hold full size while the reveal plays
-    }
-    stagger();
+    openList(row.dataset.id, { focus: !wide.matches, from: listsEl.contains(row) ? row : listsEl.querySelector(`.tile-row[data-id="${CSS.escape(row.dataset.id)}"]`) });
   }
 });
 listsEl.addEventListener('keydown', event => {
@@ -5488,80 +5985,159 @@ listsEl.addEventListener('pointerdown', event => {
 });
 
 /* ---------- sheets ---------- */
-function openSheet(dialog) {
+// One cue per action. A sheet's own sounds (rising, leaving) are the smallest in the app, so they give way:
+// asked for softly, a cue waits one beat of the event loop and stays silent if the action sounded for itself.
+function cueSoft(name) {
+  const asked = performance.now();
+  queueMicrotask(() => { if (sound.lastAt < asked - 120) sound.play(name); });
+}
+// A sheet rises from the bottom edge (on a wide screen it settles in from just above). The entrance belongs to
+// the act of opening, not to the sheet being open, so nothing can make it play twice.
+function sheetArrive(dialog, from = null) {
+  dialog.sheetMove?.cancel();
+  const frames = calm.matches ? [{ opacity: 0 }, { opacity: 1 }]
+    : wide.matches ? [{ opacity: 0, transform: 'translateY(-14px) scale(0.97)' }, { opacity: 1, transform: 'none' }]
+    : [{ transform: from ?? 'translateY(100%)' }, { transform: 'none' }];
+  const timing = calm.matches ? { duration: 120 } : wide.matches ? { duration: MOTION.move, easing: MOTION.out } : { duration: MOTION.enter, easing: MOTION.drawer };
+  const move = dialog.sheetMove = dialog.animate(frames, timing);
+  afterMotion(move, () => { if (dialog.sheetMove === move) dialog.sheetMove = null; });
+}
+function openSheet(dialog, { cue = 'sheet' } = {}) {
   if (dialog.open) return;
   syncViewport();
-  dialog.classList.remove('dragging', 'settling');
+  // still leaving from a moment ago: it turns round from where it is
+  const from = dialog.classList.contains('leaving') && !wide.matches && !calm.matches ? `translateY(${shownY(dialog)}px)` : null;
+  dialog.leave?.();
+  dialog.classList.remove('dragging');
   dialog.style.transform = '';
+  dialog.style.removeProperty('--dim');
+  const nested = !!document.querySelector('dialog.sheet[open]');
   dialog.showModal();
   dialog.dataset.openedAt = String(performance.now());
-  sound.play('pop');
+  sheetArrive(dialog, from);
+  if (cue && !nested) cueSoft(cue);            // a sheet opened from inside a sheet is silent: the first one already spoke
 }
-// Tapping the dimmed area outside a sheet closes it, like pressing Escape.
-// A closing sheet leaves as a copy sliding off the bottom; the real one is already closed, so focus,
-// keyboard and whatever happens next never wait for it.
-function leaveSheet(dialog) {
-  sound.play('close');
-  if (calm.matches || !dialog.open) return;
-  const copy = el('div', dialog.className + ' sheet-ghost');
-  copy.style.cssText = dialog.style.cssText;
-  copy.inert = true;
-  copy.setAttribute('aria-hidden', 'true');
-  for (const child of dialog.children) copy.append(child.cloneNode(true));
-  // Unnamed, so copied radio buttons cannot join (and silently change) the real groups.
-  for (const node of copy.querySelectorAll('[name]')) node.removeAttribute('name');
-  const scrim = el('div', 'sheet-scrim');
-  document.body.append(scrim, copy);
-  const scrolled = dialog.querySelector('.sheet-body')?.scrollTop;
-  if (scrolled) copy.querySelector('.sheet-body').scrollTop = scrolled;
-  const from = dialog.style.transform || 'translateY(0px)';
-  const exit = wide.matches
-    ? [{ transform: 'none', opacity: 1 }, { transform: 'translateY(-10px) scale(0.97)', opacity: 0 }]
-    : [{ transform: from }, { transform: 'translateY(104%)' }];
-  const drop = node => () => node.remove();
-  copy.animate(exit, { duration: 200, easing: 'cubic-bezier(0.3, 0, 0.8, 0.6)', fill: 'forwards' }).finished.then(drop(copy), drop(copy));
-  scrim.animate([{ opacity: 1 }, { opacity: 0 }], { duration: 210, fill: 'forwards' }).finished.then(drop(scrim), drop(scrim));
+// A closing sheet is closed at once (focus, the keyboard and whatever comes next never wait for it) and is then
+// shown leaving: the same sheet, no copy, sliding off the way it came. `speed` (px/ms) is the finger's, if one threw it.
+function leaveSheet(dialog, { speed = 0 } = {}) {
+  if (!dialog.quietClose) cueSoft('dismiss');
+  dialog.quietClose = false;
+  if (!dialog.open) return null;
+  const down = shownY(dialog), height = dialog.offsetHeight, dim = Number(dialog.style.getPropertyValue('--dim') || 1);
+  dialog.sheetMove?.cancel();
+  return () => {                                // run once the sheet has really closed
+    dialog.classList.remove('dragging');
+    dialog.style.transform = '';
+    dialog.style.removeProperty('--dim');
+    dialog.classList.add('leaving');
+    dialog.inert = true;
+    const scrim = el('div', 'sheet-scrim');
+    dialog.before(scrim);
+    const exit = calm.matches ? [{ opacity: 1 }, { opacity: 0 }]
+      : wide.matches ? [{ transform: 'none', opacity: 1 }, { transform: 'translateY(-10px) scale(0.97)', opacity: 0 }]
+      : [{ transform: `translateY(${down}px)` }, { transform: 'translateY(104%)' }];
+    // about two thirds of the arrival; a thrown sheet keeps the speed it was thrown at
+    const duration = calm.matches ? 120 : wide.matches ? MOTION.quick : speed > 0.3 ? Math.max(140, Math.min(260, (height - down) / Math.max(speed, 1.4))) : 240;
+    const move = dialog.animate(exit, { duration, easing: MOTION.drawer, fill: 'forwards' });
+    const fade = scrim.animate([{ opacity: dim }, { opacity: 0 }], { duration: calm.matches ? 120 : Math.max(duration, 200), easing: MOTION.out, fill: 'forwards' });
+    let over = false;
+    dialog.leave = () => {
+      if (over) return;
+      over = true; dialog.leave = null;
+      dialog.classList.remove('leaving'); dialog.inert = false;
+      move.cancel(); scrim.remove();
+    };
+    afterMotion(move, () => dialog.leave?.());
+    fade.finished.catch(() => {});
+  };
+}
+// A sheet under a finger: it follows from wherever it is (caught mid-entrance, it carries on from there), gives
+// less and less upward, lifts its dimming as it comes down, and when let go either leaves at the finger's speed
+// or springs home. Where the speed would carry it decides, not only where it was let go.
+function sheetDrag(dialog) {
+  const pace = speedometer();
+  const base = shownY(dialog), height = dialog.offsetHeight;
+  let dy = base;
+  dialog.sheetMove?.cancel();
+  dialog.classList.add('dragging');
+  return {
+    to(by, time) {
+      pace.add(by, time);
+      const raw = base + by;
+      dy = raw < 0 ? -rubberBand(-raw, height, 0.2) : raw;
+      dialog.style.transform = `translateY(${dy}px)`;
+      dialog.style.setProperty('--dim', String(Math.max(0, Math.min(1, 1 - dy / height))));
+    },
+    end(released, time) {
+      const speed = pace.at(time);
+      if (released && dy > 0 && speed > -0.2 && dy + speed * 180 > Math.min(height * 0.4, 120)) { dialog.close(undefined, { speed }); return; }
+      dialog.classList.remove('dragging');
+      dialog.style.transform = '';
+      dialog.style.removeProperty('--dim');
+      if (calm.matches || Math.abs(dy) < 0.5) return;
+      const home = dialog.sheetMove = dialog.animate([{ transform: `translateY(${dy}px)` }, { transform: 'none' }], { duration: MOTION.snapFor, easing: MOTION.snap });
+      afterMotion(home, () => { if (dialog.sheetMove === home) dialog.sheetMove = null; });
+    },
+  };
 }
 for (const dialog of document.querySelectorAll('dialog.sheet')) {
   const frame = dialog.querySelector('.sheet-frame');
   const grab = el('div', 'sheet-grab'); grab.setAttribute('aria-hidden', 'true');
   frame.prepend(grab);
   const nativeClose = dialog.close.bind(dialog);
-  dialog.close = value => {
+  dialog.close = (value, thrown) => {
     if (!dialog.open) return;
-    leaveSheet(dialog);
+    const leave = leaveSheet(dialog, thrown);
     nativeClose(value);
-    dialog.classList.remove('dragging', 'settling');
-    dialog.style.transform = '';
+    leave?.();
   };
-  dialog.addEventListener('cancel', () => leaveSheet(dialog));          // Escape and the phone's back gesture
+  dialog.addEventListener('cancel', event => { event.preventDefault(); dialog.close(); });          // Escape and the phone's back gesture leave the same way
   // Drag the handle or the title bar down to dismiss (phones). Buttons in the bar still work as buttons.
   for (const zone of [grab, dialog.querySelector('.sheet-head')].filter(Boolean)) {
     zone.addEventListener('pointerdown', event => {
-      if (event.button || wide.matches || event.target.closest('button, input, a')) return;
+      if (event.button || wide.matches || !dialog.open || event.target.closest('button, input, a')) return;
       const y0 = event.clientY;
-      let dy = 0, lastY = y0, lastTime = event.timeStamp, speed = 0;
+      let drag = null;
       const move = ev => {
         if (ev.pointerId !== event.pointerId) return;
-        dy = Math.max(0, ev.clientY - y0);
-        if (ev.timeStamp > lastTime) { speed = (ev.clientY - lastY) / (ev.timeStamp - lastTime); lastY = ev.clientY; lastTime = ev.timeStamp; }
-        if (dy > 4) { dialog.classList.remove('settling'); dialog.classList.add('dragging'); dialog.style.transform = `translateY(${dy}px)`; ev.preventDefault(); }
+        const by = ev.clientY - y0;
+        if (!drag && Math.abs(by) > 4) drag = sheetDrag(dialog);
+        if (drag) { drag.to(by, ev.timeStamp); ev.preventDefault(); }
       };
       const up = ev => {
         if (ev.pointerId !== event.pointerId) return;
         removeEventListener('pointermove', move); removeEventListener('pointerup', up); removeEventListener('pointercancel', up);
-        if (!dialog.classList.contains('dragging')) return;
-        if (ev.type === 'pointerup' && (dy > 110 || (speed > 0.55 && dy > 24))) { dialog.close(); return; }
-        dialog.classList.remove('dragging');
-        dialog.classList.add('settling');
-        dialog.style.transform = '';
-        setTimeout(() => dialog.classList.remove('settling'), 320);
+        drag?.end(ev.type === 'pointerup', ev.timeStamp);
       };
       addEventListener('pointermove', move, { passive: false });
       addEventListener('pointerup', up);
       addEventListener('pointercancel', up);
     });
   }
+  // The same from the sheet's body, once it is scrolled to the top: a pull down there has nowhere to scroll, so it
+  // takes the sheet with it. (Touch events, and only for that one touch: a pointer is taken away once the page scrolls.)
+  const body = dialog.querySelector('.sheet-body');
+  body?.addEventListener('touchstart', event => {
+    if (wide.matches || !dialog.open || event.touches.length !== 1 || body.scrollTop > 0) return;
+    if (event.target.closest('input, textarea, select, .icon-picks')) return;        // sliders, fields and sideways scrollers keep their own touch
+    const y0 = event.touches[0].clientY, x0 = event.touches[0].clientX;
+    let drag = null;
+    const stop = () => { body.removeEventListener('touchmove', move); body.removeEventListener('touchend', end); body.removeEventListener('touchcancel', end); };
+    const move = ev => {
+      const by = ev.touches[0].clientY - y0;
+      if (!drag) {
+        if (ev.touches.length !== 1 || by < -4 || Math.abs(ev.touches[0].clientX - x0) > 12 || body.scrollTop > 0) { stop(); return; }      // a scroll, or not ours
+        if (by < 8) return;
+        drag = sheetDrag(dialog);
+      }
+      if (ev.cancelable) ev.preventDefault();
+      drag.to(by - 8, ev.timeStamp);
+    };
+    const end = ev => { stop(); drag?.end(ev.type === 'touchend', ev.timeStamp); if (drag) suppressClick(dialog); };
+    body.addEventListener('touchmove', move, { passive: false });
+    body.addEventListener('touchend', end);
+    body.addEventListener('touchcancel', end);
+  }, { passive: true });
 }
 for (const dialog of document.querySelectorAll('dialog.sheet')) {
   dialog.addEventListener('click', event => {
@@ -7440,11 +8016,35 @@ store.watch(incoming => {
   render({ flip: false });
 });
 addEventListener('hashchange', route);
-wide.addEventListener('change', applyView);
+wide.addEventListener('change', () => { applyView(); render({ flip: false }); });
 
+// The address says which screen to start on and which list. It is read before anything is drawn, so the first
+// frame is already the right one: no list drawn only to be left, no screen seen changing.
+const startAt = location.hash.slice(1);
+if (startAt === HOME_HASH || startAt === 'lists') view = 'home';
+else if (startAt.startsWith('list-') && state.lists.some(l => l.id === startAt.slice(5))) activeId = startAt.slice(5);
 applyView();
 render({ flip: false });
 renderSyncLine();
+// The first screen arrives once, as a whole: until now the page has shown only the room's colour (boot.js).
+// On a list the header comes down and the rows rise to meet it; on the Lists screen the tiles rise in.
+// No sound, and nothing scales: this is the app arriving, not an effect.
+function arrive() {
+  const root = document.documentElement;
+  root.style.removeProperty('background-color');          // (boot.js held last time's colour there; the stylesheet has it from here)
+  root.removeAttribute('data-boot');
+  const boot = $('boot');
+  if (boot) afterMotion(boot.animate([{ opacity: 0 }], { duration: 120, fill: 'forwards' }), () => boot.remove());       // (from however far in it had faded)
+  if (calm.matches) { app.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 120 }); return; }
+  if (wide.matches) { riseIn([home, listPane], { by: 8 }); return; }
+  if (view === 'home') { home.querySelector('.bar').animate([{ opacity: 0 }, { opacity: 1 }], { duration: MOTION.move }); arriveHome(); setTimeout(glint, MOTION.enter + 200); }
+  else {
+    $('list-bar').animate([{ transform: 'translateY(-100%)' }, { transform: 'none' }], { duration: MOTION.enter, easing: MOTION.drawer });
+    riseIn([$('pager')], { delay: 120, by: 0 });
+    arriveList(60);
+  }
+}
+arrive();
 const STANDALONE = true;      // the single-file preview build flips this: no server, no offline shell
 if (account) sync.begin(account.username);   // start from the device copy at once, even with no connection
 const sessionReady = STANDALONE ? Promise.resolve() : checkSession();

@@ -2,6 +2,7 @@ import { COLORS, STORAGE_KEY, TRASH_DAYS, STEP_MAX, applyOp, validate, sample, t
 import { createLocalStore, safeStorage } from './store.js';
 import { createAccountSync, api } from './sync.js';
 import { createSound, SOUND_PACKS } from './sound.js';
+import { MOTION, afterMotion, riseIn, shownTransform, shownY, speedometer, rubberBand, rollText, writeCount, growClip } from './motion.js';
 
 const $ = id => document.getElementById(id);
 const ICONS = ['✨', '🏠', '🛒', '💼', '🎁', '📚', '🎯', '💡', '🌱', '🏃', '🍳', '✈️', '🎨', '🎵', '💰', '🧹', '🐾', '❤️', '🎉', '🧠', '📌', '🔧', '🌙', '☀️'];
@@ -21,12 +22,15 @@ const GEMS = Object.fromEntries(WHEEL.map(key => [key, PALETTE[key][0]]));
 const colourOf = color => PALETTE[color] ?? PALETTE.lavender;
 const hueOf = list => colourOf(list?.color)[3];
 // Paints a node (and everything inside it) in a list's colour.
+// A colour that is already there is not written again: a redraw must not restyle everything under the node.
 const tint = (node, color) => {
-  const [, l, c, h, h2] = colourOf(color);
-  node.style.setProperty('--h', h); node.style.setProperty('--h2', h2);
-  node.style.setProperty('--cl', l); node.style.setProperty('--cc', c);
+  const [, l, c, h, h2] = colourOf(color), style = node.style;
+  if (style.getPropertyValue('--h') === String(h) && style.getPropertyValue('--cl') === String(l) && style.getPropertyValue('--cc') === String(c)) return;
+  style.setProperty('--h', h); style.setProperty('--h2', h2);
+  style.setProperty('--cl', l); style.setProperty('--cc', c);
 };
 const UI_KEY = 'quiet-list-ui';
+const LOOK_KEY = 'quiet-list-look';        // the look last on screen, for boot.js
 const SVG = 'http://www.w3.org/2000/svg';
 
 const storage = safeStorage();
@@ -62,6 +66,17 @@ function applyTheme() {
   const glass = prefs.surface === 'glass';
   root.dataset.surface = glass ? 'glass' : 'solid';
   root.style.setProperty('--glass', glass ? String(glassLevel() / 100) : '0');
+  rememberLook();
+}
+// What the page looks like right now, kept for the next launch: boot.js puts it back before anything is drawn.
+function rememberLook(room) {
+  const root = document.documentElement, style = root.style;
+  let look = {};
+  try { look = JSON.parse(storage.getItem(LOOK_KEY)) || {}; } catch { look = {}; }
+  Object.assign(look, { theme: root.dataset.theme, auto: themeChoice() === 'auto', size: root.dataset.size, cards: root.dataset.cards, surface: root.dataset.surface, glass: style.getPropertyValue('--glass') });
+  if (style.getPropertyValue('--h')) look.tint = ['--cl', '--cc', '--h', '--h2'].map(name => style.getPropertyValue(name));
+  if (room) look.room = room;
+  try { storage.setItem(LOOK_KEY, JSON.stringify(look)); } catch { /* cosmetic only */ }
 }
 applyTheme();
 // Sheets size themselves to the part of the screen that is actually visible (the keyboard shrinks it).
@@ -115,6 +130,8 @@ function icon(name) {
   return svg;
 }
 function buzz(ms) { try { navigator.vibrate?.(ms); } catch { /* not supported, e.g. iOS */ } }
+// "No": something was asked for that cannot be done. One low double note, and (where a phone can) a double knock.
+function refuse() { sound.play('nope'); buzz([8, 40, 8]); }
 function announce(message) {
   const live = $('live');
   live.textContent = '';
@@ -147,9 +164,14 @@ function sharedWords(list) {
   if (shared.role === 'member') return `Shared by ${shared.with}`;
   return shared.pending ? 'Invitation waiting' : `Shared with ${shared.with}`;
 }
-function fillMeta(node, list, text) {
-  node.textContent = text;
+function fillMeta(node, list, text, { roll = false, delay = 0 } = {}) {
+  let line = node.querySelector(':scope > .count-words');
+  if (!line) { line = el('span', 'count-words'); node.replaceChildren(line); }
+  writeCount(line, text, { roll, delay });
   const words = sharedWords(list);
+  if (node.dataset.shared === words) return;
+  node.dataset.shared = words;
+  while (line.nextSibling) line.nextSibling.remove();
   if (words) node.append(icon('i-people'), el('span', 'shared-words', words));
 }
 /* ---------- due dates ---------- */
@@ -199,7 +221,7 @@ function snapshot() { return { state: structuredClone(state), activeId, mark: ac
 
 // Applies one or more changes, saves them, and optionally offers Undo.
 // Returns false if the model refused; with { throws: true } the refusal is thrown instead.
-function act(ops, { toast: message, undo: offerUndo = false, throws = false } = {}) {
+function act(ops, { toast: message, undo: offerUndo = false, throws = false, toastDelay = 0 } = {}) {
   ops = [].concat(ops);
   const before = offerUndo ? snapshot() : null;
   const applied = [];
@@ -211,17 +233,37 @@ function act(ops, { toast: message, undo: offerUndo = false, throws = false } = 
   if (applied.length) { if (account) sync.record(applied); else saved = store.save(state); }
   if (failure) { if (throws) throw failure; announce(failure.message); return false; }
   if (!saved) showToast('Could not save in this browser. Download a backup before closing.');
-  else if (message) showToast(message, before);
+  else if (message) showToast(message, before, { delay: toastDelay });
   return true;
 }
-function showToast(message, before = null) {
-  $('toast-text').textContent = message;
+// Something small that comes and goes (the toast, a banner, the release hint). It arrives by a transition and
+// leaves by one, so either can be turned round part-way and nothing ever blinks out. `data-off` is its away
+// state (stylesheet); `hidden` follows once it has left.
+function showSoft(node) {
+  clearTimeout(node.leaving);
+  node.hidden = false;
+  node.removeAttribute('data-off');
+}
+function hideSoft(node, { quick = false } = {}) {
+  if (node.hidden || node.hasAttribute('data-off')) return;
+  node.setAttribute('data-off', quick ? 'quick' : '');
+  clearTimeout(node.leaving);
+  node.leaving = setTimeout(() => { node.hidden = true; node.removeAttribute('data-off'); }, calm.matches ? 130 : quick ? MOTION.press + 10 : MOTION.quick + 20);
+}
+// `delay`: ms to wait before it shows (a sheet is still leaving over the place it lands).
+function showToast(message, before = null, { delay = 0 } = {}) {
+  const words = $('toast-text'), up = !toast.hidden && !toast.hasAttribute('data-off');
+  if (up && !calm.matches && words.textContent !== message) {
+    // already there: the pill stays, and only its words change
+    words.animate([{ opacity: 0 }, { opacity: 1 }], { duration: MOTION.press });
+    toast.animate([{ transform: 'translate(-50%, 0) scale(1.03)' }, { transform: 'translate(-50%, 0) scale(1)' }], { duration: MOTION.quick, easing: MOTION.out });
+  }
+  words.textContent = message;
   $('toast-undo').hidden = !before;
   undoSnapshot = before;
   sync.hold(!!before);
-  toast.hidden = true;
-  void toast.offsetWidth;
-  toast.hidden = false;
+  showSoft(toast);
+  if (!up && delay && !calm.matches) for (const arriving of toast.getAnimations()) arriving.effect.updateTiming({ delay, fill: 'backwards' });
   clearTimeout(toastTimer);
   const tick = () => {
     if (toast.matches(':hover, :focus-within')) toastTimer = setTimeout(tick, 2000);
@@ -229,10 +271,10 @@ function showToast(message, before = null) {
   };
   toastTimer = setTimeout(tick, 7000);
 }
-function hideToast() {
+function hideToast({ quick = false } = {}) {
   clearTimeout(toastTimer);
   const hadFocus = toast.contains(document.activeElement);
-  toast.hidden = true;
+  hideSoft(toast, { quick });
   undoSnapshot = null;
   sync.hold(false);
   if (tidyDialog.open) renderTidy();
@@ -247,31 +289,85 @@ function undo() {
   else { state = undoSnapshot.state; saved = store.save(state); }
   activeId = state.lists.some(l => l.id === wanted) ? wanted : state.lists[0].id;
   editingId = null;
-  hideToast();
-  sound.play('undo');
+  hideToast({ quick: true });
+  sound.play('undo'); buzz(8);
   if (!saved) showToast('Could not save in this browser. Download a backup before closing.');
-  render();
+  render({ from: -32 });                       // what comes back comes back from the side it left by
   refreshOpenSheets();
   announce('Restored.');
 }
 
 /* ---------- rendering ---------- */
-function measure() {
-  const tops = new Map();
-  for (const li of content.querySelectorAll('.row')) tops.set(li.dataset.id, li.getBoundingClientRect().top);
-  for (const node of [$('done-wrap'), $('empty')]) if (!node.hidden) tops.set('#' + node.id, node.getBoundingClientRect().top);
-  for (const li of listsEl.children) tops.set(li.dataset.id, li.getBoundingClientRect().top);
-  return tops;
+// On a phone one screen is on show at a time, and only that one is drawn in the frame that answers a touch.
+const homeOnShow = () => wide.matches || view === 'home';
+const listOnShow = () => wide.matches || view === 'list';
+// What glides when the screen is redrawn: on a list its rows, the Done line and the empty note; on the Lists
+// screen the tiles and what sits around them. A screen that is not on show is never measured.
+function gliders() {
+  const nodes = [];
+  if (listOnShow()) nodes.push(...content.querySelectorAll('.row'), $('done-wrap'), $('empty'));
+  if (homeOnShow()) nodes.push($('due-open'), ...listsEl.children, $('new-list'), $('sync-line').parentElement);
+  return nodes.filter(node => !node.hidden);
 }
-function playFlip(before) {
-  for (const li of [...content.querySelectorAll('.row'), ...listsEl.children, $('done-wrap'), $('empty')]) {
-    const old = before.get(li.dataset.id ?? '#' + li.id);
-    if (old == null || li.classList.contains('entering')) continue;
-    const dy = old - li.getBoundingClientRect().top;
-    if (Math.abs(dy) > 1) {
-      li.animate([{ transform: `translateY(${dy}px)` }, { transform: 'none' }], { duration: 280, easing: 'cubic-bezier(0.2, 0.8, 0.2, 1)' });
-    }
-  }
+const gliderKey = node => node.dataset.id ?? '#' + (node.id || node.className);
+function measure() {
+  const seen = new Map();
+  for (const node of gliders()) seen.set(gliderKey(node), { top: node.getBoundingClientRect().top, zone: node.parentElement, rank: seen.size });
+  return seen;
+}
+// Everything that moved because of one change glides to its new place together. Read first, then write: every
+// position is taken in one pass before any animation starts, so layout is worked out once however long the list.
+//   delay: the others wait this long (a tick is being shown) before closing up
+//   skip:  a row that is leaving as a copy: its real node does not also cross the list
+//   lift:  the row the person moved: it travels on top of the ones it passes
+//   from:  a row that was not there before comes in from this many px to the side (an Undo); otherwise it fades in
+//   quick: a move made from the keyboard, where keys repeat
+const gliding = new Map();       // node -> its glide, while one is running
+function playFlip(before, { delay = 0, skip = null, lift = null, from = 0, quick = false } = {}) {
+  const nodes = gliders().filter(node => node.dataset.id !== skip || !node.classList.contains('row'));
+  for (const glide of gliding.values()) glide.cancel();        // one still running starts again from where it is drawn (it was measured there)
+  gliding.clear();
+  const now = nodes.map(node => node.getBoundingClientRect());
+  const wrapAt = nodes.indexOf($('done-wrap')), wrapWas = before.get('#done-wrap');
+  const wrapBy = wrapAt >= 0 && wrapWas ? wrapWas.top - now[wrapAt].top : 0;
+  // which rows changed their place among the others (a star, a reopen), as against being pushed along by one that did
+  const stayed = nodes.filter(node => node.classList.contains('row') && before.has(gliderKey(node)));
+  const order = stayed.map(gliderKey).sort((a, b) => before.get(a).rank - before.get(b).rank);
+  const jumped = new Set(stayed.filter((node, i) => Math.abs(order.indexOf(gliderKey(node)) - i) >= 2));
+  const arriving = [];
+  nodes.forEach((node, i) => {
+    const was = before.get(gliderKey(node)), row = node.classList.contains('row');
+    if (node.classList.contains('entering')) return;
+    if (!was) { if (row) arriving.push(node); return; }
+    // rows inside Done ride on their section, which glides as a whole: only the difference is theirs to make up
+    const dy = was.top - now[i].top - (node.parentElement === doneEl && Math.abs(wrapBy) > 1 ? wrapBy : 0);
+    if (Math.abs(dy) <= 1) return;
+    const far = row && (was.zone !== node.parentElement || jumped.has(node) || node.dataset.id === lift);
+    if (far && Math.abs(dy) > innerHeight) { arriving.push(node); return; }          // too far to follow: it appears where it now belongs
+    const glide = node.animate([{ transform: `translateY(${dy}px)` }, { transform: 'none' }],
+      { duration: quick ? 120 : far ? MOTION.move + Math.min(120, Math.abs(dy) / 4) : MOTION.move, delay, easing: MOTION.ease, fill: 'backwards' });
+    gliding.set(node, glide);
+    if (far) node.classList.add('travelling');
+    afterMotion(glide, () => { if (gliding.get(node) === glide) { gliding.delete(node); node.classList.remove('travelling'); } });
+  });
+  appear(arriving, { delay, from });
+}
+// Rows that were not there a moment ago (an Undo, a restore, a change made on another device) arrive where they
+// belong, one after another; an Undo brings its row back from the side it left by. Never with a sound.
+function appear(rows, { delay = 0, from = 0 } = {}) {
+  if (!rows.length || document.querySelector('.swept-away')) return;          // (not through a sweep that is still leaving)
+  rows.forEach((row, i) => {
+    if (calm.matches) { row.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 120 }); return; }
+    row.animate([{ opacity: 0, transform: from ? `translateX(${from}px)` : 'scale(0.97)' }, { opacity: 1, transform: 'none' }],
+      { duration: MOTION.move, delay: delay + Math.min(i, 7) * 40, easing: MOTION.out, fill: 'backwards' });
+  });
+}
+// Puts `nodes` into `parent` in this order, moving only what is out of place and dropping whatever else was there.
+function arrange(parent, nodes) {
+  const wanted = new Set(nodes);
+  for (const child of [...parent.children]) if (!wanted.has(child)) child.remove();
+  let at = parent.firstElementChild;
+  for (const node of nodes) { if (at === node) at = at.nextElementSibling; else parent.insertBefore(node, at); }
 }
 
 let expandedId = null;           // the open task whose steps are showing
@@ -449,6 +545,25 @@ function commitDraft({ keepFocus = true } = {}) {
 
 // How much of a list is done, 0 to 100: the bar on its header.
 const progressOf = list => (list.tasks.length ? Math.round(100 * list.tasks.filter(t => t.done).length / list.tasks.length) : 0);
+// A row is kept from one redraw to the next: a task that reads the same is the same node afterwards. So nothing
+// about it starts again (an entrance, a bell, a fade half-way), and a redraw costs what changed, not the list.
+const rowCache = new Map();      // task id -> { sig, li }
+function keptRow(task, index, openTasks) {
+  const editing = editingId === task.id;
+  const sig = JSON.stringify([task, task.due ? dueLabel(task.due) + dueState(task.due) : 0, expandedId === task.id,
+    editing ? [index, openTasks.length, state.lists.filter(l => !isGuest(l)).length < 2 || isGuest(current())] : 0]);
+  const kept = rowCache.get(task.id), li = kept?.li;
+  if (kept?.sig === sig && !li.hasAttribute('data-swipe') && !li.classList.contains('dragging')) {
+    li.classList.remove('entering');
+    li.style.transform = '';                                   // (it may have been parted to make room for a drag)
+    const box = li.querySelector(':scope > .card > .check input');
+    if (box) box.checked = task.done;                          // a tick the model refused is taken back
+    return li;
+  }
+  const fresh = rowEl(task, index, openTasks);
+  rowCache.set(task.id, { sig, li: fresh });
+  return fresh;
+}
 let paintedListId = null;        // the list the header is showing
 function renderList() {
   const list = current();
@@ -461,36 +576,38 @@ function renderList() {
   const swapped = paintedListId !== list.id;        // another list: it appears as it is, nothing animates across from the last one
   paintedListId = list.id;
   listPane.classList.toggle('swap', swapped);
+  if (swapped) rowCache.clear();
   if (renaming?.where !== 'title') title.textContent = list.name;
   title.classList.toggle('pop', !swapped && !!list.icon && title.dataset.icon !== list.icon);   // the icon pops only when it was just chosen
   title.dataset.icon = list.icon ?? '';
   title.classList.toggle('has-icon', !!list.icon);
-  fillMeta($('count'), list, countText(list));
+  fillMeta($('count'), list, countText(list), { roll: !swapped && listOnShow(), delay: rollDelay });
   bar.style.setProperty('--p', String(progressOf(list)));
   $('focus-open').toggleAttribute('data-on', !!focusSession());
   $('focus-open').setAttribute('aria-label', focusSession() ? 'Back to your three tasks' : 'Focus on three tasks');
-  document.title = `${list.name} · Quiet List`;
-  tint(document.documentElement, list?.color);
-  // The Lists screen has its own copy, refreshed only while it is on show, so opening a list
-  // does not recolour the screen being left before the new one has covered it.
-  if (wide.matches || view === 'home') tint(home, list?.color);
-  paintBrowserChrome();
 
-  openEl.replaceChildren(...openTasks.map((t, i) => rowEl(t, i, openTasks)));
+  const rows = openTasks.map((t, i) => keptRow(t, i, openTasks));
   if (draft) {
-    const before = draft.beforeId ? openEl.querySelector(`.row[data-id="${CSS.escape(draft.beforeId)}"]`) : null;
-    openEl.insertBefore(draftEl(), before);
+    draft.li ??= draftEl();
+    const at = draft.beforeId ? rows.findIndex(li => li.dataset.id === draft.beforeId) : -1;
+    rows.splice(at < 0 ? rows.length : at, 0, draft.li);
   }
+  arrange(openEl, rows);
   openEl.hidden = !openTasks.length && !draft;
-  doneEl.replaceChildren(...doneTasks.map(t => rowEl(t)));
+  arrange(doneEl, doneTasks.map(t => keptRow(t)));
+  const live = new Set(list.tasks.map(t => t.id));
+  for (const id of rowCache.keys()) if (!live.has(id)) rowCache.delete(id);
 
   $('empty').hidden = openTasks.length > 0 || !!draft;
   [$('empty-title').textContent, $('empty-text').textContent] = emptyWords(list);
   $('empty').dataset.kind = list.tasks.length ? 'clear' : 'fresh';
 
   $('done-wrap').hidden = !doneTasks.length;
-  $('done-toggle').textContent = `${doneTasks.length} done`;
-  $('done-toggle').setAttribute('aria-expanded', String(doneOpen));
+  const toggle = $('done-toggle');
+  if (writeCount(toggle, `${doneTasks.length} done`, { roll: !swapped && listOnShow(), delay: rollDelay }) && rollDelay && !swapped && !calm.matches && doneTasks.length) {
+    toggle.animate([{ transform: 'scale(1)' }, { transform: 'scale(1.08)' }, { transform: 'scale(1)' }], { duration: MOTION.move, delay: rollDelay, easing: MOTION.out });   // "N done" answers once the task has gone into it
+  }
+  toggle.setAttribute('aria-expanded', String(doneOpen));
   doneEl.hidden = !doneOpen;
   $('clear-done').setAttribute('aria-label', `Sweep ${plural(doneTasks.length, 'done task')}`);
 
@@ -507,30 +624,46 @@ function renderList() {
   for (const area of content.querySelectorAll('.edit-text')) autosize(area);
   if (swapped) { void listPane.offsetWidth; listPane.classList.remove('swap'); }       // the new colours and the bar are in place before transitions are allowed again
 }
+let rollDelay = 0;               // ms a changed count waits before it rolls: the task that caused it is still on its way
 
 // The mark beside a list's name: a ring that fills as its tasks get done, around its icon (or a small stone).
+// Painting it again only moves the ring, so the fill is seen to grow from where it was.
 function paintMark(node, list, glyph) {
   const total = list?.tasks.length ?? 0, done = list ? list.tasks.filter(t => t.done).length : 0;
-  const ring = document.createElementNS(SVG, 'svg'); ring.setAttribute('viewBox', '0 0 36 36'); ring.setAttribute('class', 'ring');
-  const track = document.createElementNS(SVG, 'circle'), arc = document.createElementNS(SVG, 'circle');
-  for (const c of [track, arc]) { c.setAttribute('cx', '18'); c.setAttribute('cy', '18'); c.setAttribute('r', '15.5'); c.setAttribute('pathLength', '100'); }
-  track.setAttribute('class', 'ring-track'); arc.setAttribute('class', 'ring-arc');
   const share = total ? Math.round(done / total * 100) : 0;
-  arc.style.setProperty('--p', String(share));
+  let arc = node.querySelector('.ring-arc');
+  if (!arc || node.dataset.glyph !== (glyph ?? '')) {
+    const ring = document.createElementNS(SVG, 'svg'); ring.setAttribute('viewBox', '0 0 36 36'); ring.setAttribute('class', 'ring');
+    const track = document.createElementNS(SVG, 'circle'); arc = document.createElementNS(SVG, 'circle');
+    for (const c of [track, arc]) { c.setAttribute('cx', '18'); c.setAttribute('cy', '18'); c.setAttribute('r', '15.5'); c.setAttribute('pathLength', '100'); }
+    track.setAttribute('class', 'ring-track'); arc.setAttribute('class', 'ring-arc');
+    ring.append(track, arc);
+    node.dataset.glyph = glyph ?? '';
+    node.replaceChildren(ring, glyph ? el('span', 'mark-icon', glyph) : el('span', 'mark-dot'));
+  }
+  if (arc.style.getPropertyValue('--p') !== String(share)) arc.style.setProperty('--p', String(share));
   if (share === 100) node.dataset.full = ''; else delete node.dataset.full;
-  ring.append(track, arc);
-  node.replaceChildren(ring, glyph ? el('span', 'mark-icon', glyph) : el('span', 'mark-dot'));
 }
-// "4 done today · 3-day streak · 2 due": the Lists screen's pulse.
+// "4 done today · 3-day streak": the Lists screen's pulse. The chips stay; only their numbers change (and roll).
 function renderPulse() {
   const today = localDay(), doneToday = daysOf(state)[today] ?? 0, streak = streakOf(state, today);
-  const due = dueSummary();
-  const bits = [];
-  const chip = (cls, iconName, text, label) => { const b = el('span', 'pulse-chip ' + cls); if (iconName) b.append(icon(iconName)); b.append(el('span', '', text)); if (label) b.setAttribute('aria-label', label); return b; };
-  bits.push(chip('done', 'i-check', `${doneToday} done today`));
-  if (streak > 0) { const flame = chip('streak', 'i-flame', `${streak}-day streak`); flame.dataset.hot = streak >= 7 ? '2' : streak >= 3 ? '1' : '0'; bits.push(flame); }
-  $('pulse').replaceChildren(...bits);
-  renderToday(due);
+  const pulse = $('pulse'), first = !pulse.children.length;
+  const chip = (cls, iconName) => {
+    let node = pulse.querySelector('.pulse-chip.' + cls);
+    if (!node) { node = el('span', 'pulse-chip ' + cls); node.append(icon(iconName), el('span', 'chip-words')); if (!first) node.classList.add('fresh'); }
+    return node;
+  };
+  const done = chip('done', 'i-check');
+  writeCount(done.lastElementChild, `${doneToday} done today`, { roll: homeOnShow() });
+  const chips = [done];
+  if (streak > 0) {
+    const flame = chip('streak', 'i-flame');
+    writeCount(flame.lastElementChild, `${streak}-day streak`, { roll: homeOnShow() });
+    flame.dataset.hot = streak >= 7 ? '2' : streak >= 3 ? '1' : '0';
+    chips.push(flame);
+  }
+  arrange(pulse, chips);
+  renderToday(dueSummary());
 }
 // Today: a tile above the lists with what is due today or overdue, across every list.
 function renderToday(due = dueSummary()) {
@@ -553,49 +686,97 @@ function updateBadge() {
   shownBadge = n;
   (n ? navigator.setAppBadge(n) : navigator.clearAppBadge()).catch(() => {});
 }
+// A list's tile. Built once; what changes often (its count, its ring, which one is open) is painted onto the
+// same node afterwards, so a redraw restarts nothing and the ring fills from where it stood.
+function tileEl(list) {
+  const li = el('li', 'tile-row hue');
+  li.dataset.id = list.id;
+  tint(li, list?.color);
+  const act = (kind, iconName) => { const a = el('span', 'act for-' + kind); a.append(icon(iconName), el('b')); return a; };
+  const left = el('span', 'reveal left'); left.append(act('add', 'i-plus'));
+  const right = el('span', 'reveal right');
+  right.append(act('sweep', 'i-sweep'), act('delete', 'i-trash'));
+  left.querySelector('b').textContent = 'Add a task'; right.querySelector('.for-delete b').textContent = 'Delete list';
+  for (const side of [left, right]) side.setAttribute('aria-hidden', 'true');
+  const tile = el('div', 'tile');
+  const open = el('button', 'tile-open'); open.type = 'button'; open.dataset.fk = 'l:' + list.id;
+  open.append(el('span', 'tile-mark'), el('span', 'tile-name', list.name), el('span', 'tile-count'));
+  const handle = el('button', 'handle'); handle.type = 'button'; handle.dataset.fk = 'lh:' + list.id;
+  handle.setAttribute('aria-label', `Reorder list: ${list.name}. Use the up and down arrow keys.`);
+  handle.append(icon('i-grip'));
+  tile.append(open, handle);
+  li.append(left, right, tile);
+  return li;
+}
+function paintTile(li, list, index) {
+  if (li.style.getPropertyValue('--i') !== String(index)) li.style.setProperty('--i', String(index));
+  if (list.id === activeId) li.setAttribute('aria-current', 'true'); else li.removeAttribute('aria-current');
+  const doneCount = list.tasks.filter(t => t.done).length;
+  li.toggleAttribute('data-can-sweep', doneCount > 0);
+  const sweep = li.querySelector('.for-sweep b'), words = `Sweep ${doneCount} done`;
+  if (sweep.textContent !== words) sweep.textContent = words;
+  fillMeta(li.querySelector('.tile-count'), list, summary(list));
+  paintMark(li.querySelector('.tile-mark'), list, list.icon);
+}
+const tileCache = new Map();     // list id -> { sig, li }
+function keptTile(list, index) {
+  const sig = JSON.stringify([list.name, list.color, list.icon ?? '']);
+  const kept = tileCache.get(list.id);
+  let li = kept?.li;
+  // one still under a finger (or just let go, with its strip showing) is left to finish; the new one is drawn beside it as before
+  if (kept?.sig !== sig || li.hasAttribute('data-swipe') || li.classList.contains('dragging')) { li = tileEl(list); tileCache.set(list.id, { sig, li }); }
+  else li.style.transform = '';                                // (it may have been parted to make room for a drag)
+  paintTile(li, list, index);
+  return li;
+}
 function renderHome() {
   renderSearch();
   renderTidyNotice();
   renderPulse();
   // The room's slow drifting light takes its colours from the first few lists.
-  state.lists.slice(0, 3).forEach((list, i) => home.style.setProperty('--a' + (i + 1), hueOf(list)));
+  state.lists.slice(0, 3).forEach((list, i) => { if (home.style.getPropertyValue('--a' + (i + 1)) !== String(hueOf(list))) home.style.setProperty('--a' + (i + 1), hueOf(list)); });
   if (renaming?.where === 'tile' && listsEl.contains(renaming.input)) return;      // leave the field being typed in alone
-  listsEl.replaceChildren(...state.lists.map(list => {
-    const li = el('li', 'tile-row hue');
-    li.dataset.id = list.id;
-    tint(li, list?.color);
-    li.style.setProperty('--i', String(state.lists.indexOf(list)));
-    if (list.id === activeId) li.setAttribute('aria-current', 'true');
-    const doneCount = list.tasks.filter(t => t.done).length;
-    const act = (kind, iconName, words) => { const a = el('span', 'act for-' + kind); a.append(icon(iconName), el('b', '', words)); return a; };
-    const left = el('span', 'reveal left'); left.append(act('add', 'i-plus', 'Add a task'));
-    const right = el('span', 'reveal right');
-    right.append(act('sweep', 'i-sweep', `Sweep ${doneCount} done`), act('delete', 'i-trash', 'Delete list'));
-    for (const side of [left, right]) side.setAttribute('aria-hidden', 'true');
-    if (doneCount) li.setAttribute('data-can-sweep', '');
-    const tile = el('div', 'tile');
-    const open = el('button', 'tile-open'); open.type = 'button'; open.dataset.fk = 'l:' + list.id;
-    const meta = el('span', 'tile-count'); fillMeta(meta, list, summary(list));
-    const mark = el('span', 'tile-mark'); paintMark(mark, list, list.icon);
-    open.append(mark, el('span', 'tile-name', list.name), meta);
-    const handle = el('button', 'handle'); handle.type = 'button'; handle.dataset.fk = 'lh:' + list.id;
-    handle.setAttribute('aria-label', `Reorder list: ${list.name}. Use the up and down arrow keys.`);
-    handle.append(icon('i-grip'));
-    tile.append(open, handle);
-    li.append(left, right, tile);
-    return li;
-  }));
+  arrange(listsEl, state.lists.map(keptTile));
+  for (const id of tileCache.keys()) if (!state.lists.some(l => l.id === id)) tileCache.delete(id);
 }
 
-function render({ flip = true, focus = null } = {}) {
+// What both screens share: the page's name and the open list's colour on the room.
+let chromeShows = '';
+// `landing`: a tile is turning into this list's header. The list pane wears the list's colour itself; the room
+// (toast, sheets, status bar) follows when the move has landed, so the whole document is not restyled mid-tap.
+function paintChrome(landing = false) {
+  const list = current(), name = `${list.name} · Quiet List`;
+  if (document.title !== name) document.title = name;
+  tint(listPane, list?.color);
+  if (!landing) tint(document.documentElement, list?.color);
+  // The Lists screen has its own copy, refreshed only while it is on show, so opening a list
+  // does not recolour the screen being left before the new one has covered it.
+  if (homeOnShow()) tint(home, list?.color);
+  const look = `${list?.color}|${document.documentElement.dataset.theme}`;
+  if (look !== chromeShows) { chromeShows = look; afterPaint(paintBrowserChrome); }      // it reads computed styles: never inside the frame that answers a touch
+}
+// The screen that is not on show is redrawn when nothing else is going on, so it is never what a tap waits for.
+let staleHome = false, staleList = false, catchingUp = 0;
+const whenIdle = window.requestIdleCallback ? run => requestIdleCallback(run, { timeout: 500 }) : run => setTimeout(run, 200);
+function catchUp() {
+  catchingUp = 0;
+  if (staleHome) { staleHome = false; renderHome(); }
+  if (staleList) { staleList = false; renderList(); }
+}
+function render({ flip = true, focus = null, landing = false, ...glide } = {}) {
   const key = focus ?? document.activeElement?.dataset?.fk;
   const before = flip && !calm.matches ? measure() : null;
-  renderHome();
-  renderList();
+  const had = flip && calm.matches && listOnShow() ? new Set(rowCache.keys()) : null;
+  paintChrome(landing);
+  if (homeOnShow()) { staleHome = false; renderHome(); } else staleHome = true;
+  if (listOnShow()) { staleList = false; renderList(); } else staleList = true;
   updateBadge();
-  if (before) playFlip(before);
+  if (before) playFlip(before, glide);
+  else if (had) appear([...content.querySelectorAll('.row:not(.entering)')].filter(row => row.dataset.id && !had.has(row.dataset.id)));
   enteringId = null;
+  rollDelay = 0;
   if (key) document.querySelector(`[data-fk="${CSS.escape(key)}"]`)?.focus({ preventScroll: true });
+  if ((staleHome || staleList) && !catchingUp) catchingUp = whenIdle(catchUp);
 }
 
 // Tints the phone's status bar / browser toolbar to match the open list.
@@ -608,9 +789,10 @@ function paintBrowserChrome() {
     paint.fillRect(0, 0, 1, 1);
     const [r, g, b] = paint.getImageData(0, 0, 1, 1).data;
     themeMeta.content = '#' + [r, g, b].map(v => v.toString(16).padStart(2, '0')).join('');
+    rememberLook(themeMeta.content);
   } catch { /* cosmetic only */ }
 }
-phoneIsLight.addEventListener('change', () => { applyTheme(); paintBrowserChrome(); });
+phoneIsLight.addEventListener('change', () => { applyTheme(); paintChrome(); });
 
 function autosize(area) {
   if (CSS.supports('field-sizing', 'content')) return;
@@ -619,10 +801,17 @@ function autosize(area) {
 }
 
 /* ---------- navigation ---------- */
-function applyView() {
+// Which screen is on show. The one arriving can be used at once. Taking the other out of reach restyles everything
+// on it, so while one screen is turning into the other (`later`) that half waits until the move has landed:
+// it is covered, or lets touches through, in the meantime.
+function applyView({ later = false } = {}) {
   app.dataset.view = view;
-  home.inert = !wide.matches && view !== 'home';
-  listPane.inert = !wide.matches && view !== 'list';
+  reach(later);
+}
+function reach(arrivingOnly = false) {
+  const noHome = !wide.matches && view !== 'home', noList = !wide.matches && view !== 'list';
+  if (home.inert !== noHome && !(arrivingOnly && noHome)) home.inert = noHome;
+  if (listPane.inert !== noList && !(arrivingOnly && noList)) listPane.inert = noList;
 }
 // The Lists screen's address. It must not equal any element's id: browsers scroll to the element
 // whose id matches the address, which is what used to push the search field out of view.
@@ -633,81 +822,142 @@ function setHash(hash, replace) {
     if (replace) location.replace('#' + hash); else location.hash = hash;
   } catch { /* sandboxed frames may refuse; the view has already changed */ }
 }
+// One soft pass of light over the tiles when the Lists screen comes back into view: an occasional touch, not a habit.
 let lastGlint = -Infinity;
 function glint() {
-  if (calm.matches || performance.now() - lastGlint < 20000) return;       // an occasional touch, not a habit
+  if (calm.matches || performance.now() - lastGlint < 20000 || listsEl.classList.contains('glint')) return;
   lastGlint = performance.now();
-  listsEl.classList.remove('glint');
-  void listsEl.offsetWidth;
   listsEl.classList.add('glint');
   setTimeout(() => listsEl.classList.remove('glint'), 2200);
 }
-// Going back, the list folds into the tile it came from.
-function foldIntoTile() {
-  if (wide.matches || calm.matches) return;
-  const tile = listsEl.querySelector(`.tile-row[data-id="${CSS.escape(activeId)}"]`);
-  if (!tile) return;
-  const frame = app.getBoundingClientRect(), pane = home.getBoundingClientRect(), box = tile.getBoundingClientRect();
-  const scale = pane.width / home.offsetWidth || 1, cx = pane.left + pane.width / 2, cy = pane.top + pane.height / 2;
-  const at = (value, centre) => centre + (value - centre) / scale;          // where the tile will be once the screen has settled
-  const top = at(box.top, cy) - frame.top, left = at(box.left, cx) - frame.left, right = frame.right - at(box.right, cx), bottom = frame.bottom - at(box.bottom, cy);
-  if (top < 0 || bottom < 0) return;                                        // its tile is scrolled out of view: a plain fade is clearer
-  const small = `inset(${top}px ${right}px ${bottom}px ${left}px round 20px)`;
-  listPane.classList.add('closing-to-tile');
-  // The list's content goes at once (CSS); its coloured surface shrinks onto its own tile and then dissolves into it.
-  const fold = listPane.animate([
-    { clipPath: 'inset(0px 0px 0px 0px round 0px)', opacity: 1, offset: 0, easing: 'cubic-bezier(0.16, 1, 0.3, 1)' },
-    { clipPath: small, opacity: 0.9, offset: 0.55, easing: 'ease-out' },
-    { clipPath: small, opacity: 0, offset: 1 },
-  ], { duration: 250 });
-  const done = () => {                        // hand back to the normal hidden state without replaying a fade
-    listPane.style.transition = 'none';
-    listPane.classList.remove('closing-to-tile');
-    void listPane.offsetWidth;
-    listPane.style.transition = '';
+// The Lists screen arriving as a whole (at launch, after a list is deleted from inside it, from the address
+// bar): its chips, the Today tile and the tiles rise in once. Coming back from a list is not this: there the
+// screen is already at rest under the header as it folds away.
+function arriveHome() {
+  riseIn([...$('pulse').children, $('due-open'), ...listsEl.children, $('new-list')].filter(node => !node.hidden), { step: 40 });
+  relight($('home-add'));
+}
+// The list's own content arriving: the field, then the rows, one after another.
+function arriveList(delay = 0) {
+  riseIn([$('capture'), $('thought-when'), ...openEl.children, $('empty'), $('done-wrap')].filter(node => !node.hidden), { delay });
+  relight($('fab'));
+}
+// The one primary button catches the light twice as its screen arrives, then rests (CSS: shimmer).
+const litAt = new Map([[$('fab'), performance.now()], [$('home-add'), performance.now()]]);
+function relight(button) {
+  if (calm.matches || performance.now() - litAt.get(button) < 14000) return;      // still passing
+  litAt.set(button, performance.now());
+  button.classList.toggle('relit');                 // (either way round names the same light anew, so it starts again)
+}
+
+/* A list's tile and its header are one thing. Opening a list, the tile grows into the header: its colour never
+   leaves the screen and its name travels and grows into the title. Going back, the header folds into the tile.
+   Only transform and opacity move (plus the corners of one small plate), so it holds its frames on a slow phone.
+   The plate is the header's paint, laid out once at the header's size and moved by transform; the room fades
+   in behind it. Either way round can be interrupted: the next move starts from wherever these are drawn. */
+let morph = null;                // { plate, room, tile, bar, moves, end } while one is running
+const textBox = node => { const range = document.createRange(); range.selectNodeContents(node); return range.getBoundingClientRect(); };
+const NAME_SCALE = 1.1875 / 1.875;                  // a tile's name beside a header's title (their font sizes)
+function tilePlace(bar, tile) {
+  const sx = tile.width / bar.width, sy = tile.height / bar.height;
+  return { transform: `translate(${tile.left - bar.left}px, ${tile.top - bar.top}px) scale(${sx}, ${sy})`, radius: `${20 / sx}px / ${20 / sy}px` };
+}
+const titlePlace = ({ name, title, words }) =>
+  `translate(${name.left - title.left - (words.left - title.left) * NAME_SCALE}px, ${name.top - title.top - (words.top - title.top) * NAME_SCALE}px) scale(${NAME_SCALE})`;
+// Everything the move needs to know about the header, read in one go while nothing is waiting to be laid out.
+const headerRects = () => ({ bar: $('list-bar').getBoundingClientRect(), title: $('title').getBoundingClientRect(), words: textBox($('title')) });
+// Starts (or turns round) the move. `to`: 'list' (tile into header) or 'home' (header into tile).
+function runMorph(to, tileRow, rects) {
+  const was = morph, opening = to === 'list', title = $('title'), bar = $('list-bar');
+  // where things are drawn at this moment, if a move is being turned round
+  const now = was && { plate: shownTransform(was.plate), radius: getComputedStyle(was.plate).borderRadius, room: getComputedStyle(was.room).opacity, title: shownTransform(title) };
+  const plate = was?.plate ?? el('div', 'morph-plate hue'), room = was?.room ?? el('div', 'morph-room');
+  const skin = plate.firstChild ?? plate.appendChild(el('i'));
+  const skinNow = was && getComputedStyle(skin).opacity;
+  was?.stop();
+  listPane.classList.add('morphing');
+  listPane.classList.toggle('folding', !opening);
+  home.classList.add('under');
+  tileRow.classList.add('is-source');
+  if (!was) {
+    tint(plate, current().color);
+    Object.assign(plate.style, { width: `${rects.bar.width}px`, height: `${rects.bar.height}px` });
+    listPane.prepend(room, plate);
+  }
+  const atTile = tilePlace(rects.bar, rects.tile), atName = titlePlace(rects);
+  const duration = opening ? MOTION.enter : MOTION.move, timing = { duration, easing: MOTION.drawer, fill: 'both' };
+  const here = { transform: 'none', radius: '0px 0px 26px 26px', title: 'none' }, there = { transform: atTile.transform, radius: atTile.radius, title: atName };
+  const from = opening ? there : here, goal = opening ? here : there;
+  const moves = [
+    plate.animate([{ transform: now?.plate ?? from.transform }, { transform: goal.transform }], timing),
+    plate.animate([{ borderRadius: now?.radius ?? from.radius }, { borderRadius: goal.radius }], timing),
+    title.animate([{ transform: now?.title ?? from.title }, { transform: goal.title }], timing),
+    room.animate([{ opacity: now?.room ?? (opening ? 0 : 1) }, { opacity: opening ? 1 : 0 }], { duration: opening ? 200 : MOTION.quick, fill: 'both' }),
+    skin.animate([{ opacity: skinNow ?? (opening ? 1 : 0) }, { opacity: opening ? 0 : 1 }], { duration: opening ? 230 : duration, easing: opening ? 'linear' : MOTION.drawer, fill: 'both' }),
+  ];
+  // the rest of the header, and the list below it, come and go around the move
+  const chrome = [bar.querySelector('.bar-row'), $('count'), bar.querySelector('.progress'), $('pager')];
+  if (opening) {
+    for (const node of chrome) moves.push(node.animate([{ opacity: 0 }, { opacity: 1 }], { duration: MOTION.quick, delay: was ? 0 : 140, fill: 'backwards' }));
+    if (!was) arriveList(80);
+  } else {
+    for (const node of [...chrome, scroller]) moves.push(node.animate([{ opacity: 0 }], { duration: 100, fill: 'both' }));       // (from however visible each is now)
+  }
+  let over = false;
+  const stop = () => { over = true; for (const move of moves) move.cancel(); };
+  const end = () => {                                 // the real header, or the real tile, takes over: the same pixels
+    if (over) return;
+    stop();
+    morph = null;
+    plate.remove(); room.remove();
+    home.classList.remove('under');
+    listsEl.querySelector('.is-source')?.classList.remove('is-source');
+    listPane.classList.add('gone');                   // (so the pane does not play its own exit now that the move has made it)
+    listPane.classList.remove('morphing', 'folding');
+    afterPaint(() => listPane.classList.remove('gone'));
+    reach();
+    tint(document.documentElement, current()?.color);
+    if (!opening) glint();
   };
-  fold.finished.then(done, done);
+  morph = { plate, room, stop, end };
+  afterMotion(moves[0], end);
 }
 function showHome({ focus = true, fold = false } = {}) {
   const wasList = view === 'list';
   const folding = fold && wasList && !wide.matches && !calm.matches;
+  const from = folding ? headerRects() : null;
   view = 'home';
   editingId = null; draft = null; expandedId = null;
-  // When the list folds back into its tile, the Lists screen is already at rest underneath it.
-  if (folding) home.style.transition = 'none';
-  applyView();
+  applyView({ later: folding });
   render({ flip: false });
-  if (folding) { void home.offsetWidth; home.style.transition = ''; foldIntoTile(); }
-  if (wasList) setTimeout(glint, folding ? 270 : 0);                 // the light pass waits until the fold has gone
-  setHash(HOME_HASH);
+  const tileRow = listsEl.querySelector(`.tile-row[data-id="${CSS.escape(activeId)}"]`);
   if (focus && !wide.matches) {
-    const tile = document.querySelector(`[data-fk="l:${CSS.escape(activeId)}"]`);
-    tile?.focus({ preventScroll: true });
-    tile?.scrollIntoView({ block: 'nearest' });
+    tileRow?.querySelector('.tile-open').focus({ preventScroll: true });
+    tileRow?.scrollIntoView({ block: 'nearest' });
   }
+  if (folding && tileRow) runMorph('home', tileRow, { ...from, tile: tileRow.querySelector('.tile').getBoundingClientRect(), name: textBox(tileRow.querySelector('.tile-name')) });
+  else { morph?.end(); if (wasList && !wide.matches) arriveHome(); }
+  setHash(HOME_HASH);
 }
-// Rows rise in one after another when a list appears.
-function stagger() {
-  if (calm.matches) return;
-  [...openEl.children].slice(0, 12).forEach((li, i) => li.style.setProperty('--i', i));
-  openEl.classList.remove('stagger');
-  void openEl.offsetWidth;
-  openEl.classList.add('stagger');
-  setTimeout(() => openEl.classList.remove('stagger'), 900);
-}
-function openList(listId, { replace = false, focus = false } = {}) {
+// `from`: the tile that was tapped (phones): the list opens out of it.
+function openList(listId, { replace = false, focus = false, from = null } = {}) {
   if (!state.lists.some(l => l.id === listId)) return;
-  const changed = listId !== activeId;
+  const changed = listId !== activeId, wasHome = view === 'home';
+  const growing = !!from && wasHome && !wide.matches && !calm.matches;
+  const rects = growing ? { tile: from.querySelector('.tile').getBoundingClientRect(), name: textBox(from.querySelector('.tile-name')) } : null;
+  const scrolled = scroller.scrollTop;
   if (changed) { run = 0; draft = null; expandedId = null; $('combo').hidden = true; }
   activeId = listId;
   view = 'list';
   editingId = null;
   savePrefs();
-  applyView();
-  render({ flip: false });
-  if (changed) scroller.scrollTop = 0;
+  applyView({ later: growing });
+  render({ flip: false, landing: growing });
+  if (changed && scrolled) scroller.scrollTop = 0;
+  if (growing) runMorph('list', from, { ...rects, ...headerRects() });
+  else { morph?.end(); if (wasHome && !wide.matches) arriveList(); }
   setHash('list-' + listId, replace);
-  if (focus) $('title').focus({ preventScroll: true });
+  if (focus) afterPaint(() => { if (view === 'list' && !document.querySelector('dialog[open]')) $('title').focus({ preventScroll: true }); });
 }
 function stepList(direction) {
   const next = state.lists[state.lists.findIndex(l => l.id === activeId) + direction];
@@ -734,49 +984,68 @@ function route() {
 let usingKeyboard = false;
 addEventListener('keydown', () => { usingKeyboard = true; }, true);
 addEventListener('pointerdown', () => { usingKeyboard = false; }, true);
+// Every control answers a finger as it lands, not when it lifts: the thing pressed is marked (data-pressed) and
+// the stylesheet gives it its pressed look. A touch that turns into a scroll or a swipe (8px of travel) lets go.
+let pressed = null;              // { node, x, y, id } while something is held
+const letGo = () => { pressed?.node.removeAttribute('data-pressed'); pressed = null; };
+addEventListener('pointerdown', event => {
+  letGo();
+  const node = event.button ? null : event.target.closest?.('button, label, [role="switch"], [role="button"]');
+  if (!node || node.disabled || node.closest('[inert]')) return;
+  node.setAttribute('data-pressed', '');
+  pressed = { node, x: event.clientX, y: event.clientY, id: event.pointerId };
+}, true);
+addEventListener('pointermove', event => { if (pressed && event.pointerId === pressed.id && Math.hypot(event.clientX - pressed.x, event.clientY - pressed.y) > 8) letGo(); }, { capture: true, passive: true });
+for (const type of ['pointerup', 'pointercancel']) addEventListener(type, letGo, true);
 
-// A finished or deleted row leaves as a copy that floats above the list, while the real list
-// has already closed the gap. Nothing is ever waiting on an animation.
-function sendOff(li, kind) {
-  if (calm.matches || !li?.isConnected) return;
-  const from = li.getBoundingClientRect(), frame = app.getBoundingClientRect();
+// A finished, deleted or moved row leaves as a copy above the list, while the real list closes the gap beneath
+// it. Nothing ever waits on it. The copy is clipped from below in step with the rows closing up, so its lower
+// edge rides on the upper edge of the row moving in: its colour, tick or bin are never drawn over another task.
+//   kind: 'done' | 'delete' | 'move'     toward: which side it leaves by (1 right, -1 left)
+//   speed: how fast the finger was going when it let go of a swipe, px/ms
+// Returns how long the rows around it should wait before closing up: a tapped tick is shown first.
+const TICK_BEAT = 120;           // ms a tapped tick is seen, on its own, before anything else moves
+function sendOff(li, kind, { toward = kind === 'done' ? 1 : -1, speed = 0 } = {}) {
+  if (!li?.isConnected) return 0;
+  const done = kind === 'done';
   const liveCard = li.querySelector('.card');
   const swipedAt = liveCard?.style.transform || '';
+  if (calm.matches && (!done || swipedAt)) return 0;                // Reduce Motion: only a tapped tick is kept, shown still, then faded
+  const from = li.getBoundingClientRect(), frame = app.getBoundingClientRect();
   const ghost = li.cloneNode(true);
   ghost.classList.add('row-ghost');
-  ghost.classList.remove('entering', 'found');
+  ghost.classList.remove('entering', 'found', 'travelling');
   ghost.removeAttribute('data-id');
   ghost.inert = true;
   ghost.setAttribute('aria-hidden', 'true');
   for (const node of ghost.querySelectorAll('[data-fk]')) node.removeAttribute('data-fk');
+  for (const node of ghost.querySelectorAll('[data-pressed]')) node.removeAttribute('data-pressed');
   Object.assign(ghost.style, { position: 'absolute', left: `${from.left - frame.left}px`, top: `${from.top - frame.top}px`, width: `${from.width}px`, height: `${from.height}px` });
   const card = ghost.querySelector('.card');
-  const done = kind === 'done';
   if (done) { const box = ghost.querySelector('.check input'); if (box) box.checked = true; }
+  if (!swipedAt) { ghost.style.background = 'transparent'; if (done) ghost.classList.add('completing'); }      // a tap: nothing behind the card to show
   app.append(ghost);
   const gone = () => ghost.remove();
-  if (swipedAt) {                                   // carry on in the direction of the swipe
+  if (calm.matches) { afterMotion(ghost.animate([{ opacity: 1 }, { opacity: 0 }], { duration: 120, delay: 160, fill: 'forwards' }), gone); return 0; }
+  const wait = swipedAt || !done ? 0 : TICK_BEAT;
+  const off = `translateX(${toward * 112}%)`;
+  if (swipedAt) {
+    // thrown: it carries on at the speed it was let go at (let go of at rest, it simply leaves)
+    const at = new DOMMatrixReadOnly(swipedAt).m41, left = Math.max(0, from.width * 1.12 - Math.abs(at)), fast = Math.abs(speed) > 0.5;
     card.classList.remove('spring', 'fling');
-    card.animate([{ transform: swipedAt }, { transform: `translateX(${done ? 112 : -112}%)` }], { duration: 190, easing: 'cubic-bezier(0.5, 0, 0.9, 0.4)', fill: 'forwards' });
-    ghost.animate([{ opacity: 1 }, { opacity: 1, offset: 0.55 }, { opacity: 0 }], { duration: 300, fill: 'forwards' }).finished.then(gone, gone);
+    card.animate([{ transform: swipedAt }, { transform: off }], { duration: Math.max(110, Math.min(220, left / Math.max(Math.abs(speed), 0.5))), easing: fast ? 'linear' : MOTION.ease, fill: 'forwards' });
   } else {
-    // Stays solid the whole way (no see-through overlap with the rows closing up beneath it):
-    // a finished task shows its tick and strike for a beat, then slides off to the done side; a deleted one leaves the other way at once.
-    ghost.style.background = 'transparent';
-    if (done) requestAnimationFrame(() => ghost.classList.add('completing'));
-    const hold = done ? 0.34 : 0;
-    card.animate([
-      { transform: 'translateX(0)', offset: 0 },
-      { transform: 'translateX(0)', offset: hold, easing: 'cubic-bezier(0.5, 0, 0.9, 0.4)' },
-      { transform: `translateX(${done ? 112 : -112}%)`, offset: 1 },
-    ], { duration: done ? 330 : 200, fill: 'forwards' }).finished.then(gone, gone);
+    card.animate([{ transform: 'translateX(0)' }, { transform: off }], { duration: MOTION.move, delay: wait, easing: MOTION.ease, fill: 'forwards' });      // off to its side at once, as the gap closes behind it
   }
+  const closing = { duration: MOTION.move, delay: wait, easing: MOTION.ease, fill: 'forwards' };
+  afterMotion(ghost.animate([{ clipPath: 'inset(0 0 0 0 round 16px)' }, { clipPath: 'inset(0 0 100% 0 round 16px)' }], closing), gone);
+  return wait;
 }
 
 let run = 0, lastDoneAt = 0;       // tasks finished in quick succession
 const RUN_WINDOW = 3200;           // ms between completions that still count as the same run
 const pendingCheers = [];         // lists cleared from the focus screen; celebrated when it closes
-async function setDone(taskId, done, li, { swiped = false, listId = null, staged = false } = {}) {
+async function setDone(taskId, done, li, { speed = 0, listId = null, staged = false } = {}) {
   const list = listId ? state.lists.find(l => l.id === listId) : current();
   const task = list?.tasks.find(t => t.id === taskId);
   if (done && task && !task.done && dueOf(task)?.repeat) { rollRepeat(list, task, li, staged); return; }
@@ -793,15 +1062,19 @@ async function setDone(taskId, done, li, { swiped = false, listId = null, staged
     reward = { counted: clearedOf(state) > before, total: clearedOf(state) };
   }
   sound.play(cleared && !staged ? 'clear' : done ? 'done' : 'undone', { step: run - 1 });
+  let wait = 0;
   if (done) {
     buzz(12);
     if (!staged) showRun();
-    if (li) { sparks(li); sendOff(li, 'done'); }
-    if (run >= 2 && !staged) setTimeout(comboWave, 120);
+    if (li) { sparks(li); wait = sendOff(li, 'done', { speed }); }
+    if (run >= 2 && !staged) setTimeout(comboWave, wait + 120);
     const streak = streakOf(state);
     if (streak > streakBefore && STREAK_MARKS.includes(streak) && !cleared) setTimeout(() => { sound.play('streak'); showBanner(`${streak}-day streak`, STREAK_WORDS[STREAK_MARKS.indexOf(streak)]); }, 500);
-  }
-  render({ focus: staged ? 'none' : done ? null : 'c:' + taskId });
+  } else buzz(6);
+  // "N done" and the header's count answer once the task has gone into them; a reopened task travels up on top
+  rollDelay = done && li && !calm.matches ? wait + 140 : 0;
+  render({ focus: staged ? 'none' : done ? null : 'c:' + taskId, delay: wait, skip: done && li ? taskId : null, lift: done ? null : taskId });
+  if (done && li && doneOpen && !staged) riseIn([doneEl.querySelector(`.row[data-id="${CSS.escape(taskId)}"]`)], { delay: wait + 160, by: 6, duration: MOTION.move });       // with Done open it arrives there, in place
   if (cleared && staged) pendingCheers.push({ list, reward });
   else if (cleared) celebrate(list, reward);
   if (done && !staged) thoughtOrNext();
@@ -831,7 +1104,7 @@ function toggleStar(taskId) {
   const ops = [{ type: 'update_item', listId: list.id, itemId: taskId, star: on }];
   if (on && first && first.id !== taskId) ops.push({ type: 'move_item', listId: list.id, itemId: taskId, beforeId: first.id });
   if (!act(ops, { toast: on ? 'Starred and pinned to the top' : 'Star removed', undo: true })) return;
-  sound.play(on ? 'due' : 'tick'); buzz(on ? 14 : 6);
+  sound.play(on ? 'star' : 'tick'); buzz(on ? 12 : 6);
   editingId = null;
   render({ focus: 't:' + taskId });
   const card = openEl.querySelector(`.row[data-id="${CSS.escape(taskId)}"] .card`);
@@ -840,15 +1113,17 @@ function toggleStar(taskId) {
 const STREAK_MARKS = [3, 7, 14, 30, 50, 100];
 const STREAK_WORDS = ['Three days running. It is becoming a habit.', 'A whole week. Look at you go.', 'Two weeks without a gap.',
   'A month of showing up.', 'Fifty days. Quietly unstoppable.', 'One hundred days. Legendary.'];
-// A run of quick ticks sends a wave of light down the rest of the list.
+// A run of quick ticks sends a wave of light down the rest of the list: a soft band that fades in and out on
+// each card in turn. Opacity only, so no card is repainted, and it leaves no class or style behind.
 function comboWave() {
   if (calm.matches || view !== 'list') return;
-  const rows = [...openEl.querySelectorAll(':scope > .row:not(.completing)')].slice(0, 12);
-  rows.forEach((row, i) => {
-    const card = row.querySelector('.card'); if (!card) return;
-    card.classList.remove('wave'); void card.offsetWidth;
-    card.style.setProperty('--w', String(i)); card.classList.add('wave');
-    card.addEventListener('animationend', () => card.classList.remove('wave'), { once: true });
+  [...openEl.querySelectorAll(':scope > .row:not(.draft) > .card')].slice(0, 8).forEach((card, i) => {
+    if (card.querySelector(':scope > .sheen')) return;                      // the last wave is still passing
+    const sheen = el('i', 'sheen');
+    sheen.setAttribute('aria-hidden', 'true');
+    card.append(sheen);
+    card.classList.add('wave');
+    afterMotion(sheen.animate([{ opacity: 0 }, { opacity: 1, offset: 0.35 }, { opacity: 0 }], { duration: 2 * MOTION.move, delay: i * 55, easing: 'ease-out', fill: 'both' }), () => { sheen.remove(); card.classList.remove('wave'); });
   });
 }
 let runTimer = 0;
@@ -858,10 +1133,9 @@ function showRun() {
   if (run < 2) { badge.hidden = true; return; }
   badge.textContent = `×${run}`;
   badge.hidden = false;
-  badge.classList.remove('leave', 'bump');
-  void badge.offsetWidth;
-  badge.classList.add('bump');
-  runTimer = setTimeout(() => { badge.classList.add('leave'); runTimer = setTimeout(() => { badge.hidden = true; }, calm.matches ? 0 : 420); }, RUN_WINDOW - 500);
+  badge.classList.remove('leave');
+  if (!calm.matches) badge.animate([{ transform: 'rotate(-8deg) scale(0.6)' }, { transform: 'rotate(6deg)' }], { duration: MOTION.popFor, easing: MOTION.pop });       // lands with a bounce each time it climbs
+  runTimer = setTimeout(() => { badge.classList.add('leave'); runTimer = setTimeout(() => { badge.hidden = true; }, calm.matches ? 0 : MOTION.quick + 20); }, RUN_WINDOW - 500);
 }
 function sparks(li) {
   if (calm.matches) return;
@@ -886,13 +1160,16 @@ function thoughtOrNext() {
   if (usingKeyboard && document.activeElement === document.body) (openEl.querySelector('.check input') || thought).focus({ preventScroll: true });
 }
 
-async function removeTask(taskId, li) {
+// `speed`: the finger's, if a swipe threw it. `armed`: the swipe's own tick has already been felt.
+async function removeTask(taskId, li, { speed = 0, armed = false } = {}) {
   const list = current();
   if (!act({ type: 'delete_item', listId: list.id, itemId: taskId }, { toast: 'Deleted', undo: true })) return;
   sound.play('delete');
+  if (!armed) buzz(10);
   if (editingId === taskId) editingId = null;
-  sendOff(li, 'delete');
-  render();
+  sendOff(li, 'delete', { speed });
+  rollDelay = calm.matches ? 0 : 140;
+  render({ skip: taskId });
   thoughtOrNext();
 }
 
@@ -955,8 +1232,8 @@ function finishEdit({ save = true, refocus = true } = {}) {
   const li = content.querySelector(`.row[data-id="${CSS.escape(taskId)}"]`);
   const open = current().tasks.filter(t => !t.done);
   const index = open.findIndex(t => t.id === taskId);
-  if (li && index >= 0) li.replaceWith(rowEl(open[index], index, open)); else render({ flip: false });
-  renderHome();
+  if (li && index >= 0) li.replaceWith(keptRow(open[index], index, open)); else render({ flip: false });
+  if (homeOnShow()) renderHome(); else staleHome = true;
   if (refocus) document.querySelector(`[data-fk="t:${CSS.escape(taskId)}"]`)?.focus({ preventScroll: true });
 }
 
@@ -1074,7 +1351,7 @@ function watchItems(container, { scrollBox, itemSelector, onDrop, swipe, onSteps
       return;
     }
     const card = li.querySelector(cardSelector);
-    const x0 = event.clientX, y0 = event.clientY;
+    const x0 = event.clientX, y0 = event.clientY, pace = speedometer();
     let mode = null, dx = 0, armed = false, lastY = y0;
     // A swipe has stops: `near` is the first (steps aside, it is the only one for a task), `far` the one beyond a
     // list's sweep stop. Where the item stays put (lists), the stops are magnetic: the card follows the finger
@@ -1098,6 +1375,7 @@ function watchItems(container, { scrollBox, itemSelector, onDrop, swipe, onSteps
     const move = ev => {
       if (ev.pointerId !== event.pointerId) return;
       dx = ev.clientX - x0; lastY = ev.clientY;
+      pace.add(ev.clientX, ev.timeStamp);
       const dy = ev.clientY - y0;
       if (!mode) {
         if (Math.hypot(dx, dy) < 8) return;
@@ -1112,7 +1390,7 @@ function watchItems(container, { scrollBox, itemSelector, onDrop, swipe, onSteps
       }
       ev.preventDefault();
       li.dataset.swipe = dx > 0 ? 'complete' : 'delete';
-      const reach = Math.abs(dx), slack = magnetic ? 10 : 0;
+      const reach = Math.abs(dx), slack = magnetic ? 10 : 12;          // once past a stop it takes this much coming back to leave it: a resting finger gives one tick, not a rattle
       const tiered = !!sweep && dx < 0 && li.hasAttribute('data-can-sweep');
       const level = tiered && reach > far - (stop === 2 ? slack : 0) ? 2 : reach > near - (stop >= 1 ? slack : 0) ? 1 : 0;
       if (level !== stop) {
@@ -1125,11 +1403,11 @@ function watchItems(container, { scrollBox, itemSelector, onDrop, swipe, onSteps
       }
       card.style.transform = `translateX(${Math.sign(dx) * (magnetic ? place(reach) : reach)}px)`;
       const inSweep = tiered && level === 1, now = tiered ? level === 2 : level === 1;
-      if (inSweep !== (li.dataset.zone === 'sweep')) { if (inSweep) { li.dataset.zone = 'sweep'; buzz(5); sound.play('tick'); } else delete li.dataset.zone; }
-      if (now !== armed) { armed = now; li.toggleAttribute('data-armed', armed); if (armed) { buzz(6); sound.play('tick'); } }
+      if (inSweep !== (li.dataset.zone === 'sweep')) { if (inSweep) { li.dataset.zone = 'sweep'; buzz(6); sound.play('arm'); } else delete li.dataset.zone; }
+      if (now !== armed) { armed = now; li.toggleAttribute('data-armed', armed); if (armed) { buzz(6); sound.play('arm'); } }
       if (canStep) {
         const inZone = dx <= -STEPS_AT && !armed;
-        if (inZone !== (li.dataset.zone === 'steps')) { if (inZone) { li.dataset.zone = 'steps'; buzz(4); } else delete li.dataset.zone; }
+        if (inZone !== (li.dataset.zone === 'steps')) { if (inZone) { li.dataset.zone = 'steps'; buzz(6); } else delete li.dataset.zone; }
       }
     };
     const settle = () => {
@@ -1147,6 +1425,9 @@ function watchItems(container, { scrollBox, itemSelector, onDrop, swipe, onSteps
       if (mode !== 'swipe') return;
       gesture = null;
       suppressClick(li);
+      const speed = pace.at(ev.timeStamp);
+      // A quick flick to the right completes without reaching the stop (never to the left: that side deletes).
+      if (!armed && fling && ev.type === 'pointerup' && dx > 40 && speed > 0.5) { swipe(li, 'complete', { speed }); return; }
       if (!armed) {
         const openSteps = canStep && dx <= -STEPS_AT && ev.type === 'pointerup';
         const sweepNow = li.dataset.zone === 'sweep' && ev.type === 'pointerup';
@@ -1157,7 +1438,7 @@ function watchItems(container, { scrollBox, itemSelector, onDrop, swipe, onSteps
       }
       const action = dx > 0 ? 'complete' : 'delete';
       if (!fling) { settle(); swipe(li, action); return; }     // the item stays; the action opens something
-      swipe(li, action);                         // the row's exit continues from where the finger left it; nothing waits
+      swipe(li, action, { speed, armed: true });   // the row's exit continues from where the finger left it, at the speed it was let go; nothing waits
     };
     const cancel = ev => {
       if (ev.pointerId !== event.pointerId) return;
@@ -1177,10 +1458,10 @@ watchItems(content, {
   scrollBox: scroller,
   itemSelector: '.row',
   onDrop: (taskId, beforeId) => { act({ type: 'move_item', listId: current().id, itemId: taskId, beforeId }); render(); },
-  swipe: (li, action) => {
+  swipe: (li, action, thrown) => {
     const taskId = li.dataset.id;
-    if (action === 'delete') removeTask(taskId, li);
-    else setDone(taskId, !('done' in li.dataset), li, { swiped: true });
+    if (action === 'delete') removeTask(taskId, li, thrown);
+    else setDone(taskId, !('done' in li.dataset), li, thrown);
   },
   onSteps: (li, dx) => toggleSteps(li.dataset.id, { open: true, from: dx }),
   edges: true,
@@ -1252,7 +1533,7 @@ function watchPull({ box, moved, hint, label, idle, ready, allowed, onRelease, f
       hint.classList.toggle('deep', deep);
       label.textContent = deep ? far.ready : armed ? ready : idle;
       hint.querySelector('use')?.setAttribute('href', deep ? '#' + far.icon : '#i-plus');
-      if (armed || deep) { buzz(deep ? 12 : 6); sound.play(deep ? 'lift' : 'tick'); }
+      if (armed || deep) { buzz(deep ? 12 : 6); sound.play(deep ? 'lift' : 'arm'); }
       if (deep) announce(far.ready + '.');
     }
   }, { passive: false });
@@ -1331,7 +1612,7 @@ function watchSpread({ box, container, itemSelector, label, allowed, onInsert })
     spread.items.forEach((li, i) => { li.style.transform = `translateY(${i < spread.index ? -open / 2 : open / 2}px)`; });
     Object.assign(spread.slot.style, { top: `${spread.edge - open / 2 + 4}px`, height: `${Math.max(0, open - 8)}px`, opacity: String(Math.min(1, open / 40)) });
     const armed = open >= 54;
-    if (armed !== spread.armed) { spread.armed = armed; spread.slot.classList.toggle('armed', armed); if (armed) { buzz(6); sound.play('tick'); } }
+    if (armed !== spread.armed) { spread.armed = armed; spread.slot.classList.toggle('armed', armed); if (armed) { buzz(6); sound.play('arm'); } }
   }, { passive: false });
   box.addEventListener('touchend', () => stop(!!spread?.active && spread.armed));
   box.addEventListener('touchcancel', () => stop(false));
@@ -2057,20 +2338,10 @@ listsEl.addEventListener('click', event => {
   // browser never sends a dblclick for the pair; the second click says it is the second.
   if (open && event.detail === 2 && event.target.closest('.tile-name')) { startRename(open.closest('.tile-row').dataset.id, 'tile'); return; }
   if (open) {
-    const from = open.closest('.tile-row').getBoundingClientRect(), frame = app.getBoundingClientRect();
-    sound.play('open');
+    const row = open.closest('.tile-row');
+    sound.play('open'); buzz(6);
     clearSearch();
-    openList(open.closest('.tile-row').dataset.id, { focus: !wide.matches });
-    if (!wide.matches && !calm.matches) {
-      const inset = `inset(${from.top - frame.top}px ${frame.right - from.right}px ${frame.bottom - from.bottom}px ${from.left - frame.left}px round 20px)`;
-      listPane.animate([{ clipPath: inset, opacity: 1 }, { clipPath: 'inset(0px 0px 0px 0px round 0px)', opacity: 1 }], { duration: 400, easing: 'cubic-bezier(0.16, 1, 0.3, 1)' });
-      listPane.animate([{ transform: 'scale(1)' }, { transform: 'scale(1)' }], { duration: 400 });
-      const tint = el('div', 'reveal-tint');
-      listPane.append(tint);
-      const drop = () => tint.remove();
-      tint.animate([{ opacity: 1 }, { opacity: 0 }], { duration: 230, easing: 'cubic-bezier(0.4, 0, 0.6, 1)', fill: 'forwards' }).finished.then(drop, drop);     // hold full size while the reveal plays
-    }
-    stagger();
+    openList(row.dataset.id, { focus: !wide.matches, from: listsEl.contains(row) ? row : listsEl.querySelector(`.tile-row[data-id="${CSS.escape(row.dataset.id)}"]`) });
   }
 });
 listsEl.addEventListener('keydown', event => {
@@ -2102,80 +2373,159 @@ listsEl.addEventListener('pointerdown', event => {
 });
 
 /* ---------- sheets ---------- */
-function openSheet(dialog) {
+// One cue per action. A sheet's own sounds (rising, leaving) are the smallest in the app, so they give way:
+// asked for softly, a cue waits one beat of the event loop and stays silent if the action sounded for itself.
+function cueSoft(name) {
+  const asked = performance.now();
+  queueMicrotask(() => { if (sound.lastAt < asked - 120) sound.play(name); });
+}
+// A sheet rises from the bottom edge (on a wide screen it settles in from just above). The entrance belongs to
+// the act of opening, not to the sheet being open, so nothing can make it play twice.
+function sheetArrive(dialog, from = null) {
+  dialog.sheetMove?.cancel();
+  const frames = calm.matches ? [{ opacity: 0 }, { opacity: 1 }]
+    : wide.matches ? [{ opacity: 0, transform: 'translateY(-14px) scale(0.97)' }, { opacity: 1, transform: 'none' }]
+    : [{ transform: from ?? 'translateY(100%)' }, { transform: 'none' }];
+  const timing = calm.matches ? { duration: 120 } : wide.matches ? { duration: MOTION.move, easing: MOTION.out } : { duration: MOTION.enter, easing: MOTION.drawer };
+  const move = dialog.sheetMove = dialog.animate(frames, timing);
+  afterMotion(move, () => { if (dialog.sheetMove === move) dialog.sheetMove = null; });
+}
+function openSheet(dialog, { cue = 'sheet' } = {}) {
   if (dialog.open) return;
   syncViewport();
-  dialog.classList.remove('dragging', 'settling');
+  // still leaving from a moment ago: it turns round from where it is
+  const from = dialog.classList.contains('leaving') && !wide.matches && !calm.matches ? `translateY(${shownY(dialog)}px)` : null;
+  dialog.leave?.();
+  dialog.classList.remove('dragging');
   dialog.style.transform = '';
+  dialog.style.removeProperty('--dim');
+  const nested = !!document.querySelector('dialog.sheet[open]');
   dialog.showModal();
   dialog.dataset.openedAt = String(performance.now());
-  sound.play('pop');
+  sheetArrive(dialog, from);
+  if (cue && !nested) cueSoft(cue);            // a sheet opened from inside a sheet is silent: the first one already spoke
 }
-// Tapping the dimmed area outside a sheet closes it, like pressing Escape.
-// A closing sheet leaves as a copy sliding off the bottom; the real one is already closed, so focus,
-// keyboard and whatever happens next never wait for it.
-function leaveSheet(dialog) {
-  sound.play('close');
-  if (calm.matches || !dialog.open) return;
-  const copy = el('div', dialog.className + ' sheet-ghost');
-  copy.style.cssText = dialog.style.cssText;
-  copy.inert = true;
-  copy.setAttribute('aria-hidden', 'true');
-  for (const child of dialog.children) copy.append(child.cloneNode(true));
-  // Unnamed, so copied radio buttons cannot join (and silently change) the real groups.
-  for (const node of copy.querySelectorAll('[name]')) node.removeAttribute('name');
-  const scrim = el('div', 'sheet-scrim');
-  document.body.append(scrim, copy);
-  const scrolled = dialog.querySelector('.sheet-body')?.scrollTop;
-  if (scrolled) copy.querySelector('.sheet-body').scrollTop = scrolled;
-  const from = dialog.style.transform || 'translateY(0px)';
-  const exit = wide.matches
-    ? [{ transform: 'none', opacity: 1 }, { transform: 'translateY(-10px) scale(0.97)', opacity: 0 }]
-    : [{ transform: from }, { transform: 'translateY(104%)' }];
-  const drop = node => () => node.remove();
-  copy.animate(exit, { duration: 200, easing: 'cubic-bezier(0.3, 0, 0.8, 0.6)', fill: 'forwards' }).finished.then(drop(copy), drop(copy));
-  scrim.animate([{ opacity: 1 }, { opacity: 0 }], { duration: 210, fill: 'forwards' }).finished.then(drop(scrim), drop(scrim));
+// A closing sheet is closed at once (focus, the keyboard and whatever comes next never wait for it) and is then
+// shown leaving: the same sheet, no copy, sliding off the way it came. `speed` (px/ms) is the finger's, if one threw it.
+function leaveSheet(dialog, { speed = 0 } = {}) {
+  if (!dialog.quietClose) cueSoft('dismiss');
+  dialog.quietClose = false;
+  if (!dialog.open) return null;
+  const down = shownY(dialog), height = dialog.offsetHeight, dim = Number(dialog.style.getPropertyValue('--dim') || 1);
+  dialog.sheetMove?.cancel();
+  return () => {                                // run once the sheet has really closed
+    dialog.classList.remove('dragging');
+    dialog.style.transform = '';
+    dialog.style.removeProperty('--dim');
+    dialog.classList.add('leaving');
+    dialog.inert = true;
+    const scrim = el('div', 'sheet-scrim');
+    dialog.before(scrim);
+    const exit = calm.matches ? [{ opacity: 1 }, { opacity: 0 }]
+      : wide.matches ? [{ transform: 'none', opacity: 1 }, { transform: 'translateY(-10px) scale(0.97)', opacity: 0 }]
+      : [{ transform: `translateY(${down}px)` }, { transform: 'translateY(104%)' }];
+    // about two thirds of the arrival; a thrown sheet keeps the speed it was thrown at
+    const duration = calm.matches ? 120 : wide.matches ? MOTION.quick : speed > 0.3 ? Math.max(140, Math.min(260, (height - down) / Math.max(speed, 1.4))) : 240;
+    const move = dialog.animate(exit, { duration, easing: MOTION.drawer, fill: 'forwards' });
+    const fade = scrim.animate([{ opacity: dim }, { opacity: 0 }], { duration: calm.matches ? 120 : Math.max(duration, 200), easing: MOTION.out, fill: 'forwards' });
+    let over = false;
+    dialog.leave = () => {
+      if (over) return;
+      over = true; dialog.leave = null;
+      dialog.classList.remove('leaving'); dialog.inert = false;
+      move.cancel(); scrim.remove();
+    };
+    afterMotion(move, () => dialog.leave?.());
+    fade.finished.catch(() => {});
+  };
+}
+// A sheet under a finger: it follows from wherever it is (caught mid-entrance, it carries on from there), gives
+// less and less upward, lifts its dimming as it comes down, and when let go either leaves at the finger's speed
+// or springs home. Where the speed would carry it decides, not only where it was let go.
+function sheetDrag(dialog) {
+  const pace = speedometer();
+  const base = shownY(dialog), height = dialog.offsetHeight;
+  let dy = base;
+  dialog.sheetMove?.cancel();
+  dialog.classList.add('dragging');
+  return {
+    to(by, time) {
+      pace.add(by, time);
+      const raw = base + by;
+      dy = raw < 0 ? -rubberBand(-raw, height, 0.2) : raw;
+      dialog.style.transform = `translateY(${dy}px)`;
+      dialog.style.setProperty('--dim', String(Math.max(0, Math.min(1, 1 - dy / height))));
+    },
+    end(released, time) {
+      const speed = pace.at(time);
+      if (released && dy > 0 && speed > -0.2 && dy + speed * 180 > Math.min(height * 0.4, 120)) { dialog.close(undefined, { speed }); return; }
+      dialog.classList.remove('dragging');
+      dialog.style.transform = '';
+      dialog.style.removeProperty('--dim');
+      if (calm.matches || Math.abs(dy) < 0.5) return;
+      const home = dialog.sheetMove = dialog.animate([{ transform: `translateY(${dy}px)` }, { transform: 'none' }], { duration: MOTION.snapFor, easing: MOTION.snap });
+      afterMotion(home, () => { if (dialog.sheetMove === home) dialog.sheetMove = null; });
+    },
+  };
 }
 for (const dialog of document.querySelectorAll('dialog.sheet')) {
   const frame = dialog.querySelector('.sheet-frame');
   const grab = el('div', 'sheet-grab'); grab.setAttribute('aria-hidden', 'true');
   frame.prepend(grab);
   const nativeClose = dialog.close.bind(dialog);
-  dialog.close = value => {
+  dialog.close = (value, thrown) => {
     if (!dialog.open) return;
-    leaveSheet(dialog);
+    const leave = leaveSheet(dialog, thrown);
     nativeClose(value);
-    dialog.classList.remove('dragging', 'settling');
-    dialog.style.transform = '';
+    leave?.();
   };
-  dialog.addEventListener('cancel', () => leaveSheet(dialog));          // Escape and the phone's back gesture
+  dialog.addEventListener('cancel', event => { event.preventDefault(); dialog.close(); });          // Escape and the phone's back gesture leave the same way
   // Drag the handle or the title bar down to dismiss (phones). Buttons in the bar still work as buttons.
   for (const zone of [grab, dialog.querySelector('.sheet-head')].filter(Boolean)) {
     zone.addEventListener('pointerdown', event => {
-      if (event.button || wide.matches || event.target.closest('button, input, a')) return;
+      if (event.button || wide.matches || !dialog.open || event.target.closest('button, input, a')) return;
       const y0 = event.clientY;
-      let dy = 0, lastY = y0, lastTime = event.timeStamp, speed = 0;
+      let drag = null;
       const move = ev => {
         if (ev.pointerId !== event.pointerId) return;
-        dy = Math.max(0, ev.clientY - y0);
-        if (ev.timeStamp > lastTime) { speed = (ev.clientY - lastY) / (ev.timeStamp - lastTime); lastY = ev.clientY; lastTime = ev.timeStamp; }
-        if (dy > 4) { dialog.classList.remove('settling'); dialog.classList.add('dragging'); dialog.style.transform = `translateY(${dy}px)`; ev.preventDefault(); }
+        const by = ev.clientY - y0;
+        if (!drag && Math.abs(by) > 4) drag = sheetDrag(dialog);
+        if (drag) { drag.to(by, ev.timeStamp); ev.preventDefault(); }
       };
       const up = ev => {
         if (ev.pointerId !== event.pointerId) return;
         removeEventListener('pointermove', move); removeEventListener('pointerup', up); removeEventListener('pointercancel', up);
-        if (!dialog.classList.contains('dragging')) return;
-        if (ev.type === 'pointerup' && (dy > 110 || (speed > 0.55 && dy > 24))) { dialog.close(); return; }
-        dialog.classList.remove('dragging');
-        dialog.classList.add('settling');
-        dialog.style.transform = '';
-        setTimeout(() => dialog.classList.remove('settling'), 320);
+        drag?.end(ev.type === 'pointerup', ev.timeStamp);
       };
       addEventListener('pointermove', move, { passive: false });
       addEventListener('pointerup', up);
       addEventListener('pointercancel', up);
     });
   }
+  // The same from the sheet's body, once it is scrolled to the top: a pull down there has nowhere to scroll, so it
+  // takes the sheet with it. (Touch events, and only for that one touch: a pointer is taken away once the page scrolls.)
+  const body = dialog.querySelector('.sheet-body');
+  body?.addEventListener('touchstart', event => {
+    if (wide.matches || !dialog.open || event.touches.length !== 1 || body.scrollTop > 0) return;
+    if (event.target.closest('input, textarea, select, .icon-picks')) return;        // sliders, fields and sideways scrollers keep their own touch
+    const y0 = event.touches[0].clientY, x0 = event.touches[0].clientX;
+    let drag = null;
+    const stop = () => { body.removeEventListener('touchmove', move); body.removeEventListener('touchend', end); body.removeEventListener('touchcancel', end); };
+    const move = ev => {
+      const by = ev.touches[0].clientY - y0;
+      if (!drag) {
+        if (ev.touches.length !== 1 || by < -4 || Math.abs(ev.touches[0].clientX - x0) > 12 || body.scrollTop > 0) { stop(); return; }      // a scroll, or not ours
+        if (by < 8) return;
+        drag = sheetDrag(dialog);
+      }
+      if (ev.cancelable) ev.preventDefault();
+      drag.to(by - 8, ev.timeStamp);
+    };
+    const end = ev => { stop(); drag?.end(ev.type === 'touchend', ev.timeStamp); if (drag) suppressClick(dialog); };
+    body.addEventListener('touchmove', move, { passive: false });
+    body.addEventListener('touchend', end);
+    body.addEventListener('touchcancel', end);
+  }, { passive: true });
 }
 for (const dialog of document.querySelectorAll('dialog.sheet')) {
   dialog.addEventListener('click', event => {
@@ -2191,9 +2541,9 @@ let pendingDeleteId = null;
 function askDeleteList(listId) {
   const list = state.lists.find(l => l.id === listId);
   if (!list) return;
-  if (isGuest(list)) { sound.play('nope'); showToast(`“${list.name}” is shared with you. Open it and use List options to leave it.`); return; }
+  if (isGuest(list)) { refuse(); showToast(`“${list.name}” is shared with you. Open it and use List options to leave it.`); return; }
   if (state.lists.length === 1) {
-    sound.play('nope');
+    refuse();
     showToast('This is your only list, so it stays. Make another one first.');
     return;
   }
@@ -2398,7 +2748,7 @@ function endRename(save) {
   if (save && list && name && name !== list.name) changed = !!act({ type: 'update_list', listId, name }, { toast: `Renamed to “${name}”`, undo: true });
   render({ flip: false });
   if (changed) {
-    sound.play('add'); buzz(8);
+    sound.play('step'); buzz(8);
     const landed = where === 'title' ? $('title') : listsEl.querySelector(`.tile-row[data-id="${CSS.escape(listId)}"] .tile-name`);
     landed?.classList.add('renamed');
     setTimeout(() => landed?.classList.remove('renamed'), 700);
@@ -2878,10 +3228,17 @@ function openMove(taskId) {
     button.append(el('span', '', list.name), el('small', '', summary(list)));
     button.addEventListener('click', () => {
       moveDialog.close();
-      if (!act({ type: 'transfer_item', listId: from.id, itemId: taskId, toListId: list.id }, { toast: `Moved to “${list.name}”`, undo: true })) return;
+      const before = from.tasks.length;
+      const row = content.querySelector(`.row[data-id="${CSS.escape(taskId)}"]`);
+      if (!act({ type: 'transfer_item', listId: from.id, itemId: taskId, toListId: list.id }, { toast: `Moved to “${list.name}”`, undo: true, toastDelay: 140 })) return;
       editingId = null;
-      sound.play('move');
-      render();
+      sound.play('move'); buzz(8);
+      // it leaves toward the side its new list is on, as paging there would travel; the toast waits for the sheet to clear
+      const toward = state.lists.indexOf(list) > state.lists.indexOf(from) ? 1 : -1;
+      if (from.tasks.length < before) sendOff(row, 'move', { toward });
+      rollDelay = calm.matches ? 0 : 140;
+      render({ skip: taskId });
+      if (!calm.matches) $('pager').querySelector(`[data-id="${CSS.escape(list.id)}"]`)?.animate([{ transform: 'scale(1.6)' }, { transform: 'scale(1)' }], { duration: MOTION.popFor, delay: 120, easing: MOTION.pop });
     });
     return button;
   }));
@@ -2908,7 +3265,7 @@ $('harmony').addEventListener('click', event => {
   const ops = own.map((list, i) => ({ type: 'update_list', listId: list.id, color: set[i % set.length] })).filter((op, i) => own[i].color !== op.color);
   if (!ops.length) { showToast('Your lists already wear these colours.'); return; }
   if (!act(ops, { toast: `${b.textContent.trim()} colours on ${plural(own.length, 'list')}`, undo: true })) return;
-  sound.play('streak'); buzz(10);
+  sound.play('theme');                          // (a fanfare is a reward's voice; this is the look changing)
   render({ flip: false });
   if (!calm.matches) listsEl.querySelectorAll('.tile').forEach((tile, i) => tile.animate([{ filter: 'brightness(1.5) saturate(0.4)', transform: 'scale(0.97)' }, { filter: 'none', transform: 'none' }], { duration: 520, delay: Math.min(i, 10) * 40, easing: 'cubic-bezier(0.16, 1, 0.3, 1)', fill: 'backwards' }));
 });
@@ -2988,7 +3345,7 @@ $('due-time').addEventListener('input', () => {
 $('due-remind').addEventListener('click', () => {
   remindTouched = true;
   const next = $('due-remind').getAttribute('aria-checked') !== 'true';
-  $('due-remind').setAttribute('aria-checked', String(next)); sound.play('tick'); syncDueRemind();
+  $('due-remind').setAttribute('aria-checked', String(next)); sound.play('toggle', { on: next }); buzz(6); syncDueRemind();
 });
 
 // Everything due today or overdue, across lists, soonest first. Tapping one opens it in its list.
@@ -3016,7 +3373,7 @@ function renderAgenda() {
   }
   if (!body.children.length) body.append(el('p', 'note', 'Nothing due this week. Add a date from a task’s edit bar.'));
 }
-function openAgenda() { renderAgenda(); sound.play('pop'); openSheet(agendaDialog); agendaDialog.querySelector('.agenda-item, [data-close]')?.focus(); }
+function openAgenda() { renderAgenda(); openSheet(agendaDialog); agendaDialog.querySelector('.agenda-item, [data-close]')?.focus(); }
 $('due-open').addEventListener('click', () => openAgenda());
 $('agenda-body').addEventListener('click', event => {
   const b = event.target.closest('.agenda-item'); if (!b) return;
@@ -3104,8 +3461,15 @@ function rollPick() {
   const task = pool[Math.floor(Math.random() * pool.length)];
   pickedId = task.id;
   const line = $('pick-task');
+  // the last pick leaves upward as the new one rolls in from below
+  if (line.textContent && !calm.matches) {
+    const old = el('div', 'pick-task pick-old', line.textContent);
+    old.setAttribute('aria-hidden', 'true');
+    line.before(old);
+    afterMotion(old.animate([{ opacity: 1, transform: 'none' }, { opacity: 0, transform: 'translateY(-14px) scale(0.97)' }], { duration: MOTION.quick, easing: MOTION.out, fill: 'forwards' }), () => old.remove());
+  }
   line.textContent = task.text;
-  line.classList.remove('roll'); void line.offsetWidth; line.classList.add('roll');
+  if (!calm.matches) line.animate([{ opacity: 0, transform: 'translateY(14px) rotate(-3deg) scale(0.94)' }, { opacity: 1, transform: 'none' }], { duration: MOTION.popFor, easing: MOTION.pop });
   $('pick-note').textContent = open.length > 1 ? `One of ${open.length} open here. The rest can wait.` : 'The only one left on this list.';
   $('pick-again').disabled = open.length < 2;
   return true;
@@ -3113,13 +3477,14 @@ function rollPick() {
 $('pick').addEventListener('click', () => {
   if (editingId) finishEdit({ refocus: false });
   pickedId = null;
-  if (!rollPick()) { sound.play('nope'); showToast('Nothing open on this list to pick from.'); return; }
+  if (!rollPick()) { refuse(); showToast('Nothing open on this list to pick from.'); return; }
   tint(pickDialog, current()?.color);
   openSheet(pickDialog);
   sound.play('pick');
   $('pick-done').focus();
 });
 $('pick-again').addEventListener('click', () => { if (rollPick()) sound.play('pick'); });
+pickDialog.addEventListener('close', () => { $('pick-task').textContent = ''; });         // the next pick starts fresh rather than rolling over this one
 $('pick-done').addEventListener('click', () => {
   const taskId = pickedId;
   pickDialog.close();
@@ -3173,9 +3538,10 @@ function showBanner(title, text, { trophy = false } = {}) {
   $('banner-text').textContent = text;
   const banner = $('banner');
   banner.classList.toggle('trophy', trophy);
-  banner.hidden = true; void banner.offsetWidth; banner.hidden = false;
+  if (trophy) { banner.hidden = true; void banner.offsetWidth; }       // (a trophy's own entrance starts over)
+  showSoft(banner);
   clearTimeout(bannerTimer);
-  bannerTimer = setTimeout(() => { banner.hidden = true; }, 4200);
+  bannerTimer = setTimeout(() => hideSoft(banner), 4200);
 }
 // Called only when the person's own tick cleared the list, never for changes from another device.
 function celebrate(list, reward) {
@@ -3455,14 +3821,14 @@ function tickStep(box) {
   const { list, taskId, stepId } = stepPlace(box);
   const step = stepsOf(list.tasks.find(t => t.id === taskId) ?? {}).find(s => s.id === stepId);
   if (!step || !act({ type: 'update_step', listId: list.id, itemId: taskId, stepId, done: box.checked })) { render({ flip: false }); return; }
-  sound.play(box.checked ? 'step' : 'undone'); if (box.checked) buzz(8);
+  sound.play(box.checked ? 'step' : 'tick'); if (box.checked) buzz(8);       // a step is small, so un-ticking it is a tick: 'undone' belongs to a whole task
   announce((box.checked ? 'Step done: ' : 'Step reopened: ') + step.text);
   render({ flip: false, focus: 'sc:' + stepId });
 }
 function removeStep(row) {
   const { list, taskId, stepId } = stepPlace(row);
   if (!act({ type: 'delete_step', listId: list.id, itemId: taskId, stepId })) return;
-  sound.play('delete');
+  sound.play('close');
   render({ focus: 'sn:' + taskId });
   announce('Step removed.');
 }
@@ -3596,9 +3962,9 @@ function armRise(armed) {
   if (!rise || rise.armed === armed) return;
   rise.armed = armed; rise.since = performance.now();
   listPane.classList.toggle('release-armed', armed);
-  releaseHint.hidden = !armed;
+  if (armed) showSoft(releaseHint); else hideSoft(releaseHint, { quick: true });
   pushArm();                                   // a pull-up in progress steps aside while this is on offer, and comes back if it is withdrawn
-  if (armed) { buzz(8); sound.play('tick'); announce('Release to view all lists.'); }
+  if (armed) { buzz(8); sound.play('arm'); announce('Release to view all lists.'); }
 }
 function dropRise() { if (rise) { armRise(false); rise = null; } }
 listPane.addEventListener('touchstart', event => {
@@ -3690,7 +4056,7 @@ $('focus-pick-list').addEventListener('change', event => {
   focusPick.querySelector(`input[data-task="${CSS.escape(box.dataset.task)}"]`)?.focus({ preventScroll: true });
 });
 function openFocusPick() {
-  if (!state.lists.some(list => list.tasks.some(t => !t.done))) { sound.play('nope'); showToast('Nothing open to focus on. Add a task first.'); return; }
+  if (!state.lists.some(list => list.tasks.some(t => !t.done))) { refuse(); showToast('Nothing open to focus on. Add a task first.'); return; }
   // starred tasks are offered first: already chosen, the current list's before the others
   const here = current();
   picking = [here, ...state.lists.filter(l => l !== here)].flatMap(list => list.tasks.filter(t => !t.done && t.star).map(t => ({ listId: list.id, taskId: t.id }))).slice(0, FOCUS_SIZE);
@@ -4054,11 +4420,35 @@ store.watch(incoming => {
   render({ flip: false });
 });
 addEventListener('hashchange', route);
-wide.addEventListener('change', applyView);
+wide.addEventListener('change', () => { applyView(); render({ flip: false }); });
 
+// The address says which screen to start on and which list. It is read before anything is drawn, so the first
+// frame is already the right one: no list drawn only to be left, no screen seen changing.
+const startAt = location.hash.slice(1);
+if (startAt === HOME_HASH || startAt === 'lists') view = 'home';
+else if (startAt.startsWith('list-') && state.lists.some(l => l.id === startAt.slice(5))) activeId = startAt.slice(5);
 applyView();
 render({ flip: false });
 renderSyncLine();
+// The first screen arrives once, as a whole: until now the page has shown only the room's colour (boot.js).
+// On a list the header comes down and the rows rise to meet it; on the Lists screen the tiles rise in.
+// No sound, and nothing scales: this is the app arriving, not an effect.
+function arrive() {
+  const root = document.documentElement;
+  root.style.removeProperty('background-color');          // (boot.js held last time's colour there; the stylesheet has it from here)
+  root.removeAttribute('data-boot');
+  const boot = $('boot');
+  if (boot) afterMotion(boot.animate([{ opacity: 0 }], { duration: 120, fill: 'forwards' }), () => boot.remove());       // (from however far in it had faded)
+  if (calm.matches) { app.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 120 }); return; }
+  if (wide.matches) { riseIn([home, listPane], { by: 8 }); return; }
+  if (view === 'home') { home.querySelector('.bar').animate([{ opacity: 0 }, { opacity: 1 }], { duration: MOTION.move }); arriveHome(); setTimeout(glint, MOTION.enter + 200); }
+  else {
+    $('list-bar').animate([{ transform: 'translateY(-100%)' }, { transform: 'none' }], { duration: MOTION.enter, easing: MOTION.drawer });
+    riseIn([$('pager')], { delay: 120, by: 0 });
+    arriveList(60);
+  }
+}
+arrive();
 const STANDALONE = false;      // the single-file preview build flips this: no server, no offline shell
 if (account) sync.begin(account.username);   // start from the device copy at once, even with no connection
 const sessionReady = STANDALONE ? Promise.resolve() : checkSession();

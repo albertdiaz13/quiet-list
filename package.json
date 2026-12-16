@@ -6,7 +6,7 @@
     "start": "node server/node.js",
     "test": "node --test tests/model.test.mjs tests/server.test.mjs tests/push.test.mjs tests/mcp-sdk.test.mjs tests/sound.test.mjs",
     "test:e2e": "node tests/e2e.cjs",
-    "check": "node --check dist/app.js && node --check dist/sync.js && node --check dist/store.js && node --check dist/model.js && node --check dist/sound.js && node --check dist/sw.js && node --check server/app.js && node --check server/push.js",
+    "check": "node --check dist/app.js && node --check dist/motion.js && node --check dist/boot.js && node --check dist/sync.js && node --check dist/store.js && node --check dist/model.js && node --check dist/sound.js && node --check dist/sw.js && node --check server/app.js && node --check server/push.js",
     "build:preview": "node tools/build-preview.mjs",
     "cf:dev": "wrangler dev --local",
     "cf:deploy": "wrangler deploy"

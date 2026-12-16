@@ -736,7 +736,8 @@ kbd { font: 600 0.8em var(--font-body); padding: 1px 6px; border-radius: 6px; ba
 @keyframes arrive { from { opacity: 0; transform: translateY(-22px) scale(0.92); } 70% { opacity: 1; } }
 .dragging { z-index: 5; }
 /* carried: ringed in the accent (fading in and out with it); the lift's deep shadow is a layer of its own that fades */
-.dragging > .card, .dragging > .tile { box-shadow: var(--shadow), 0 0 0 1.5px var(--accent); transition: box-shadow var(--t-quick) var(--ease-out); }
+.dragging > .card, .dragging > .tile { box-shadow: var(--shadow), 0 0 0 1.5px var(--accent); }
+.dragging > .tile { transition: box-shadow var(--t-quick) var(--ease-out); }        /* (a task card's: see .row > .card) */
 .sorting > :not(.dragging) { transition: transform var(--t-move) var(--ease); }
 .is-dragging, .is-dragging * { cursor: grabbing !important; }
 
@@ -1555,6 +1556,16 @@ dialog.stage::backdrop { background: var(--bg); animation: scrim-in var(--t-quic
 [data-boot] #boot { animation: boot-in 0.3s 0.4s both; }
 @keyframes boot-in { to { opacity: 0.9; } }
 
+/* A task card's transitions are one list with a slot for each, so that one state never drops another's: the spring
+   home after a swipe (script: settle), the lift's ring, the hover light and the press (below). Only the spring home
+   moves transform: under a finger or a mouse, the card follows it with no lag at all. */
+.row > .card {
+  --tr-move: transform 0s; --tr-lift: box-shadow 0s; --tr-light: filter 0s; --tr-press: scale 0s;
+  transition: var(--tr-move), var(--tr-lift), var(--tr-light), var(--tr-press);
+}
+.row > .card.spring { --tr-move: transform var(--t-snap) var(--ease-drawer); }      /* (as .spring) */
+.row.dragging > .card { --tr-lift: box-shadow var(--t-quick) var(--ease-out); }
+
 /* Pressed. Script marks whatever a finger lands on with data-pressed in the same frame (touch does not reliably
    give :active at touch-down); :active covers the mouse and the keyboard. Down in --t-press, back up with
    --spring-snap. Three depths: round controls, buttons and chips, and whole cards. No sound: a press is not an action. */
@@ -1576,18 +1587,22 @@ dialog.stage::backdrop { background: var(--bg); animation: scrim-in var(--t-quic
   .handle svg { transition: transform var(--t-quick) var(--spring-snap), opacity var(--t-quick); }
   .handle:is(:active, [data-pressed]) svg { transform: scale(1.2); opacity: 1; transition-duration: var(--t-press); }
   /* the row's own body: a moment later than the rest, so a scroll that begins on a row never flashes. It uses
-     `scale`, not transform, which belongs to the swipe. This is also the first beat of the hold that lifts a row. */
-  .row > .card { transition: scale var(--t-quick) var(--spring-snap); }
-  .row > .card:has(> .text:is(:active, [data-pressed])) { scale: var(--press-l); transition: scale var(--t-press) var(--ease-out) 70ms; }
+     `scale`, not transform, which belongs to the swipe, and a card being swiped is no longer pressed. This is also
+     the first beat of the hold that lifts a row. */
+  .row > .card { --tr-press: scale var(--t-quick) var(--spring-snap); }
+  .row:not([data-swipe]) > .card:has(> .text:is(:active, [data-pressed])) { scale: var(--press-l); --tr-press: scale var(--t-press) var(--ease-out) 70ms; }
   /* switches: the thumb leans the way it is about to go */
   .switch::after { transform-origin: 0 50%; }
   .switch[aria-checked="true"]::after { transform-origin: 100% 50%; }
   .switch:is(:active, [data-pressed])::after { transform: scaleX(1.15); }
   .switch[aria-checked="true"]:is(:active, [data-pressed])::after { transform: translateX(24px) scaleX(1.15); }
 }
-/* Hover: only where a pointer can really hover, colour and light only, never a move. */
+/* Hover: only where a pointer can really hover, colour and light only, never a move. (Each list below is the
+   element's own, plus the light: nothing that a drag or a swipe moves is ever given a transition here.) */
 @media (hover: hover) and (pointer: fine) {
-  .tile, .today-tile, #list .row:not([data-done]) > .card, .result, .agenda-item, .theme-card, .pack-card { transition-property: transform, scale, filter, --lit, border-color, background-color; }
+  .row > .card { --tr-light: filter var(--t-press); }
+  .tile { transition: transform var(--t-quick) var(--spring-snap), --lit 0.5s ease-out, filter var(--t-press); }
+  .today-tile { transition: transform var(--t-quick) var(--spring-snap), filter var(--t-press); }
   .tile:hover, .today-tile:hover { filter: brightness(1.06); }
   #list .row:not([data-done], .draft) > .card:not(.editing):hover, .result:hover, .agenda-item:hover, label:hover > :is(.theme-card, .pack-card) { filter: brightness(1.07); }
 }

@@ -3766,6 +3766,38 @@ const motionTurnRound = async page => {
   assert.deepEqual(focused, focused.map(() => second), `Back keeps the keyboard's place on the list's tile (${focused})`);
 };
 
+// A task swipe let go short of its stop glides home over several frames and never past it (a press rule once
+// replaced the card's spring and it jumped home in one frame).
+const motionSwipeHome = async page => {
+  const c = await center(page, '#open .row:nth-child(2) .text');
+  await page.evaluate(() => {
+    const card = document.querySelector('#open .row:nth-child(2) > .card');
+    window.__xs = []; const t0 = performance.now();
+    const look = () => { window.__xs.push(Math.round(new DOMMatrixReadOnly(getComputedStyle(card).transform).m41)); if (performance.now() - t0 < 1200) requestAnimationFrame(look); };
+    requestAnimationFrame(look);
+  });
+  const f = await hand(page); await f.down({ x: c.x - 60, y: c.y }); await f.to({ x: c.x + 10, y: c.y }, 8); await f.up(900);
+  const xs = await page.evaluate(() => window.__xs), peak = Math.max(...xs), home = xs.slice(xs.indexOf(peak));
+  assert.ok(peak > 50, `the card followed the finger (${peak}px)`);
+  assert.equal(await page.locator('#open .row:nth-child(2)[data-done]').count(), 0, 'short of the stop: nothing is done');
+  const between = home.filter(x => x > 0 && x < peak).length;
+  assert.ok(between >= 4 && home.at(-1) === 0, `it glides home over several frames, not one (${home.join(' ')})`);
+  assert.ok(home.every(x => x >= 0), `and never past home, which would show the other side's colour (${home.join(' ')})`);
+};
+// With a mouse, a card follows the pointer exactly while it is dragged (a hover rule once gave its transform a
+// delayed transition, so it froze and then jumped), then glides home.
+const motionMouseSwipe = async page => {
+  const box = await page.locator('#open .row:nth-child(1) .text').boundingBox(), y = box.y + box.height / 2, x0 = box.x + 20;
+  const shown = () => page.evaluate(() => Math.round(new DOMMatrixReadOnly(getComputedStyle(document.querySelector('#open .row:nth-child(1) > .card')).transform).m41));
+  await page.mouse.move(x0, y); await page.mouse.down();
+  const behind = [];
+  for (let i = 1; i <= 10; i++) { await page.mouse.move(x0 + i * 6, y); await page.waitForTimeout(16); if (i >= 2) behind.push(i * 6 - await shown()); }
+  assert.deepEqual(behind, behind.map(() => 0), `the card is under the pointer at every step (${behind})`);
+  await page.waitForTimeout(150); await page.mouse.up(); await page.waitForTimeout(700);
+  assert.equal(await shown(), 0, 'let go short of the stop: home again');
+  assert.equal(await page.locator('#open .row[data-done]').count(), 0);
+};
+
 (async () => {
   const { startServer } = await import('../server/node.js');
   const pair = await crypto.subtle.generateKey({ name: 'ECDSA', namedCurve: 'P-256' }, true, ['sign']);
@@ -3855,6 +3887,8 @@ const motionTurnRound = async page => {
   await run('Motion: launch in the saved look, on the saved screen', devices['iPhone 13'], motionLaunch);
   await run('Motion: one cue for each moment', devices['iPhone 13'], motionCues);
   await run('Motion: Back turned round by a tap on either tile; focus kept on the tile', devices['iPhone 13'], motionTurnRound);
+  await run('Motion: a short task swipe glides home (phone)', devices['iPhone 13'], motionSwipeHome);
+  await run('Motion: a task card follows the mouse 1:1 (desktop)', desktop, motionMouseSwipe);
   if (!process.env.ONLY || /account|sync/i.test(process.env.ONLY)) await accountFlows();
   running.server.close(); previewServer.close();
   for (const r of results) console.log(r.join('  '));

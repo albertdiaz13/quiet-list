@@ -103,6 +103,7 @@ export function validate(data) {
       if ('steps' in task) { task.steps = cleanSteps(task.steps); if (!task.steps.length) delete task.steps; }
       if ('due' in task) { const due = cleanDue(task.due); if (due) task.due = due; else delete task.due; }
       if ('star' in task && task.star !== true) delete task.star;
+      if ('swept' in task && task.swept !== true) delete task.swept;
     }
   }
   // Optional extras. Anything malformed in them is dropped rather than refusing the whole document.
@@ -112,6 +113,7 @@ export function validate(data) {
   if ('trash' in data) data.trash = cleanTrash(data.trash);
   if ('proposals' in data) { data.proposals = cleanProposals(data.proposals); if (!data.proposals.length) delete data.proposals; }
   if ('stats' in data) data.stats = cleanStats(data);
+  if ('tally' in data) data.tally = cleanTally(data);
   data.version = SCHEMA_VERSION;
   return data;
 }
@@ -285,19 +287,29 @@ function cleanDays(days) {
   return Object.fromEntries(keys.map(k => [k, days[k]]));
 }
 // ---- the tallies: done tasks swept away, and clean sweeps (a sweep that leaves nothing open) ----
-// `cleared` is from before sweeping counted tasks: whole lists cleared. It is frozen, and still worth something.
+// They live in `tally` ({ swept, sweeps, lists }), beside `stats` rather than in it: earlier versions rebuild
+// `stats` from the fields they know every time they write it, so a tab or a cached phone still running one would
+// wipe anything new kept there, while they leave a top-level field they do not know alone.
+// `stats.cleared` is from before sweeping counted tasks: whole lists cleared, still worth something. `tally.lists`
+// holds it as it stood when the first sweep was counted, and from then on is the value read: an earlier version
+// still open in another tab goes on adding to `stats.cleared`, and that must not add to tasks cleared.
 const TALLY_MAX = 1_000_000;
 const tally = n => (Number.isInteger(n) && n >= 0 ? Math.min(n, TALLY_MAX) : 0);
 export const clearedOf = state => tally(state.stats?.cleared);
+const isTally = t => !!t && typeof t === 'object' && !Array.isArray(t);
+const listsOf = state => (isTally(state.tally) && Number.isInteger(state.tally.lists) ? tally(state.tally.lists) : clearedOf(state));
 // Tasks cleared, the one number rewards unlock at. A list cleared the old way counts as five tasks.
-export const sweptOf = state => tally(state.stats?.swept) + 5 * clearedOf(state);
-export const cleanSweepsOf = state => tally(state.stats?.sweeps) + clearedOf(state);
-// The one place stats are written. Every field is carried over, repaired if need be; `change` holds the new values.
-// (`cleared` is always written, as it always was; the newer tallies only once there is something to say.)
+export const sweptOf = state => (isTally(state.tally) ? tally(state.tally.swept) : 0) + 5 * listsOf(state);
+export const cleanSweepsOf = state => (isTally(state.tally) ? tally(state.tally.sweeps) : 0) + listsOf(state);
+// The one place the tallies are written: every field kept (repaired if need be), the old lists frozen; `change` holds the new values.
+function cleanTally(doc, change = {}) {
+  const was = isTally(doc.tally) ? doc.tally : {};
+  return { swept: tally(change.swept ?? was.swept), sweeps: tally(change.sweeps ?? was.sweeps), lists: listsOf(doc) };
+}
+// The one place stats are written (the streak's days, and the old count of lists cleared, as they always were).
 function cleanStats(doc, change = {}) {
   const stats = { ...doc.stats, ...change };
   const out = { cleared: tally(stats.cleared) };
-  for (const key of ['swept', 'sweeps']) if (tally(stats[key])) out[key] = tally(stats[key]);
   const days = cleanDays(stats.days);
   if (Object.keys(days).length) out.days = days;
   return out;
@@ -383,9 +395,9 @@ function toTrash(state, entry, now) {
 // A task coming back from the bin or a backup: fresh id if its old one is taken, steps kept if they are sound.
 function revive(state, task) {
   const steps = cleanSteps(task.steps), due = cleanDue(task.due);
-  return { id: hasId(state, task.id) ? id() : task.id, text: task.text.trim(), done: task.done, rev: 1, ...(steps.length ? { steps } : {}), ...(due ? { due } : {}) };
+  return { id: hasId(state, task.id) ? id() : task.id, text: task.text.trim(), done: task.done, rev: 1, ...(steps.length ? { steps } : {}), ...(due ? { due } : {}), ...(task.swept === true ? { swept: true } : {}) };
 }
-const plainTask = task => ({ id: task.id, text: task.text, done: task.done, ...(stepsOf(task).length ? { steps: stepsOf(task).map(s => ({ ...s })) } : {}), ...(dueOf(task) ? { due: { ...task.due } } : {}), ...(task.star === true ? { star: true } : {}) });
+const plainTask = task => ({ id: task.id, text: task.text, done: task.done, ...(stepsOf(task).length ? { steps: stepsOf(task).map(s => ({ ...s })) } : {}), ...(dueOf(task) ? { due: { ...task.due } } : {}), ...(task.star === true ? { star: true } : {}), ...(task.swept === true ? { swept: true } : {}) });
 
 function cleanName(name) {
   name = String(name ?? '').trim();
@@ -669,13 +681,16 @@ export function applyOp(state, op, now = Date.now()) {
     case 'award_clear': list(); return state;
     // Counts the done tasks about to be swept from a list (the app sends this just before clear_done, in the
     // same batch): each one is a task cleared, and a sweep that leaves nothing open is a clean sweep. Nothing
-    // done, nothing counted; and never on a list that is only shared with this person.
+    // done, nothing counted; and never on a list that is only shared with this person. Each task counts once:
+    // it is marked `swept`, and the mark goes with it to Recently deleted and back, so a task restored from there
+    // and swept again is tidied away without being counted a second time.
     case 'award_sweep': {
       const target = list();
-      const done = target.tasks.filter(t => t.done).length;
-      if (!done || target.link || target.shared?.role === 'member') return state;
-      const clean = done === target.tasks.length;
-      state.stats = cleanStats(state, { swept: tally(state.stats?.swept) + done, ...(clean ? { sweeps: tally(state.stats?.sweeps) + 1 } : {}) });
+      const counting = target.tasks.filter(t => t.done && t.swept !== true);
+      if (!counting.length || target.link || target.shared?.role === 'member') return state;
+      const clean = target.tasks.every(t => t.done);
+      for (const task of counting) task.swept = true;
+      state.tally = cleanTally(state, { swept: tally(state.tally?.swept) + counting.length, ...(clean ? { sweeps: tally(state.tally?.sweeps) + 1 } : {}) });
       return state;
     }
     case 'import_lists': {
@@ -699,6 +714,7 @@ export function applyOp(state, op, now = Date.now()) {
       state.lists = doc.lists;
       if ('trash' in doc) state.trash = doc.trash;
       if ('stats' in doc) state.stats = doc.stats;
+      if ('tally' in doc) state.tally = doc.tally;
       delete state.proposals;
       return state;
     }

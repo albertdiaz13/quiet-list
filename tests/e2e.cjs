@@ -1195,7 +1195,7 @@ const runsAndRewards = async page => {
   // finishing a whole list: a small moment and an invitation; no finale, nothing earned. Sweeping it is what counts.
   await page.addInitScript(() => { window.__moments = []; document.addEventListener('quiet:moment', e => window.__moments.push(e.detail.kind)); });
   await page.reload(); await page.waitForSelector('#open .row');
-  const stats = () => page.evaluate(() => JSON.parse(localStorage.getItem('quiet-list-v1')).stats ?? null);
+  const stats = () => page.evaluate(() => JSON.parse(localStorage.getItem('quiet-list-v1')).tally ?? null);
   const earned = async () => { const s = await stats(); return [s?.swept ?? 0, s?.sweeps ?? 0]; };
   await page.tap('#back'); await page.waitForTimeout(450); await page.tap('#lists .tile-row:nth-child(4) .tile-open'); await page.waitForTimeout(500);
   await page.tap('#fab'); await page.keyboard.type('A candle'); await page.keyboard.press('Enter'); await page.waitForTimeout(300); await page.tap('#title');
@@ -1829,7 +1829,15 @@ const focusFlow = (calm = false) => async page => {
 
 const topEdgeSwipe = async page => {
   await withInsets(page);
-  // (runs on the 21-list fixture: its first list is long, so there is real scrolling to protect)
+  // (runs on the 21-list fixture: its first list is long, so there is real scrolling to protect, and has done tasks, so a
+  // pull-up sweep could go off by mistake: none may, so every sweep and every sweep stage of the pull-up is recorded)
+  await page.evaluate(() => { window.__swept = []; document.addEventListener('quiet:sweep', e => window.__swept.push('sweep ' + e.detail.listId)); document.addEventListener('quiet:push', e => { if (e.detail.stage === 'sweep') window.__swept.push(e.detail.stage); }); });
+  const doneCounts = () => page.evaluate(() => JSON.parse(localStorage.getItem('quiet-list-v1') ?? 'null')?.lists.map(l => l.tasks.filter(t => t.done).length) ?? null);
+  const doneBefore = await doneCounts();
+  const noSweep = async gesture => {
+    assert.deepEqual(await page.evaluate(() => window.__swept), [], `${gesture}: no pull-up sweep went off`);
+    assert.deepEqual(await doneCounts(), doneBefore, `${gesture}: no done task was swept away`);
+  };
   const scrollTop = () => page.evaluate(() => document.getElementById('scroller').scrollTop);
   const hint = () => page.isVisible('#release-hint');
   const view = () => page.getAttribute('#app', 'data-view');
@@ -1841,6 +1849,7 @@ const topEdgeSwipe = async page => {
   await f.up();
   assert.ok(await scrollTop() > 150, 'the list scrolled as usual');
   assert.equal(await view(), 'list');
+  await noSweep('an ordinary scroll');
   // 2. all the way to the top edge: the hint appears only there; coming back down cancels
   f = await liveFinger(page);
   await f.down({ x, y: low }); await f.to({ x, y: 200 }, 16);
@@ -1855,6 +1864,7 @@ const topEdgeSwipe = async page => {
   assert.equal(await hint(), false, 'moving back hides it');
   await f.up();
   assert.equal(await view(), 'list', 'released after moving back: nothing happens');
+  await noSweep('to the edge and back');
   // 3. to the edge and released there: back to all lists
   await page.evaluate(() => window.__cues.splice(0));
   f = await liveFinger(page);
@@ -1866,6 +1876,7 @@ const topEdgeSwipe = async page => {
   assert.equal(await view(), 'home');
   assert.ok((await cues(page)).includes('back'));
   assert.equal(await hint(), false);
+  await noSweep('to the edge and released');
   await page.tap('#lists .tile-row:nth-child(1) .tile-open'); await page.waitForTimeout(600);
   // 4. things that must not trigger it
   f = await liveFinger(page);                                   // starts in the upper part of the screen
@@ -1877,6 +1888,7 @@ const topEdgeSwipe = async page => {
   assert.equal(await hint(), false, 'a slanted drag is not the gesture');
   await f.up();
   await page.waitForTimeout(400);
+  await noSweep('a short reach, and a slanted drag');
   if (await view() !== 'list') { await page.tap('#lists .tile-row:nth-child(1) .tile-open'); await page.waitForTimeout(600); }
   await page.evaluate(() => { document.getElementById('scroller').scrollTop = 0; });
   // with a sheet open the gesture is off
@@ -1887,6 +1899,7 @@ const topEdgeSwipe = async page => {
   await f.up();
   await page.evaluate(() => document.getElementById('list-dialog').close()); await page.waitForTimeout(300);
   assert.equal(await view(), 'list');
+  await noSweep('with a sheet open');
   // 5. the neighbours still work: pull to add, swipe to complete, paging
   const top = await center(page, '#open .row:nth-child(2) .text');
   await finger(page, [top, { x: top.x, y: top.y + 190 }]);
@@ -2372,7 +2385,7 @@ const roundSix = async page => {
 const roundSeven = async page => {
   const saved = () => page.evaluate(() => JSON.parse(localStorage.getItem('quiet-list-v1')));
   const byName = async name => (await saved()).lists.find(l => l.name === name);
-  const tally = async () => (await saved()).stats?.swept ?? 0;
+  const tally = async () => (await saved()).tally?.swept ?? 0;
   await page.waitForSelector('#open .row');
   // 1. hold the title of the open list: it turns into a field, already selected
   const head = await center(page, '#title');
@@ -2695,7 +2708,7 @@ function gestureData() {
     { id: gid('f', 2), name: 'Sample short', color: 'gold', icon: '🌱', rev: 1, tasks: [...many(2, 'Sample short task', false), ...many(3, 'Sample short done', true)] },
     { id: gid('f', 3), name: 'Sample nothing done, with a name long enough to wrap', color: 'rose', rev: 1, tasks: many(3, 'Sample open task', false) },
     { id: gid('f', 4), name: 'Sample long nothing done', color: 'navy', rev: 1, tasks: many(18, 'Sample plain task', false) },
-  ], stats: { cleared: 0, swept: 2000 } };            // well up the reward ladder: every theme can be chosen, and no sweep here reaches a reward (those have scenarios of their own)
+  ], tally: { swept: 2000, sweeps: 0, lists: 0 } };            // well up the reward ladder: every theme can be chosen, and no sweep here reaches a reward (those have scenarios of their own)
 }
 const savedLists = page => page.evaluate(() => JSON.parse(localStorage.getItem('quiet-list-v1')).lists);
 const doneCounts = async page => (await savedLists(page)).map(l => l.tasks.filter(t => t.done).length);
@@ -3474,6 +3487,7 @@ const listKeys = async page => {
 /* ---------- round 8: rewards. Tasks cleared, the moments a sweep earns, the Rewards sheet, locks in Settings ---------- */
 // Invented lists for the reward scenarios. The first is the one on show: `open` open tasks and `done` done ones, in a
 // warm colour (the hardest one for contrast). The others: a partly done list, a finished one, and one with nothing done.
+// `stats` as the app keeps them, with the tallies (swept, sweeps) given among them for short; they are stored in `tally`.
 function rewardData({ open = 3, done = 4, stats = null } = {}) {
   let n = 0;
   const rid = (kind, k) => `${kind}0000000-0000-4000-8000-${String(k).padStart(12, '0')}`;
@@ -3484,11 +3498,16 @@ function rewardData({ open = 3, done = 4, stats = null } = {}) {
     { id: rid('g', 2), name: 'Sample errands', color: 'teal', rev: 1, tasks: [...many(2, 'Sample errand', false), ...many(2, 'Sample errand done', true)] },
     { id: rid('g', 3), name: 'Sample garden', color: 'green', rev: 1, tasks: many(3, 'Sample garden job', true) },
     { id: rid('g', 4), name: 'Sample someday', color: 'rose', rev: 1, tasks: many(2, 'Sample someday idea', false) },
-  ], ...(stats ? { stats } : {}) };
+  ], ...tallied(stats) };
 }
+const tallied = stats => {
+  if (!stats) return {};
+  const { swept, sweeps, ...rest } = stats;
+  return { ...(Object.keys(rest).length ? { stats: rest } : {}), ...(swept != null || sweeps != null ? { tally: { swept: swept ?? 0, sweeps: sweeps ?? 0, lists: rest.cleared ?? 0 } } : {}) };
+};
 // A document with every reward earned (for scenarios that walk through all the themes or sound packs).
-const earned = doc => ({ ...doc, stats: { cleared: 0, ...doc.stats, swept: 2000 } });
-const tallies = async page => { const stats = (await stored(page)).stats ?? {}; return [stats.swept ?? 0, stats.sweeps ?? 0]; };
+const earned = doc => ({ ...doc, tally: { swept: 2000, sweeps: 0, lists: doc.stats?.cleared ?? 0 } });
+const tallies = async page => { const t = (await stored(page)).tally ?? {}; return [t.swept ?? 0, t.sweeps ?? 0]; };
 const uiPrefs = page => page.evaluate(() => JSON.parse(localStorage.getItem('quiet-list-ui') ?? '{}'));
 const texts = (page, ...ids) => page.evaluate(ids => ids.map(id => document.getElementById(id).textContent), ids);
 // What the app said happened, in order: every reward moment, finale and cue since the last time this was asked.
@@ -3644,7 +3663,7 @@ const unlockOne = watched(async page => {
 // 4. A first big sweep crosses several rewards: they arrive together on one card, after the pill (tasks were left open).
 const unlockMany = watched(async page => {
   await page.tap('#clear-done'); await page.waitForTimeout(900);
-  assert.deepEqual(await texts(page, 'tally-total', 'tally-next', 'tally-plus'), ['36 cleared', 'Neon Arcade unlocked', '+36']);
+  assert.deepEqual(await texts(page, 'tally-total', 'tally-next', 'tally-plus'), ['36 cleared', '3 rewards unlocked', '+36'], 'the pill says it as the card will');
   await page.waitForTimeout(1100);
   const said = await heard(page);
   assert.deepEqual([said.moments, said.finales.at(-1)], [['tally', 'unlock'], 'fireworks'], 'the count-up, then one card; the new finale shows itself');
@@ -3820,6 +3839,12 @@ const rewardPreviews = (calm = false) => watched(async page => {
   assert.equal(await page.getAttribute('#rw-path .rung[data-id="confetti"]', 'data-state'), 'use');
   assert.equal(await page.locator('#rw-path .rung[data-state="use"]').count(), 1, 'only what was there from the start is in use (the free themes and sounds are chosen in Settings)');
   await layoutChecks(page);
+  // while another theme is on preview, a tap on the one in use ends the preview: the note is true, and there is nothing left to stop
+  await page.click('#rw-path .rung[data-id="aurora"] .rung-main'); await page.waitForTimeout(250);
+  await preview('neon');
+  assert.equal(await page.getAttribute('html', 'data-theme'), 'neon');
+  await page.click('#rw-path .rung[data-id="aurora"] .rung-main'); await page.waitForTimeout(250);
+  assert.deepEqual([await page.getAttribute('html', 'data-theme'), await page.textContent('#trying-text'), await page.isVisible('#trying-stop'), (await uiPrefs(page)).theme], ['aurora', 'Aurora is in use', false, 'aurora']);
 });
 
 // 8. Settings: a theme or sound pack not yet earned wears a padlock and its total; choosing one explains and changes nothing.
@@ -4016,6 +4041,55 @@ const rewardsCalm = watched(async page => {
   assert.deepEqual([await page.isVisible('#moment'), await page.textContent('#empty-title'), await page.evaluate(() => document.getElementById('empty').classList.contains('settle')), await moving()], [false, 'All quiet', false, 0]);
 });
 
+// 13. Sweeping one list after another is a normal way to tidy up. A reward the first sweep reached still gets its card when
+//     the next sweep comes before that card was due, or when a tap on the pill (opening Rewards) cut it short; and only
+//     once, and not for a reward already put to use meanwhile.
+const sweepsInARow = watched(async page => {
+  const start = await page.evaluate(() => localStorage.getItem('quiet-list-v1'));
+  const again = async () => { await page.evaluate(doc => localStorage.setItem('quiet-list-v1', doc), start); await page.reload(); await page.waitForSelector('#app[data-view]'); await page.waitForTimeout(450); await goHome(page); await settled(page); await heard(page); };
+  const sweepTile = async n => { await page.focus(`#lists .tile-row:nth-child(${n}) .tile-open`); await page.keyboard.press('s'); };
+  await again();
+  assert.equal(await page.textContent('#tally-chip'), '226 cleared');
+  await sweepTile(1); await page.waitForTimeout(500);          // 226 to 231: past Deep Sea at 230, with a task left open
+  await sweepTile(2); await page.waitForTimeout(2200);         // 231 to 233, before the first one's card was due
+  let said = await heard(page);
+  assert.deepEqual(said.moments, ['tally', 'tally', 'unlock'], 'both count up, and the card still comes');
+  assert.deepEqual([await page.isVisible('#unlock-card'), await page.textContent('#unlock-title'), await tallies(page)], [true, 'Deep Sea', [233, 0]]);
+  await page.tap('#unlock-later'); await page.waitForTimeout(400);
+  // shown once: the next sweep has nothing more to say about it
+  await page.tap('#toast-undo'); await page.waitForTimeout(400);
+  await sweepTile(2); await page.waitForTimeout(2200);
+  said = await heard(page);
+  assert.deepEqual([said.moments, await page.isVisible('#moment')], [['tally'], false]);
+  // the pill tapped at once opens Rewards, where Deep Sea reads as ready to use; its card follows the next sweep
+  await again();
+  await sweepTile(1); await page.waitForTimeout(450);
+  await page.tap('#tally'); await page.waitForTimeout(450);
+  assert.deepEqual([await isOpen(page, 'rewards-dialog'), await page.getAttribute('#rw-path .rung[data-id="deepsea"]', 'data-state')], [true, 'open']);
+  await page.waitForTimeout(1200);
+  assert.equal(await page.isVisible('#moment'), false, 'nothing pops up over the sheet');
+  await page.evaluate(() => document.getElementById('rewards-dialog').close()); await page.waitForTimeout(300);
+  await sweepTile(2); await page.waitForTimeout(2200);
+  said = await heard(page);
+  assert.deepEqual([said.moments, await page.textContent('#unlock-title')], [['tally', 'tally', 'unlock'], 'Deep Sea']);
+  await page.tap('#unlock-later'); await page.waitForTimeout(400);
+  // put to use from Rewards in the meantime: there is no card to show for it
+  await again();
+  await sweepTile(1); await page.waitForTimeout(450);
+  await page.tap('#tally'); await page.waitForTimeout(450);
+  await page.tap('#rw-path .rung[data-id="deepsea"] .rung-main'); await page.waitForTimeout(300);
+  await page.evaluate(() => document.getElementById('rewards-dialog').close()); await page.waitForTimeout(300);
+  await sweepTile(2); await page.waitForTimeout(2200);
+  said = await heard(page);
+  assert.deepEqual([said.moments, await page.getAttribute('html', 'data-theme')], [['tally', 'tally'], 'deepsea']);
+  // a stored preference that is not an object (a damaged value) does not stop the app from starting
+  for (const damaged of ['"x"', '5', 'true']) {
+    await page.evaluate(v => localStorage.setItem('quiet-list-ui', v), damaged);
+    await page.reload(); await page.waitForSelector('#app[data-view]'); await page.waitForTimeout(400);
+    assert.ok(await page.locator('#lists .tile-row, #open .row').count() > 0, `starts with quiet-list-ui = ${damaged}`);
+  }
+});
+
 (async () => {
   const { startServer } = await import('../server/node.js');
   ({ sample } = await import('../dist/model.js'));
@@ -4062,9 +4136,7 @@ const rewardsCalm = watched(async page => {
   await run('Focus session: choose three, full screen, its own celebration (phone)', devices['iPhone 13'], focusFlow());
   await run('Focus session (desktop)', desktop, focusFlow());
   await run('Focus session with Reduce Motion', { ...devices['Pixel 7'], reducedMotion: 'reduce' }, focusFlow(true));
-  // (well up the reward ladder: on a loaded machine a slow test-rig drag can end in a pull-up sweep, and 45 tasks cleared is five short of a
-  // reward whose card would then wait for an answer; rewards have scenarios of their own)
-  await run('Top-edge swipe: hint, release, cancel; scrolling and other gestures untouched', { ...devices['iPhone 13'], viewport: { width: 393, height: 852 }, fixture: earned(existingData()) }, topEdgeSwipe);
+  await run('Top-edge swipe: hint, release, cancel; scrolling and other gestures untouched', { ...devices['iPhone 13'], viewport: { width: 393, height: 852 }, fixture: existingData() }, topEdgeSwipe);
   await run('Top-edge swipe is absent on desktop', calmDesktop, topEdgeCalm);
   await run('While typing, the way back to all lists stays one tap away', devices['iPhone 13'], wayBackWhileTyping);
   await run('While typing, the way back (Reduce Motion)', { ...devices['Pixel 7'], reducedMotion: 'reduce' }, wayBackWhileTyping);
@@ -4117,6 +4189,7 @@ const rewardsCalm = watched(async page => {
   await run('Rewards with Reduce Motion: a still pill and still cards, numbers in place, no finale drawn', { ...devices['iPhone 13'], reducedMotion: 'reduce', fixture: rewardData({ stats: { swept: 130 } }) }, rewardsCalm);
   await run('Reward surfaces keep contrast: pill, cards, Rewards sheet and locks; ten themes, solid and glass, a warm list', { ...devices['iPhone 13'], reducedMotion: 'reduce', fixture: rewardData({ stats: { swept: 226, sweeps: 3 } }) }, rewardContrast);
   await run('A list at rest keeps contrast: all done and all quiet; ten themes, solid and glass', { ...devices['iPhone 13'], reducedMotion: 'reduce', fixture: rewardData({ open: 1, done: 3, stats: { swept: 20 } }) }, restingContrast);
+  await run('Rewards: sweeps in a row from the Lists screen; a reward reached by the first still gets its card, once', { ...devices['iPhone 13'], fixture: rewardData({ open: 1, done: 5, stats: { swept: 226 } }) }, sweepsInARow);
   if (!process.env.ONLY || /account|sync/i.test(process.env.ONLY)) await accountFlows();
   running.server.close(); previewServer.close();
   for (const r of results) console.log(r.join('  '));

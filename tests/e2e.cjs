@@ -2796,7 +2796,8 @@ const pagingHeader = async page => {
       assert.ok(ghost.progress[1] > ghost.count[1] + ghost.count[3], 'the bar sits below the count line');
       const clocks = await page.evaluate(() => [document.getElementById('fab'), document.querySelector('.pane.ghost .dock-btn.primary')].map(n => n.getAnimations({ subtree: true }).find(a => a.effect.pseudoElement)?.startTime));
       // the glint on + plays twice as a screen arrives and then rests: while it plays, both headers keep one time
-      assert.ok(clocks[0] === clocks[1], 'the glint on + keeps one time across both headers');
+      if (step === 0) assert.ok(clocks[0] != null, `${label}: the glint on + is playing as the list arrives (so the next check is not empty)`);
+      assert.ok(clocks[0] != null ? clocks[0] === clocks[1] : clocks[1] == null, `the glint on + keeps one time across both headers (${clocks})`);
       await f.to({ x: from - direction * 250, y }, 6);
       await f.up(0);
       await page.waitForFunction(() => !document.querySelector('.pane.ghost'), null, { timeout: 2000 });

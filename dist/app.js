@@ -322,8 +322,9 @@ function measure() {
 //   lift:  the row the person moved: it travels on top of the ones it passes
 //   from:  a row that was not there before comes in from this many px to the side (an Undo); otherwise it fades in
 //   quick: a move made from the keyboard, where keys repeat
+//   drop:  `lift` was carried and let go: it springs into its slot (the hand gave it momentum) and sets its lift down
 const gliding = new Map();       // node -> its glide, while one is running
-function playFlip(before, { delay = 0, skip = null, lift = null, from = 0, quick = false } = {}) {
+function playFlip(before, { delay = 0, skip = null, lift = null, from = 0, quick = false, drop = false } = {}) {
   const nodes = gliders().filter(node => node.dataset.id !== skip || !node.classList.contains('row'));
   for (const glide of gliding.values()) glide.cancel();        // one still running starts again from where it is drawn (it was measured there)
   gliding.clear();
@@ -341,6 +342,13 @@ function playFlip(before, { delay = 0, skip = null, lift = null, from = 0, quick
     if (!was) { if (row || node.classList.contains('tile-row') || node.id === 'due-open') arriving.push(node); return; }
     // rows inside Done ride on their section, which glides as a whole: only the difference is theirs to make up
     const dy = was.top - now[i].top - (node.parentElement === doneEl && Math.abs(wrapBy) > 1 ? wrapBy : 0);
+    if (drop && node.dataset.id === lift) {
+      node.classList.add('travelling');
+      const land = node.animate([{ transform: `translateY(${dy}px)`, scale: 1.03 }, { transform: 'none', scale: 1 }], { duration: MOTION.snapFor, easing: MOTION.snap });
+      gliding.set(node, land);
+      afterMotion(land, () => { if (gliding.get(node) === land) { gliding.delete(node); node.classList.remove('travelling'); } });
+      return;
+    }
     if (Math.abs(dy) <= 1) return;
     const far = row && (was.zone !== node.parentElement || jumped.has(node) || node.dataset.id === lift);
     if (far && Math.abs(dy) > innerHeight) { arriving.push(node); return; }          // too far to follow: it appears where it now belongs
@@ -1333,6 +1341,9 @@ function suppressClick(node) {
   setTimeout(() => node.removeEventListener('click', stop, { capture: true }), 350);
 }
 
+// Carrying a task or a list. It lifts off the list on a small spring (its scale; the carry is its own translate,
+// so the two never fight), the others part to show where it will land with a knock at each new slot, and on
+// letting go it springs into its slot on top of the rest. The lift's shadow is a layer that fades (no repaint).
 function startDrag(li, pointer, { scrollBox, onDrop }) {
   const ol = li.parentElement;
   const items = [...ol.children];
@@ -1341,15 +1352,17 @@ function startDrag(li, pointer, { scrollBox, onDrop }) {
   const rects = items.map(node => { const r = node.getBoundingClientRect(); return { top: r.top + scroll0, height: r.height }; });
   const gap = items.length > 1 ? rects[1].top - (rects[0].top + rects[0].height) : 0;
   const span = rects[from].height + gap;
+  const box = scrollBox.getBoundingClientRect();           // (the list itself does not move on screen while one is carried)
   const y0 = pointer.clientY;
   let y = y0, to = from, frame = 0;
   gesture = 'drag';
   li.classList.add('dragging'); ol.classList.add('sorting'); document.body.classList.add('is-dragging');
   buzz(8); sound.play('lift');
+  const lift = calm.matches ? null : li.animate([{ scale: 1 }, { scale: 1.03 }], { duration: MOTION.quick, easing: MOTION.pop, fill: 'forwards' });
 
   const update = () => {
     const dy = (y - y0) + (scrollBox.scrollTop - scroll0);
-    li.style.transform = `translateY(${dy}px) scale(1.02)`;
+    li.style.translate = `0 ${dy}px`;
     const center = rects[from].top + rects[from].height / 2 + dy;
     let target = from;
     items.forEach((node, i) => {
@@ -1360,43 +1373,51 @@ function startDrag(li, pointer, { scrollBox, onDrop }) {
       if (i > from && center > middle) { shift = -span; target = Math.max(target, i); }
       node.style.transform = shift ? `translateY(${shift}px)` : '';
     });
+    if (target !== to) buzz(6);                 // a new slot: felt, not heard
     to = target;
   };
+  // Near the top or bottom edge the list scrolls under the held card, faster the deeper in. It runs only while there.
   const autoScroll = () => {
-    const box = scrollBox.getBoundingClientRect();
-    const edge = 64;
-    let speed = 0;
-    if (y < box.top + edge) speed = -(box.top + edge - y) / 4;
-    else if (y > box.bottom - edge) speed = (y - (box.bottom - edge)) / 4;
-    if (speed) { scrollBox.scrollTop += Math.max(-14, Math.min(14, speed)); update(); }
+    frame = 0;
+    const edge = 64, depth = y < box.top + edge ? -(box.top + edge - y) : y > box.bottom - edge ? y - (box.bottom - edge) : 0;
+    if (!depth) return;
+    scrollBox.scrollTop += Math.sign(depth) * Math.min(1, (Math.abs(depth) / edge) ** 2) * 14;
+    update();
     frame = requestAnimationFrame(autoScroll);
   };
   const move = event => {
     if (event.pointerId !== pointer.pointerId) return;
     y = event.clientY;
     update();
+    if (!frame) frame = requestAnimationFrame(autoScroll);
     event.preventDefault();
   };
   const end = event => {
     if (event.pointerId !== pointer.pointerId) return;
     cancelAnimationFrame(frame);
     removeEventListener('pointermove', move); removeEventListener('pointerup', end); removeEventListener('pointercancel', end);
-    ol.classList.remove('sorting'); document.body.classList.remove('is-dragging');
+    document.body.classList.remove('is-dragging');
     gesture = null;
     suppressClick(li);
-    sound.play('drop');
+    sound.play('drop'); buzz(10);
     if (event.type === 'pointerup' && to !== from) {
+      ol.classList.remove('sorting');
       const rest = items.filter(node => node !== li);
-      onDrop(li.dataset.id, rest[to]?.dataset.id ?? null);
-    } else {
-      li.classList.remove('dragging');
-      for (const node of items) node.style.transform = '';
+      onDrop(li.dataset.id, rest[to]?.dataset.id ?? null);      // redrawn: the card springs from where it was let go into its slot (playFlip, drop)
+      return;
     }
+    // put back where it was: the others close up as they parted, and the card springs home, still on top
+    for (const node of items) if (node !== li) node.style.transform = '';
+    const at = li.style.translate || '0 0';
+    li.style.translate = '';
+    lift?.cancel();
+    const home = calm.matches ? null : li.animate([{ translate: at, scale: 1.03 }, { translate: '0 0', scale: 1 }], { duration: MOTION.snapFor, easing: MOTION.snap });
+    const rest = () => { li.classList.remove('dragging'); ol.classList.remove('sorting'); };
+    if (home) afterMotion(home, rest); else rest();
   };
   addEventListener('pointermove', move, { passive: false });
   addEventListener('pointerup', end);
   addEventListener('pointercancel', end);
-  frame = requestAnimationFrame(autoScroll);
   update();
 }
 
@@ -1542,7 +1563,7 @@ function watchItems(container, { scrollBox, itemSelector, onDrop, swipe, onSteps
 watchItems(content, {
   scrollBox: scroller,
   itemSelector: '.row',
-  onDrop: (taskId, beforeId) => { act({ type: 'move_item', listId: current().id, itemId: taskId, beforeId }); render(); },
+  onDrop: (taskId, beforeId) => { act({ type: 'move_item', listId: current().id, itemId: taskId, beforeId }); render({ lift: taskId, drop: true }); },
   swipe: (li, action, thrown) => {
     const taskId = li.dataset.id;
     if (action === 'delete') removeTask(taskId, li, thrown);
@@ -1558,7 +1579,7 @@ watchItems(listsEl, {
   fling: false,
   holdSkip: '.tile-name',
   sweep: li => sweepDone(li.dataset.id, { tile: li }),
-  onDrop: (listId, beforeId) => { act({ type: 'move_list', listId, beforeId }); render(); },
+  onDrop: (listId, beforeId) => { act({ type: 'move_list', listId, beforeId }); render({ lift: listId, drop: true }); },
   // Right: add to this list without opening it. Left: delete the whole list, after asking.
   swipe: (li, action) => { if (action === 'delete') askDeleteList(li.dataset.id); else openQuickAdd(li.dataset.id); },
 });

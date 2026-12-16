@@ -735,7 +735,8 @@ kbd { font: 600 0.8em var(--font-body); padding: 1px 6px; border-radius: 6px; ba
 .spark { position: absolute; width: 7px; height: 7px; border-radius: 2px; pointer-events: none; z-index: 6; background: var(--accent); animation: bit 0.6s cubic-bezier(0.1, 0.7, 0.3, 1) forwards; }
 @keyframes arrive { from { opacity: 0; transform: translateY(-22px) scale(0.92); } 70% { opacity: 1; } }
 .dragging { z-index: 5; }
-.dragging .card, .dragging .tile { box-shadow: var(--lift), 0 0 0 1.5px var(--accent); }
+/* carried: ringed in the accent (fading in and out with it); the lift's deep shadow is a layer of its own that fades */
+.dragging > .card, .dragging > .tile { box-shadow: var(--shadow), 0 0 0 1.5px var(--accent); transition: box-shadow var(--t-quick) var(--ease-out); }
 .sorting > :not(.dragging) { transition: transform var(--t-move) var(--ease); }
 .is-dragging, .is-dragging * { cursor: grabbing !important; }
 
@@ -1494,10 +1495,15 @@ dialog.stage::backdrop { background: var(--bg); animation: scrim-in var(--t-quic
 .num.rolling::before { content: attr(data-was); }
 .num.rolling::after { content: attr(data-now); }
 
-/* a row that crosses others on its way (a star, a reopen, an Undo): solid, on top, lifted for the trip */
-.row.travelling { z-index: 3; }
+/* a row that crosses others on its way (a star, a reopen, an Undo, a drop): solid, on top, lifted for the trip */
+.row.travelling, .tile-row.travelling { z-index: 3; }
+.tile-row::before {
+  content: ""; position: absolute; inset: 0; border-radius: var(--r-tile); pointer-events: none; opacity: 0;
+  box-shadow: 0 22px 44px -12px oklch(0 0 0 / 0.7); transition: opacity var(--t-quick) var(--ease-out);
+}
+.tile-row:is(.dragging, .travelling)::before { opacity: 1; }
 .row.travelling > .card { background: var(--surface-hi); }
-.row.travelling > .card::after, .dragging > .card::after, .dragging > .tile::after { opacity: 1; }
+.row.travelling > .card::after, .dragging > .card::after { opacity: 1; }
 .row > .card::after {
   content: ""; position: absolute; inset: 0; z-index: -1; border-radius: inherit; pointer-events: none; opacity: 0;
   box-shadow: 0 22px 44px -12px oklch(0 0 0 / 0.7); transition: opacity var(--t-quick) var(--ease-out);

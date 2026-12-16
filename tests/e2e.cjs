@@ -16,6 +16,8 @@ const previewServer = http.createServer((req, res) => {
 });
 let previewBase;
 
+// Every look in Settings ("Match phone" resolves to one of these).
+const THEMES = ['jewel', 'noir', 'neon', 'aurora', 'deepsea', 'blossom', 'moonstone', 'gilt', 'sunset', 'light'];
 const results = [];
 // Collects which sound cues the app asked for, and whether the engine accepted them.
 const CUE_RECORDER = () => {
@@ -1289,7 +1291,7 @@ const themesAndTextSize = async page => {
     return worst;
   });
   await page.tap('#back'); await page.waitForTimeout(450);
-  for (const theme of ['jewel', 'noir', 'neon', 'aurora', 'sunset', 'light']) {
+  for (const theme of THEMES) {
     await page.tap('#open-settings'); await page.waitForTimeout(350);
     await page.check('#theme-' + theme, { force: true });
     assert.equal(await page.getAttribute('html', 'data-theme'), theme);
@@ -1309,6 +1311,57 @@ const themesAndTextSize = async page => {
   assert.equal(await page.getAttribute('html', 'data-theme'), 'neon');
   assert.equal(await page.getAttribute('html', 'data-size'), 'xl');
   assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), 'largest text does not overflow sideways');
+  await layoutChecks(page);
+};
+
+
+// Sound packs: the choice in Settings, each pack's own phrase, every cue voiced by the chosen pack, and the choice kept.
+const soundPacks = async page => {
+  const listen = () => { window.__voiced = []; document.addEventListener('quiet:cue', e => window.__voiced.push(`${e.detail.name}:${e.detail.pack}${e.detail.played ? '' : ':skipped'}`)); };
+  await page.addInitScript(listen); await page.evaluate(listen);
+  const voiced = () => page.evaluate(() => window.__voiced.splice(0));
+  await page.tap('#back'); await page.waitForTimeout(450);
+  await page.tap('#open-settings'); await page.waitForTimeout(450);
+  assert.deepEqual(await page.$$eval('#sounds-choice input', nodes => nodes.map(n => n.value)), ['classic', 'glass', 'wood', 'arcade', 'hush']);
+  assert.deepEqual(await page.$$eval('#sounds-choice label', nodes => nodes.map(n => n.textContent)), ['Classic', 'Glass', 'Wood', 'Arcade', 'Hush']);
+  assert.equal(await page.isChecked('#sounds-classic'), true, 'Classic is where everyone starts');
+  const small = await page.$$eval('#sounds-choice label', nodes => nodes.map(n => n.getBoundingClientRect()).filter(r => r.width < 44 || r.height < 44).length);
+  assert.equal(small, 0, 'each pack is a full-size touch target');
+  await voiced();
+  for (const pack of ['glass', 'wood', 'arcade', 'hush']) {
+    await page.tap('#sounds-' + pack); await page.waitForTimeout(200);
+    assert.equal(await page.isChecked('#sounds-' + pack), true);
+    assert.deepEqual(await voiced(), [`demo:${pack}`], 'choosing a pack plays its own phrase');
+  }
+  assert.match(await page.textContent('#settings-status'), /Sounds: Hush/);
+  assert.equal(await page.evaluate(() => JSON.parse(localStorage.getItem('quiet-list-ui')).sounds), 'hush');
+  await page.check('#theme-noir', { force: true });
+  assert.deepEqual(await voiced(), ['theme:hush'], 'a change of look is heard, in the chosen pack');
+  await page.check('#theme-jewel', { force: true });
+  await page.tap('#settings-close'); await page.waitForTimeout(350);
+  await page.tap('#lists .tile-row:nth-child(1) .tile-open'); await page.waitForTimeout(450);
+  await voiced();
+  await page.tap('#open .row:nth-child(1) .check'); await page.waitForTimeout(800);
+  let heard = await voiced();
+  assert.ok(heard.includes('done:hush') && heard.every(h => h.endsWith(':hush')), 'cues are voiced by the chosen pack: ' + heard);
+  // kept across a reload; a pack name this version does not know falls back to Classic
+  await page.reload(); await page.waitForSelector('#open .row');
+  await page.tap('#fab'); await page.keyboard.type('Sample for the quiet pack'); await page.keyboard.press('Enter'); await page.waitForTimeout(300);
+  heard = await voiced();
+  assert.ok(heard.includes('add:hush'), 'still Hush after a reload: ' + heard);
+  await page.evaluate(() => { const ui = JSON.parse(localStorage.getItem('quiet-list-ui')); localStorage.setItem('quiet-list-ui', JSON.stringify({ ...ui, sounds: 'kazoo' })); });
+  await page.reload(); await page.waitForSelector('#open .row');
+  await page.tap('#fab'); await page.keyboard.type('Sample for the first pack'); await page.keyboard.press('Enter'); await page.waitForTimeout(300);
+  heard = await voiced();
+  assert.ok(heard.includes('add:classic'), 'an unknown pack plays as Classic: ' + heard);
+  await page.tap('#title'); await page.tap('#back'); await page.waitForTimeout(450);
+  await page.tap('#open-settings'); await page.waitForTimeout(450);
+  assert.equal(await page.isChecked('#sounds-classic'), true);
+  // with sound switched off a pack can still be chosen; nothing plays
+  await page.tap('#sound-toggle'); await voiced();
+  await page.tap('#sounds-wood'); await page.waitForTimeout(150);
+  assert.deepEqual(await voiced(), ['demo:wood:skipped']);
+  assert.equal(await page.evaluate(() => JSON.parse(localStorage.getItem('quiet-list-ui')).sounds), 'wood');
   await layoutChecks(page);
 };
 
@@ -1946,7 +1999,7 @@ const surfaces = async page => {
 
   const worst = {};
   const note = (key, list) => { for (const t of list) { const k = key + ' ' + t.name; if (t.worst < (worst[key]?.worst ?? 99)) worst[key] = { worst: t.worst, where: k }; } };
-  for (const theme of ['jewel', 'noir', 'neon', 'aurora', 'sunset', 'light']) {
+  for (const theme of THEMES) {
     for (const [surface, glass] of [['solid', 0], ['glass', 10], ['glass', 55], ['glass', 100]]) {
       await setSurface(page, surface, glass, theme);
       const tag = `${theme}/${surface}${glass || ''}`;
@@ -2140,7 +2193,7 @@ const cardStyles = async page => {
   await page.tap('#open .row:nth-child(1) .check input'); await page.waitForTimeout(700);      // a done row too
   await page.tap('#done-toggle'); await page.waitForTimeout(300);
   for (const style of ['candy', 'ocean', 'sunset', 'mint', 'neon', 'paper', 'list']) {
-    for (const theme of ['jewel', 'noir', 'neon', 'aurora', 'sunset', 'light']) {
+    for (const theme of THEMES) {
       for (const [surface, glass] of [['solid', 0], ['glass', 100]]) {
         await page.evaluate(([style, theme, surface, glass]) => {
           const ui = JSON.parse(localStorage.getItem('quiet-list-ui') || '{}');
@@ -2191,7 +2244,7 @@ const everyColour = async page => {
   const paints = await page.$$eval('#lists .tile', n => n.map(t => getComputedStyle(t).backgroundImage));
   assert.equal(new Set(paints).size, 30, 'thirty different tiles');
   const worst = {};
-  for (const theme of ['jewel', 'noir', 'neon', 'aurora', 'sunset', 'light']) {
+  for (const theme of THEMES) {
     await setSurface(page, 'solid', 0, theme);
     for (const start of [0, 8, 16, 24]) {
       await page.evaluate(i => { const t = document.querySelectorAll('#lists .tile-row')[i]; t.scrollIntoView({ block: 'start' }); scrollBy(0, -90); }, start);
@@ -2662,7 +2715,8 @@ const remindersFlow = async page => {
   await run('Colour preview is live and matches the saved card', devices['iPhone 13'], colourPreview);
   await run('Nothing waits on animation; card material; marker', devices['iPhone 13'], noWaiting);
   await run('Frame times while paging and completing, CPU slowed 4x', devices['Pixel 7'], frameTimes);
-  await run('Six themes keep contrast; text size; persistence', { ...devices['iPhone 13'], viewport: { width: 375, height: 667 } }, themesAndTextSize);
+  await run('Ten themes keep contrast; text size; persistence', { ...devices['iPhone 13'], viewport: { width: 375, height: 667 } }, themesAndTextSize);
+  await run('Sound packs: five voices, a phrase for each, kept across reloads', devices['iPhone 13'], soundPacks);
   await run('Settings sheet on iPhone SE (375x667)', { ...devices['iPhone 13'], viewport: { width: 375, height: 667 } }, settingsSheet(false));
   await run('Settings sheet on a very small phone (320x568)', { ...devices['iPhone 13'], viewport: { width: 320, height: 568 } }, settingsSheet(false));
   await run('Sheets with the keyboard open (390x360 visible)', devices['iPhone 13'], shrinkLikeKeyboard);
@@ -2688,7 +2742,7 @@ const remindersFlow = async page => {
   await run('Top bar (desktop)', desktop, topBar);
   await run('Task card styles: seven looks, every theme and surface keeps contrast', { ...devices['iPhone 13'], viewport: { width: 390, height: 700 } }, cardStyles);
   await run('Thirty colours, list icons, coloured tiles with progress rings', devices['Pixel 7'], coloursAndIcons);
-  await run('Every list colour: thirty distinct solid tiles, readable in all six themes', { ...devices['iPhone 13'], fixture: existingData() }, everyColour);
+  await run('Every list colour: thirty distinct solid tiles, readable in all ten themes', { ...devices['iPhone 13'], fixture: existingData() }, everyColour);
   await run('Typed dates, repeating tasks, stars, badge, Today tile, harmonise (phone)', devices['iPhone 13'], roundSix);
   await run('Typed dates, repeating tasks, stars, badge, Today tile, harmonise (desktop)', desktop, roundSix);
   await run('Rename by holding, tap below to add, sweep done tasks, finale previews (phone)', devices['iPhone 13'], roundSeven);

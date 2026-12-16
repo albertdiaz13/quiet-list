@@ -1,0 +1,219 @@
+// The sound module against a small stand-in for the Web Audio engine: no browser, and nothing is heard.
+// The stand-in is as strict as the real engine about what may be scheduled (finite values, exponential
+// ramps that never reach zero, times that do not run backwards into the past), so a cue that would throw
+// in a browser fails here too.
+import test from 'node:test';
+import assert from 'node:assert/strict';
+
+const NOTE = name => 440 * 2 ** (name / 12);
+const ORIGINAL_CUES = ['tick', 'add', 'done', 'undone', 'delete', 'undo', 'lift', 'drop', 'nav', 'open', 'back', 'pop', 'close', 'nope',
+  'spread', 'move', 'step', 'focus', 'streak', 'due', 'pick', 'sweep', 'trophy', 'clear'];
+const NEW_CUES = ['sweep', 'cleansweep', 'unlock', 'arm', 'sheet', 'dismiss', 'toggle', 'theme'];
+
+class Param {
+  constructor(value) { this.value = value; this.plan = []; }
+  setValueAtTime(value, time) { this.#add('set', value, time); }
+  exponentialRampToValueAtTime(value, time) { assert.ok(value > 0, `an exponential ramp cannot end at ${value}`); this.#add('ramp', value, time); }
+  #add(kind, value, time) {
+    assert.ok(Number.isFinite(value) && Number.isFinite(time) && time >= 0, `scheduled ${kind} ${value} at ${time}`);
+    this.plan.push([kind, value, time]);
+  }
+}
+class Node {
+  constructor(context, kind) { this.context = context; this.kind = kind; this.to = new Set(); context.nodes.push(this); }
+  connect(node) { assert.ok(node instanceof Node, 'connects to a node'); this.to.add(node); return node; }
+  disconnect() { this.to.clear(); this.released = true; }
+}
+class Source extends Node {
+  start(time = 0, offset = 0) { assert.ok(Number.isFinite(time) && Number.isFinite(offset) && offset >= 0); assert.equal(this.startedAt, undefined, 'started once'); this.startedAt = time; }
+  stop(time) { assert.ok(Number.isFinite(time) && time >= this.startedAt, 'stops after it starts'); this.stoppedAt = time; }
+}
+class FakeAudioContext {
+  static made = [];
+  constructor() {
+    this.nodes = []; this.currentTime = 2; this.sampleRate = 8000; this.state = 'running'; this.calls = [];
+    this.destination = new Node(this, 'destination');
+    FakeAudioContext.made.push(this);
+  }
+  addEventListener() {}
+  resume() { this.calls.push('resume'); this.state = 'running'; return Promise.resolve(); }
+  suspend() { this.calls.push('suspend'); this.state = 'suspended'; return Promise.resolve(); }
+  close() { this.calls.push('close'); this.state = 'closed'; return Promise.resolve(); }
+  createGain() { return Object.assign(new Node(this, 'gain'), { gain: new Param(1) }); }
+  createOscillator() { return Object.assign(new Source(this, 'oscillator'), { type: 'sine', frequency: new Param(440), setPeriodicWave(wave) { assert.equal(wave.kind, 'wave'); this.type = 'custom'; } }); }
+  createBufferSource() { return Object.assign(new Source(this, 'noise'), { buffer: null, loop: false, playbackRate: new Param(1) }); }
+  createBiquadFilter() { return Object.assign(new Node(this, 'filter'), { type: 'lowpass', frequency: new Param(350), Q: new Param(1) }); }
+  createDynamicsCompressor() { return Object.assign(new Node(this, 'limiter'), { threshold: new Param(-24), ratio: new Param(12) }); }
+  createConvolver() { return Object.assign(new Node(this, 'reverb'), { buffer: null }); }
+  createDelay() { return Object.assign(new Node(this, 'echo'), { delayTime: new Param(0) }); }
+  createBuffer(channels, frames, rate) { const data = new Float32Array(frames); return { duration: frames / rate, getChannelData: () => data }; }
+  createPeriodicWave(real, imag) { assert.equal(real.length, imag.length); return { kind: 'wave' }; }
+  // what a cue made: its sources, and whatever is still wired up once they have all ended
+  get sources() { return this.nodes.filter(n => n instanceof Source); }
+  endAll() { for (const source of this.sources) source.onended?.(); }
+}
+
+// The few parts of a page the module touches.
+const heard = [], listeners = {};
+globalThis.window = { AudioContext: FakeAudioContext };
+globalThis.document = { documentElement: { dataset: {} }, hidden: false, addEventListener: (type, fn) => { listeners[type] = fn; }, dispatchEvent: event => heard.push(event.detail) };
+globalThis.addEventListener = (type, fn) => { (listeners[type] ??= []).push(fn); };
+const touch = () => { for (const fn of listeners.pointerdown.splice(0)) fn(); };
+
+const { createSound, SOUND_PACKS, SOUND_CUES } = await import('../dist/sound.js');
+const engine = () => FakeAudioContext.made.at(-1);
+const everyVoice = () => FakeAudioContext.made.flatMap(context => context.sources);      // across engines, in the order they were made
+// A sound object that has been touched, and is switched off again when the test ends (so no timer outlives it).
+function ready(t, options) {
+  const sound = createSound(options);
+  t.after(() => sound.setEnabled(false));
+  touch();
+  return sound;
+}
+const DETAILS = { done: [undefined, { step: 0 }, { step: 4 }, { step: 7 }, { step: 30 }], nav: [undefined, { index: 0, direction: -1 }, { index: 27, direction: 1 }],
+  sweep: [undefined, { count: 1 }, { count: 3 }, { count: 6 }, { count: 40 }], toggle: [undefined, { on: false }] };
+
+test('the pack table: five packs, Classic first, every cue named once', () => {
+  assert.deepEqual(SOUND_PACKS.map(([id]) => id), ['classic', 'glass', 'wood', 'arcade', 'hush']);
+  for (const pack of SOUND_PACKS) { assert.equal(pack.length, 2); assert.match(pack[0], /^[a-z]+$/); assert.ok(pack[1].trim()); }
+  assert.equal(new Set(SOUND_CUES).size, SOUND_CUES.length);
+  for (const name of [...ORIGINAL_CUES, ...NEW_CUES]) assert.ok(SOUND_CUES.includes(name), name);
+});
+
+test('silent until the first touch, and an unknown cue is only reported', t => {
+  const before = FakeAudioContext.made.length;
+  const sound = createSound();
+  t.after(() => sound.setEnabled(false));
+  assert.equal(sound.play('done'), false);
+  assert.equal(sound.demo('glass'), false);
+  assert.equal(FakeAudioContext.made.length, before, 'no engine before a touch');
+  assert.equal(document.documentElement.dataset.audio, 'idle');
+  touch();
+  assert.equal(sound.play('done'), true);
+  assert.equal(FakeAudioContext.made.length, before + 1);
+  assert.equal(sound.play('no-such-cue'), false);
+  assert.deepEqual(heard.at(-1), { name: 'no-such-cue', played: false, step: undefined, pack: 'classic' });
+});
+
+test('every cue exists in every pack and schedules only what a real engine accepts', t => {
+  const sound = ready(t);
+  for (const [pack] of SOUND_PACKS) {
+    assert.equal(sound.setPack(pack), pack);
+    for (const cue of SOUND_CUES) for (const detail of DETAILS[cue] ?? [undefined]) {
+      const made = everyVoice().length;
+      assert.equal(sound.play(cue, detail), true, `${pack}: ${cue} ${JSON.stringify(detail) ?? ''}`);
+      assert.ok(everyVoice().length > made, `${pack}: ${cue} makes a sound`);
+      assert.equal(heard.at(-1).pack, pack);
+    }
+    for (const source of engine().sources) {
+      assert.ok(source.startedAt >= engine().currentTime && source.stoppedAt > source.startedAt, `${pack}: every voice starts now or later, and is told when to stop`);
+      assert.ok(source.stoppedAt - source.startedAt < 4, `${pack}: no voice runs on (${(source.stoppedAt - source.startedAt).toFixed(2)}s)`);
+    }
+  }
+});
+
+test('nothing stays wired up after a cue: only the engine and each pack’s room remain', t => {
+  const sound = ready(t);
+  for (const [pack] of SOUND_PACKS) { sound.setPack(pack); for (const cue of SOUND_CUES) sound.play(cue); sound.demo(pack); }
+  const context = engine();
+  context.endAll();
+  const wired = context.nodes.filter(node => node.to.size);
+  assert.ok(context.sources.every(source => source.released), 'every voice let go of the graph');
+  assert.ok(wired.every(node => !(node instanceof Source)));
+  // master gain + limiter, then per pack: glass 3 (room, send, reverb), wood 3, arcade 4 (+ ceiling), hush 4
+  assert.equal(wired.length, 2 + 3 + 3 + 4 + 4, wired.map(n => n.kind).join(' '));
+  const again = context.nodes.length;
+  for (const [pack] of SOUND_PACKS) { sound.setPack(pack); sound.play('tick'); }
+  context.endAll();
+  assert.equal(context.nodes.filter(node => node.to.size).length, wired.length, 'rooms are built once and reused');
+  assert.ok(context.nodes.length > again);
+});
+
+test('Classic is the original voice: a triangle and a quiet sine an octave up, straight to the output', t => {
+  const sound = ready(t);
+  sound.play('add');                             // two notes: E5 then A5, 55ms apart
+  const context = engine(), master = context.nodes.find(n => n.kind === 'gain');
+  assert.equal(master.gain.value, 0.5);
+  const voices = context.sources;
+  assert.deepEqual(voices.map(v => v.type), ['triangle', 'sine', 'triangle', 'sine']);
+  assert.deepEqual(voices.map(v => v.frequency.plan[0][1]), [NOTE(7), NOTE(19), NOTE(12), NOTE(24)]);
+  assert.deepEqual(voices.map(v => +(v.startedAt - context.currentTime).toFixed(3)), [0, 0, 0.055, 0.055]);
+  const envelopes = voices.map(v => [...v.to][0]);
+  assert.deepEqual(envelopes.map(g => g.gain.plan[1][1]), [0.16, 0.16 * 0.25, 0.16, 0.16 * 0.25]);
+  assert.ok(envelopes.every(g => [...g.to][0] === master), 'no room in between');
+  assert.equal(context.nodes.some(n => ['reverb', 'echo', 'filter'].includes(n.kind)), false);
+});
+
+test('sweep: more tasks, a longer run; two or three is the original three notes', t => {
+  const sound = ready(t);
+  const notes = detail => { const from = everyVoice().length; sound.play('sweep', detail); return everyVoice().slice(from).filter(s => s.kind === 'oscillator').length / 2; };
+  assert.equal(notes(), 3);
+  assert.equal(notes({ count: 1 }), 2);
+  assert.equal(notes({ count: 2 }), 3);
+  assert.equal(notes({ count: 4 }), 5);
+  assert.equal(notes({ count: 5 }), 6);
+  assert.equal(notes({ count: 50 }), 6, 'the run stops growing; a sparkle of air is added instead');
+  assert.equal(engine().sources.filter(s => s.kind === 'noise').length, 7);
+});
+
+test('demo plays a phrase in any pack and leaves the chosen pack alone', t => {
+  const sound = ready(t, { pack: 'wood' });
+  assert.equal(sound.pack, 'wood');
+  for (const [pack] of SOUND_PACKS) {
+    const made = everyVoice().length;
+    assert.equal(sound.demo(pack), true);
+    assert.deepEqual(heard.at(-1), { name: 'demo', played: true, pack });
+    const notes = everyVoice().slice(made).filter(s => s.kind === 'oscillator').map(s => s.startedAt);
+    assert.ok(new Set(notes).size >= 4 && new Set(notes).size <= 6, `${pack}: a phrase of four to six notes (${new Set(notes).size})`);
+    assert.equal(sound.pack, 'wood');
+  }
+  assert.equal(sound.demo('kazoo'), false);
+  assert.equal(sound.pack, 'wood');
+  sound.play('tick');
+  assert.equal(heard.at(-1).pack, 'wood');
+});
+
+test('choosing a pack: unknown names change nothing', t => {
+  assert.equal(ready(t, { pack: 'kazoo' }).pack, 'classic');
+  assert.equal(ready(t, { pack: 'constructor' }).pack, 'classic', 'a name every object has is not a pack');
+  assert.equal(ready(t, {}).pack, 'classic');
+  const sound = ready(t, { pack: 'hush' });
+  assert.equal(sound.setPack('glass'), 'glass');
+  assert.equal(sound.setPack('kazoo'), 'glass');
+  assert.equal(sound.setPack('toString'), 'glass');
+  assert.equal(sound.demo('hasOwnProperty'), false);
+  assert.equal(sound.setPack(undefined), 'glass');
+  assert.equal(sound.pack, 'glass');
+});
+
+test('off means off: the engine is closed and every cue is skipped; on again starts fresh', t => {
+  const sound = ready(t, { pack: 'glass' });
+  sound.play('done');
+  const first = engine();
+  sound.setEnabled(false);
+  assert.deepEqual(first.calls, ['close']);
+  assert.equal(document.documentElement.dataset.audio, 'off');
+  assert.equal(sound.play('done'), false);
+  assert.equal(sound.demo('glass'), false);
+  assert.equal(engine(), first, 'no new engine while off');
+  sound.setEnabled(true);
+  assert.equal(sound.play('done'), true);
+  assert.notEqual(engine(), first);
+  assert.equal(sound.pack, 'glass', 'the pack is remembered');
+  assert.ok(engine().nodes.some(n => n.kind === 'reverb'), 'and its room is rebuilt in the new engine');
+});
+
+test('the engine sleeps half a minute after the last cue and wakes for the next', t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const sound = ready(t);
+  sound.play('tick');
+  const context = engine();
+  t.mock.timers.tick(20_000);
+  sound.play('tick');                            // still in use: the wait starts again
+  t.mock.timers.tick(20_000);
+  assert.deepEqual(context.calls, []);
+  t.mock.timers.tick(10_000);
+  assert.deepEqual(context.calls, ['suspend']);
+  assert.equal(sound.play('tick'), true);
+  assert.deepEqual(context.calls, ['suspend', 'resume']);
+});

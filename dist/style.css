@@ -103,7 +103,7 @@
   color-scheme: light;
 }
 :root[data-theme="light"][data-surface="glass"] { --glow-strength: 0.9; }
-:root[data-theme="light"], :root[data-theme="sunset"] { --glint: oklch(1 0 0 / 0.75); }      /* light passing over a pale card is white, never grey */
+:root:is([data-theme="light"], [data-theme="sunset"], [data-theme="blossom"], [data-theme="moonstone"]) { --glint: oklch(1 0 0 / 0.75); }      /* light passing over a pale card is white, never grey */
 @property --lit { syntax: "<number>"; inherits: true; initial-value: 0; }
 @property --far { syntax: "<number>"; inherits: true; initial-value: 0; }
 
@@ -128,6 +128,52 @@
   --room-hue: 235; --bg-lc: 0.165 0.045; --glow-lc: 0.5 0.14; --surface-lc: 0.25 0.045; --surface-hi-lc: 0.285 0.048; --surface-lo-lc: 0.225 0.042;
   --drift-1: oklch(0.68 0.17 160 / 0.5); --drift-2: oklch(0.62 0.13 200 / 0.42); --drift-3: oklch(0.55 0.2 300 / 0.42);
   --sunk-lc: 0.2 0.04; --line-lc: 0.42 0.04; --muted-lc: 0.8 0.03; --accent-lc: 0.86 0.12;
+}
+:root[data-theme="deepsea"] {         /* Deep Sea: abyssal blue-black, lit from below by cyan and teal, violet in the depths */
+  --room-hue: 244; --bg-lc: 0.1 0.034; --surface-lc: 0.2 0.046; --surface-hi-lc: 0.232 0.05; --surface-lo-lc: 0.176 0.042;
+  --drift-1: oklch(0.72 0.13 195 / 0.5); --drift-2: oklch(0.56 0.16 255 / 0.45); --drift-3: oklch(0.52 0.19 295 / 0.36);
+  --sunk-lc: 0.148 0.038; --line-lc: 0.46 0.08; --ink-lc: 0.975 0.012; --muted-lc: 0.82 0.04;
+  --accent-lc: 0.87 0.13; --accent-h: 192; --on-accent-lc: 0.17 0.04;
+  --edge-lc: 0.84 0.11; --edge-h: 198; --edge-a: 0.2; --shine: oklch(0.92 0.07 200 / 0.12); --grain: 0.045;
+  --shadow: inset 0 1px 0 var(--shine), 0 14px 24px -16px oklch(0.7 0.14 196 / 0.55), 0 6px 16px -10px oklch(0 0 0 / 0.6);
+  --lift: inset 0 1px 0 var(--shine), 0 22px 44px -12px oklch(0.02 0.03 245 / 0.8), 0 0 34px -10px oklch(0.7 0.14 196 / 0.45);
+  --scrim: oklch(0.05 0.03 245 / 0.66);
+}
+:root[data-theme="blossom"] {         /* Blossom: cherry-blossom pinks on warm pearl; airy, with ink the colour of the branch */
+  --room-hue: 2; --bg-lc: 0.975 0.012; --surface-lc: 0.996 0.003; --surface-hi-lc: 1 0; --surface-lo-lc: 0.984 0.007;
+  --drift-1: oklch(0.89 0.08 2 / 0.36); --drift-2: oklch(0.9 0.07 358 / 0.3); --drift-3: oklch(0.9 0.07 346 / 0.32);
+  --sunk-lc: 0.952 0.011; --line-lc: 0.83 0.04; --ink-lc: 0.23 0.04; --muted-lc: 0.42 0.04;
+  --accent-lc: 0.5 0.19; --accent-h: 2; --on-accent-lc: 0.99 0.008;
+  --danger: oklch(0.51 0.21 25); --on-danger: oklch(0.99 0.01 25);
+  --edge-lc: 0.45 0.12; --edge-a: 0.13; --shine: oklch(1 0 0 / 0.9);
+  --shadow: inset 0 1px 0 var(--shine), 0 6px 16px -12px oklch(0.5 0.14 0 / 0.42);
+  --lift: inset 0 1px 0 var(--shine), 0 22px 40px -14px oklch(0.42 0.12 0 / 0.42);
+  --scrim: oklch(0.3 0.05 350 / 0.38); --grain: 0.03;
+  --wash-a: 0.2; --rim-a: 0.35; --ambient: 0.8;
+  color-scheme: light;
+}
+:root[data-theme="moonstone"] {       /* Moonstone: pearl grey-lilac with a floating blue and lilac sheen; serene */
+  --room-hue: 280; --bg-lc: 0.944 0.01; --surface-lc: 0.992 0.004; --surface-hi-lc: 1 0; --surface-lo-lc: 0.976 0.007;
+  --drift-1: oklch(0.86 0.08 238 / 0.62); --drift-2: oklch(0.88 0.065 308 / 0.5); --drift-3: oklch(0.93 0.05 190 / 0.5);
+  --sunk-lc: 0.93 0.012; --line-lc: 0.8 0.03; --ink-lc: 0.22 0.035; --muted-lc: 0.42 0.035;
+  --accent-lc: 0.47 0.16; --accent-h: 266; --on-accent-lc: 0.99 0.008;
+  --danger: oklch(0.51 0.21 25); --on-danger: oklch(0.99 0.01 25);
+  --edge-lc: 0.45 0.1; --edge-h: 262; --edge-a: 0.15; --shine: oklch(1 0 0 / 0.95);
+  --shadow: inset 0 1px 0 var(--shine), 0 8px 18px -12px oklch(0.5 0.13 262 / 0.45);
+  --lift: inset 0 1px 0 var(--shine), 0 22px 40px -14px oklch(0.38 0.1 270 / 0.45);
+  --scrim: oklch(0.26 0.04 280 / 0.4); --grain: 0.03;
+  --wash-a: 0.2; --rim-a: 0.35; --ambient: 0.8;
+  color-scheme: light;
+}
+:root[data-theme="gilt"] {            /* Black Gold: true black; gold only where light would catch: edges, marks, one passing glint */
+  --room-hue: 88; --bg-lc: 0 0; --surface-lc: 0.13 0.004; --surface-hi-lc: 0.19 0.005; --surface-lo-lc: 0.11 0.004;
+  --sunk-lc: 0.075 0.003; --line-lc: 0.52 0.07; --ink-lc: 0.972 0.012; --muted-lc: 0.79 0.022;
+  --accent-lc: 0.86 0.115; --accent-h: 88; --on-accent-lc: 0.17 0.03;
+  --edge-lc: 0.86 0.115; --edge-a: 0.3; --shine: oklch(0.92 0.1 92 / 0.34); --grain: 0.04;
+  --glint: oklch(0.93 0.11 92 / 0.34);
+  --shadow: inset 0 1px 0 var(--shine), 0 8px 18px -10px oklch(0 0 0 / 0.8);
+  --lift: inset 0 1px 0 var(--shine), 0 22px 44px -12px oklch(0 0 0 / 0.9), 0 0 0 1px oklch(0.86 0.115 88 / 0.3);
+  --scrim: oklch(0 0 0 / 0.72);
 }
 :root[data-theme="sunset"] {          /* Sunset Lacquer: warm dusk, bright and glossy */
   --room-hue: initial; --glow-1: initial; --glow-2: initial; --drift-1: initial; --drift-2: initial; --drift-3: initial;
@@ -180,11 +226,88 @@
     radial-gradient(90% 50% at 60% 110%, oklch(0.55 0.12 200 / 0.3), transparent 65%),
     var(--bg);
 }
+:root[data-theme="deepsea"], :root[data-theme="deepsea"] .hue {
+  --room:
+    radial-gradient(circle at 17% 31%, oklch(0.86 0.13 190 / 0.4) 1px, oklch(0.8 0.13 190 / 0.12) 3px, transparent 7px),
+    radial-gradient(circle at 84% 22%, oklch(0.82 0.12 200 / 0.2) 2px, transparent 9px),
+    radial-gradient(circle at 71% 58%, oklch(0.86 0.13 185 / 0.42) 1px, oklch(0.8 0.13 185 / 0.12) 3px, transparent 6px),
+    radial-gradient(circle at 9% 72%, oklch(0.8 0.12 205 / 0.16) 3px, transparent 13px),
+    radial-gradient(circle at 38% 86%, oklch(0.86 0.13 180 / 0.4) 1px, oklch(0.8 0.13 180 / 0.12) 3px, transparent 7px),
+    radial-gradient(circle at 92% 81%, oklch(0.82 0.13 192 / 0.24) 2px, transparent 10px),
+    radial-gradient(circle at 55% 43%, oklch(0.84 0.12 196 / 0.2) 1px, transparent 5px),
+    radial-gradient(130% 48% at 50% 114%, oklch(0.66 0.13 190 / 0.6), transparent 68%),
+    radial-gradient(110% 55% at 0% -6%, oklch(0.42 0.15 258 / 0.44), transparent 62%),
+    radial-gradient(80% 45% at 108% 34%, oklch(0.42 0.18 292 / 0.28), transparent 64%),
+    var(--bg);
+}
+:root[data-theme="blossom"], :root[data-theme="blossom"] .hue {
+  --room:
+    radial-gradient(circle 62px at 97% 12%, oklch(0.89 0.08 2 / 0.34) 60%, transparent),
+    radial-gradient(circle 88px at 78% 3%, oklch(0.9 0.07 356 / 0.3) 62%, transparent),
+    radial-gradient(circle 44px at 90% 27%, oklch(0.88 0.085 6 / 0.3) 58%, transparent),
+    radial-gradient(circle 96px at -2% 84%, oklch(0.9 0.07 6 / 0.3) 62%, transparent),
+    radial-gradient(circle 52px at 16% 96%, oklch(0.88 0.085 358 / 0.3) 58%, transparent),
+    radial-gradient(circle 30px at 24% 80%, oklch(0.9 0.07 348 / 0.28) 56%, transparent),
+    linear-gradient(174deg, oklch(0.988 0.012 75), oklch(0.98 0.013 30) 50%, oklch(0.968 0.02 4));
+}
+:root[data-theme="moonstone"], :root[data-theme="moonstone"] .hue {
+  --room:
+    linear-gradient(118deg, transparent 30%, oklch(0.985 0.012 230 / 0.7) 46%, transparent 62%),
+    radial-gradient(74% 34% at 18% 4%, oklch(0.9 0.07 236 / 0.7), transparent 72%),
+    radial-gradient(60% 30% at 94% 30%, oklch(0.91 0.06 308 / 0.62), transparent 72%),
+    radial-gradient(66% 26% at 16% 64%, oklch(0.96 0.035 62 / 0.55), transparent 72%),
+    radial-gradient(90% 38% at 80% 106%, oklch(0.92 0.055 192 / 0.6), transparent 70%),
+    linear-gradient(165deg, oklch(0.95 0.008 266), oklch(0.935 0.012 290));
+}
+:root[data-theme="gilt"], :root[data-theme="gilt"] .hue {
+  --room: radial-gradient(90% 150px at 50% 0%, oklch(0.8 0.01 90 / 0.13), transparent), var(--bg);
+}
 :root[data-theme="sunset"], :root[data-theme="sunset"] .hue {
   --room:
     radial-gradient(110% 50% at 10% -6%, oklch(var(--glow-lc) var(--h) / var(--glow-strength)), transparent 60%),
     linear-gradient(172deg, oklch(0.955 0.045 75), oklch(0.91 0.065 35) 48%, oklch(0.87 0.075 345));
 }
+/* Deep Sea, Blossom, Moonstone and Black Gold keep finished rows, sheet footers and the toast in the room's
+   own hue, so a warm list never turns them brown (dark) or beige (light). */
+:root:is([data-theme="deepsea"], [data-theme="blossom"], [data-theme="moonstone"], [data-theme="gilt"]) :is(.row[data-done] .card, .focus-card[data-done]) { background: oklch(var(--sunk-lc) var(--room-hue) / calc(var(--sa) * 0.6)); }
+:root:is([data-theme="deepsea"], [data-theme="blossom"], [data-theme="moonstone"], [data-theme="gilt"]) .sheet-foot { background: oklch(var(--sunk-lc) var(--room-hue) / calc(var(--pa) * 0.6)); }
+:root:is([data-theme="deepsea"], [data-theme="blossom"], [data-theme="moonstone"], [data-theme="gilt"]) #toast { background: oklch(var(--ink-lc) var(--room-hue) / 0.95); }
+/* A banner can lie over a list's coloured header. The two dark ones stay nearly solid there, so an amber
+   header seen through blue or black glass never reads as mud. */
+:root:is([data-theme="deepsea"], [data-theme="gilt"]) #banner { background: oklch(var(--surface-hi-lc) var(--room-hue) / max(var(--ca), 0.9)); }
+/* Deep Sea: motes of living light hang in the water, and drift on the Lists screen. */
+:root[data-theme="deepsea"] #home::before {
+  background:
+    radial-gradient(circle at 30% 38%, oklch(0.86 0.13 188 / 0.5) 1px, oklch(0.8 0.13 188 / 0.14) 3px, transparent 8px),
+    radial-gradient(circle at 62% 30%, oklch(0.82 0.12 200 / 0.26) 2px, transparent 11px),
+    radial-gradient(circle at 70% 66%, oklch(0.86 0.13 184 / 0.5) 1px, oklch(0.8 0.13 184 / 0.14) 3px, transparent 7px),
+    radial-gradient(circle at 26% 70%, oklch(0.82 0.13 196 / 0.3) 2px, transparent 10px),
+    radial-gradient(circle at 48% 52%, oklch(0.86 0.13 190 / 0.4) 1px, transparent 6px),
+    radial-gradient(32% 26% at 22% 30%, var(--drift-2), transparent 70%),
+    radial-gradient(30% 24% at 78% 52%, var(--drift-3), transparent 70%),
+    radial-gradient(40% 24% at 46% 78%, var(--drift-1), transparent 70%);
+}
+/* Blossom: on the Lists screen the blooms are out-of-focus petals, drifting. */
+:root[data-theme="blossom"] #home::before {
+  background:
+    radial-gradient(circle 10px at 34% 36%, oklch(0.88 0.085 2 / 0.5) 70%, transparent),
+    radial-gradient(circle 15px at 58% 60%, oklch(0.9 0.075 352 / 0.42) 70%, transparent),
+    radial-gradient(circle 8px at 68% 34%, oklch(0.89 0.08 8 / 0.46) 70%, transparent),
+    radial-gradient(circle 12px at 28% 72%, oklch(0.9 0.075 356 / 0.42) 70%, transparent),
+    radial-gradient(circle 70px at 72% 22%, var(--drift-1) 60%, transparent),
+    radial-gradient(circle 100px at 22% 56%, var(--drift-2) 62%, transparent),
+    radial-gradient(circle 56px at 66% 78%, var(--drift-3) 58%, transparent);
+}
+/* Moonstone: the sheen lives in the cards too, a breath of blue at one corner and lilac at the other. */
+:root[data-theme="moonstone"] .card { background-image: linear-gradient(112deg, oklch(0.95 0.035 232 / 0.55), transparent 34%, transparent 66%, oklch(0.95 0.035 318 / 0.5)); }
+/* Black Gold: satin cards with a gilded top edge, gold rims on the lists, gold where a heading or a date speaks. */
+:root[data-theme="gilt"] .card { background-image: linear-gradient(180deg, oklch(1 0 0 / 0.05), transparent 70%); }
+:root[data-theme="gilt"] .tile { border-color: oklch(0.88 0.11 90 / 0.5); }
+:root[data-theme="gilt"] #home .dock-btn.primary { background: linear-gradient(150deg, oklch(0.93 0.09 96), oklch(0.82 0.125 86) 48%, oklch(0.7 0.12 74)); color: oklch(0.2 0.04 80); box-shadow: inset 0 1px 0 oklch(1 0 0 / 0.5), 0 8px 20px -8px oklch(0.8 0.12 85 / 0.6); }
+:root[data-theme="gilt"] :where(.sheet) h3 { color: var(--accent); }
+:root[data-theme="gilt"][data-cards="list"] .due-chip[data-when="today"], :root[data-theme="gilt"] .when-chip { background: oklch(0.86 0.115 88 / 0.1); }      /* a gold wash on black would be brown */
+:root[data-theme="gilt"] .trophy.earned { background: var(--well); }
+:root[data-theme="gilt"] #home::before { display: none; }       /* nothing drifts in a black room; the one light is still */
 /* Text size (Settings). Everything is sized in rem, so the whole app scales together. */
 :root[data-size="s"] { font-size: 93.75%; }
 :root[data-size="l"] { font-size: 112.5%; }
@@ -928,7 +1051,7 @@ dialog.stage::backdrop { background: var(--bg); }
 #banner small, .preview-strip small { display: block; font-size: 0.875rem; color: var(--muted); }
 @keyframes banner-in { from { opacity: 0; transform: translate(-50%, -24px) scale(0.9); } }
 .preview-strip { margin: 12px 0 2px; background: var(--well); border-style: dashed; animation: steps-in 0.3s var(--ease-out); }
-:root[data-theme="light"] :is(#banner, .preview-strip) svg, :root[data-theme="sunset"] :is(#banner, .preview-strip) svg { color: oklch(0.55 0.15 70); }
+:root:is([data-theme="light"], [data-theme="sunset"], [data-theme="blossom"], [data-theme="moonstone"]) :is(#banner, .preview-strip) svg { color: oklch(0.55 0.15 70); }
 
 /* ---------- pick one, move, recently deleted, trophies ---------- */
 .pick-task { font: 700 1.75rem/1.2 var(--font-display); letter-spacing: -0.025em; overflow-wrap: anywhere; text-wrap: balance; padding: 14px 0 10px; }
@@ -944,6 +1067,7 @@ dialog.stage::backdrop { background: var(--bg); }
 .tally { display: flex; align-items: baseline; gap: 10px; margin: 4px 0 4px; }
 .tally b { font: 800 3.25rem/1 var(--font-display); letter-spacing: -0.04em; color: oklch(0.86 0.14 85); font-variant-numeric: tabular-nums; }
 :root[data-theme="light"] .tally b, :root[data-theme="sunset"] .tally b { color: oklch(0.5 0.14 70); }
+:root:is([data-theme="blossom"], [data-theme="moonstone"]) .tally b { color: oklch(0.45 0.13 70); }      /* deep enough to read through frosted pearl */
 .tally span { font-weight: 700; color: var(--muted); }
 .trophy-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
 .trophy { position: relative; display: grid; justify-items: center; gap: 4px; padding: 16px 8px 6px; border-radius: 20px; text-align: center; background: var(--well); border: 1px solid var(--edge); }
@@ -999,11 +1123,17 @@ dialog.stage::backdrop { background: var(--bg); }
 .chip-noir { background: radial-gradient(120% 90% at 10% 0%, #2c2820, #0e0d0c 70%); --chip-row: #282623; --chip-tile: #d9b45a; }
 .chip-neon { background: #060609; --chip-row: #17161f; --chip-tile: #ff2bd6; box-shadow: inset 0 0 0 1.5px #27f5ff; }
 .chip-aurora { background: radial-gradient(90% 80% at 0% 0%, #1a7f68, transparent 60%), radial-gradient(90% 80% at 100% 10%, #5b34a0, transparent 60%), #111a2e; --chip-row: #28324d; --chip-tile: #49d6b0; }
+.chip-deepsea { background: radial-gradient(110% 80% at 50% 120%, #1f8f96, transparent 62%), radial-gradient(90% 80% at 0% 0%, #1c3f9a, transparent 60%), #060b1c; --chip-row: #172447; --chip-tile: #4fe0d8; }
+.chip-blossom { background: radial-gradient(circle 22px at 88% 12%, #f6b8cd, transparent), radial-gradient(circle 16px at 8% 88%, #f8c9d6, transparent), #fdf6f1; --chip-row: #ffffff; --chip-tile: #d6457e; }
+.chip-moonstone { background: radial-gradient(100% 90% at 0% 0%, #bcd3f6, transparent 62%), radial-gradient(90% 80% at 100% 100%, #dccbf3, transparent 60%), #ececf3; --chip-row: #ffffff; --chip-tile: #6f7fd8; }
+.chip-gilt { background: #000; --chip-row: #1b1a18; --chip-tile: #e2bd62; box-shadow: inset 0 0 0 1px #b9954a; }
 .chip-sunset { background: linear-gradient(170deg, #ffe9c4, #ffc9b5 50%, #eaa6c6); --chip-row: #fffaf5; --chip-tile: #c2410c; }
 .chip-light { background: radial-gradient(120% 90% at 10% 0%, #e3d9fb, #f5f3fa 70%); --chip-row: #ffffff; --chip-tile: #6d3fd1; }
 .chip-auto { background: linear-gradient(115deg, #1a1722 0 50%, #f5f3fa 50% 100%); --chip-row: #8d88a0; --chip-tile: #8a5ae0; }
 .segmented.four { grid-template-columns: repeat(4, 1fr); }
 .segmented.four span { font-size: 0.8125rem; padding: 0 2px; }
+.segmented.wrap { display: flex; flex-wrap: wrap; }      /* five sound packs: three, then two sharing the row */
+.segmented.wrap label { flex: 1 1 30%; }
 
 @keyframes sheet-in { from { opacity: 0; transform: translateY(-14px) scale(0.97); } }
 

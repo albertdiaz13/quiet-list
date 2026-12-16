@@ -1,7 +1,7 @@
 import { COLORS, STORAGE_KEY, TRASH_DAYS, STEP_MAX, applyOp, validate, sample, trashOf, clearedOf, stepsOf, proposalsOf, proposalFits, okIcon, dueOf, daysOf, localDay, streakOf, parseWhen, nextDue } from './model.js';
 import { createLocalStore, safeStorage } from './store.js';
 import { createAccountSync, api } from './sync.js';
-import { createSound } from './sound.js';
+import { createSound, SOUND_PACKS } from './sound.js';
 
 const $ = id => document.getElementById(id);
 const ICONS = ['✨', '🏠', '🛒', '💼', '🎁', '📚', '🎯', '💡', '🌱', '🏃', '🍳', '✈️', '🎨', '🎵', '💰', '🧹', '🐾', '❤️', '🎉', '🧠', '📌', '🔧', '🌙', '☀️'];
@@ -44,10 +44,10 @@ const resumed = sync.resume();
 if (resumed) { account = { username: resumed }; state = sync.current(); }
 let prefs = {};
 try { prefs = JSON.parse(storage.getItem(UI_KEY)) || {}; } catch { prefs = {}; }
-// Per-device preferences: sound is on unless switched off; dark is the default look.
-const sound = createSound({ enabled: prefs.sound !== false });
+// Per-device preferences: sound is on unless switched off, in the chosen pack; dark is the default look.
+const sound = createSound({ enabled: prefs.sound !== false, pack: prefs.sounds });
 const phoneIsLight = matchMedia('(prefers-color-scheme: light)');
-const THEMES = [['jewel', 'Jewel'], ['noir', 'Velvet Noir'], ['neon', 'Neon Arcade'], ['aurora', 'Aurora'], ['sunset', 'Sunset Lacquer'], ['light', 'Light'], ['auto', 'Match phone']];
+const THEMES = [['jewel', 'Jewel'], ['noir', 'Velvet Noir'], ['neon', 'Neon Arcade'], ['aurora', 'Aurora'], ['deepsea', 'Deep Sea'], ['blossom', 'Blossom'], ['moonstone', 'Moonstone'], ['gilt', 'Black Gold'], ['sunset', 'Sunset Lacquer'], ['light', 'Light'], ['auto', 'Match phone']];
 const SIZES = ['s', 'm', 'l', 'xl'];
 const CARD_STYLES = [['list', 'List colour'], ['candy', 'Candy'], ['ocean', 'Ocean glass'], ['sunset', 'Sunset'], ['mint', 'Mint'], ['neon', 'Midnight neon'], ['paper', 'Paper']];
 const cardChoice = () => (CARD_STYLES.some(([id]) => id === prefs.cards) ? prefs.cards : 'list');
@@ -2113,6 +2113,7 @@ const settingsStatus = message => { $('settings-status').textContent = message; 
 $('open-settings').addEventListener('click', () => {
   $('settings-confirm').hidden = true;
   $('sound-toggle').setAttribute('aria-checked', String(sound.enabled));
+  $('sounds-' + sound.pack).checked = true;
   $('theme-' + themeChoice()).checked = true;
   $('cards-' + cardChoice()).checked = true;
   $('size-' + (SIZES.includes(prefs.size) ? prefs.size : 'm')).checked = true;
@@ -2137,6 +2138,19 @@ $('sound-toggle').addEventListener('click', () => {
   $('sound-toggle').setAttribute('aria-checked', String(next));
   settingsStatus(next ? 'Sound effects are on.' : 'Sound effects are off.');
   if (next) sound.play('done');                 // a taste of what was just switched on
+});
+// Sound packs: the one place the list is built, so a pack can later be shown as locked here.
+$('sounds-choice').replaceChildren(...SOUND_PACKS.map(([id, name]) => {
+  const label = el('label');
+  const radio = el('input'); radio.type = 'radio'; radio.name = 'sounds'; radio.value = id; radio.id = 'sounds-' + id;
+  label.append(radio, el('span', '', name));
+  return label;
+}));
+$('sounds-choice').addEventListener('change', event => {
+  prefs.sounds = sound.setPack(event.target.value);
+  savePrefs();
+  sound.demo(prefs.sounds);                     // each pack introduces itself
+  settingsStatus(`Sounds: ${SOUND_PACKS.find(([id]) => id === prefs.sounds)[1]}.`);
 });
 $('theme-choice').replaceChildren(...THEMES.map(([id, name]) => {
   const label = el('label');
@@ -2174,6 +2188,7 @@ $('theme-choice').addEventListener('change', event => {
   savePrefs();
   applyTheme();
   paintBrowserChrome();
+  sound.play('theme');
 });
 // A backup holds your own lists: not a list someone shares with you, not sharing markers, not pending suggestions.
 function backupDoc() {

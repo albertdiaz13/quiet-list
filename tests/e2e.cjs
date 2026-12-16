@@ -4212,6 +4212,23 @@ const smallLargeText = watched(async page => {
   await layoutChecks(page);
 });
 
+// 16. The same sweep came to less elsewhere (an account's copy counted it once for two phones; here, another tab saves the
+//     copy from before it): what "Use it now" put to use from it goes back, since the total no longer reaches it.
+const countedForLess = watched(async page => {
+  const before = await page.evaluate(() => localStorage.getItem('quiet-list-v1'));
+  await page.tap('#open .row:nth-child(1) .check'); await page.waitForTimeout(900);
+  await page.tap('#clear-done'); await page.waitForTimeout(900);
+  await page.tap('#sweep-card'); await page.waitForTimeout(600);
+  await page.tap('#unlock-use'); await page.waitForTimeout(500);
+  assert.deepEqual([await page.getAttribute('html', 'data-theme'), await tallies(page)], ['deepsea', [232, 4]]);
+  const other = await page.context().newPage();
+  await other.goto(page.url()); await other.waitForSelector('#app[data-view]');
+  await other.evaluate(doc => localStorage.setItem('quiet-list-v1', doc), before);
+  await other.close(); await page.waitForTimeout(400);
+  assert.deepEqual([await page.getAttribute('html', 'data-theme'), (await uiPrefs(page)).theme, await page.textContent('#count')], ['jewel', 'jewel', '1 open · 5 done'],
+    'the look goes back with the count, and the list is as the other tab left it');
+});
+
 // 15. While a card is up it holds the room: what is behind it is out of reach (Tab stays on the card and the toast), Back
 //     closes it (the clean-sweep card moves on to the unlock card, the unlock card is Later) instead of leaving the screen
 //     under it, focus comes back, and on a wide screen nothing of the list peeks out beside it.
@@ -4349,6 +4366,7 @@ const cardHoldsTheRoom = watched(async page => {
   await run('Rewards: sweeps in a row from the Lists screen; a reward reached by the first still gets its card, once', { ...devices['iPhone 13'], fixture: rewardData({ open: 1, done: 5, stats: { swept: 226 } }) }, sweepsInARow);
   await run('Rewards: a card holds the room; Tab stays on it, Back closes it, focus comes back (phone)', { ...devices['iPhone 13'], fixture: rewardData({ open: 1, done: 5, stats: { swept: 226, sweeps: 3 } }) }, cardHoldsTheRoom);
   await run('Rewards on a 320px phone at the largest text size: pill, cards, rings, path, note and locks fit', { ...devices['iPhone SE'], viewport: { width: 320, height: 568 }, fixture: rewardData({ open: 2, done: 36 }) }, smallLargeText);
+  await run('Rewards: a sweep that comes to less elsewhere takes back what was put to use from it', { ...devices['iPhone 13'], fixture: rewardData({ open: 1, done: 5, stats: { swept: 226, sweeps: 3 } }) }, countedForLess);
   await run('Rewards: a card holds the room (desktop)', { ...desktop, fixture: rewardData({ open: 1, done: 5, stats: { swept: 226, sweeps: 3 } }) }, cardHoldsTheRoom);
   if (!process.env.ONLY || /account|sync/i.test(process.env.ONLY)) await accountFlows();
   running.server.close(); previewServer.close();

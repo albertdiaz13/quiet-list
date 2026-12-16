@@ -3369,9 +3369,9 @@ function takeBackRewards() {
   recheckRewards();
   usedNow.clear();
 }
-// The total went down: after Undo, or when the account's copy counted a sweep for less than this device did (another
-// device changed the list meanwhile, or swept it first). What "Use it now" put to use since the last sweep, and news not
-// yet shown, keep only what the total still reaches.
+// The total went down: after Undo, when the account's copy counted a sweep for less than this device did (another
+// device changed the list meanwhile, or swept it first), or when another tab saved an older copy. What "Use it now" put
+// to use since the last sweep, and news not yet shown, keep only what the total still reaches.
 function recheckRewards() {
   const total = sweptOf(state);
   for (const [kind, was] of usedNow) if (!isUnlocked(kind, choiceOf(kind), total, prefs.kept)) { useReward(kind, was); usedNow.delete(kind); }
@@ -4550,6 +4550,7 @@ store.watch(incoming => {
   if (account || editingId) return;            // local mode only; do not pull the rug from under an open edit
   state = incoming;
   if (!state.lists.some(l => l.id === activeId)) activeId = state.lists[0].id;
+  recheckRewards();
   render({ flip: false });
 });
 addEventListener('hashchange', route);

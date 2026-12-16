@@ -17,12 +17,18 @@
     if (look.surface) root.dataset.surface = look.surface;
     if (look.glass != null) root.style.setProperty('--glass', String(look.glass));
     if (look.tint && look.tint.length === 4) ['--cl', '--cc', '--h', '--h2'].forEach(function (name, i) { root.style.setProperty(name, String(look.tint[i])); });
-    // the room's colour as it was: on the page before the stylesheet has arrived, and on the phone's status bar
-    if (!look.auto && /^#[0-9a-f]{6}$/.test(look.room || '')) {
-      root.style.backgroundColor = look.room;
+    // the room's colour as it was: on the page before the stylesheet has arrived, and on the phone's status bar.
+    // One is kept for each look, so Match phone on a phone that has turned light since opens light; with none
+    // saved yet for the look it opens in, the page is at least light or dark to match it. (A look saved before
+    // there was one for each has a single colour, which belongs to its theme only when that theme is fixed.)
+    var rooms = look.rooms && typeof look.rooms === 'object' ? look.rooms : null;
+    var room = rooms ? rooms[theme] : look.auto ? null : look.room;
+    if (/^#[0-9a-f]{6}$/.test(room || '')) {
+      root.style.backgroundColor = room;
       var bar = document.querySelector('meta[name="theme-color"]');
-      if (bar) bar.content = look.room;
+      if (bar) bar.content = room;
     }
+    if (look.auto) root.style.colorScheme = theme === 'light' ? 'light' : 'dark';
   }
   root.setAttribute('data-boot', '');
   setTimeout(function () { root.removeAttribute('data-boot'); }, 5000);      // whatever goes wrong, the app is never left hidden
@@ -151,7 +157,6 @@
   --spring-pop: linear(0, 0.029 2.3%, 0.128 5%, 0.268 7.8%, 0.683 15%, 0.794 17.3%, 0.89 19.5%, 0.969 21.8%, 1.03 24%, 1.075 26.3%, 1.104 28.5%, 1.125 32%, 1.121 36%, 1.018 52%, 0.988 61.3%, 1);
 } }
 @property --lit { syntax: "<number>"; inherits: true; initial-value: 0; }
-@property --dim { syntax: "<number>"; inherits: false; initial-value: 1; }      /* a sheet's dimming under a drag: read by its backdrop only, so the sheet's own contents are not restyled each frame */
 @property --far { syntax: "<number>"; inherits: false; initial-value: 0; }      /* not inherited: see .pane */
 
 /* ----- more themes. Each keeps a hue per list; only the room, surfaces and finish change. ----- */
@@ -506,8 +511,6 @@ kbd { font: 600 0.8em var(--font-body); padding: 1px 6px; border-radius: 6px; ba
   transform: translateX(-120%); animation: shimmer 6s var(--ease) 1.5s 2;       /* twice as the screen arrives, then still */
 }
 @keyframes shimmer { 0%, 78% { transform: translateX(-120%); } 100% { transform: translateX(120%); } }
-.dock-btn.primary.relit::before { animation-name: shimmer-again; }      /* lit again as its screen arrives (script toggles the class) */
-@keyframes shimmer-again { 0%, 78% { transform: translateX(-120%); } 100% { transform: translateX(120%); } }
 @media (hover: hover) and (pointer: fine) { .dock-btn.primary:hover { background: var(--jewel); filter: brightness(1.08); } }
 .dock-btn[data-on]::after { content: ""; position: absolute; top: 7px; right: 7px; width: 9px; height: 9px; border-radius: 50%; background: var(--accent); box-shadow: 0 0 0 2px var(--room); animation: beat 1.6s ease-in-out 3; }
 @keyframes beat { 50% { transform: scale(1.3); } }
@@ -521,7 +524,6 @@ kbd { font: 600 0.8em var(--font-body); padding: 1px 6px; border-radius: 6px; ba
   font-size: 0.8125rem; font-weight: 700; font-variant-numeric: tabular-nums; color: var(--ink);
   background: oklch(var(--ink-lc) var(--h) / 0.08); border: 1px solid oklch(var(--ink-lc) var(--h) / 0.1);
 }
-.pulse-chip.fresh { animation: chip-in var(--t-pop) var(--spring-pop) both; }      /* one that has just been earned (script): never on a redraw */
 @keyframes chip-in { from { opacity: 0; transform: translateY(-6px) scale(0.9); } 40% { opacity: 1; } }
 .pulse-chip svg { width: 17px; height: 17px; }
 .pulse-chip.done svg { color: var(--accent); }
@@ -720,7 +722,6 @@ kbd { font: 600 0.8em var(--font-body); padding: 1px 6px; border-radius: 6px; ba
 }
 .check input:checked { background: var(--jewel); border-color: transparent; }
 .check input:checked::after { clip-path: inset(0 0 0 0); }
-.check input:not(:checked)::after { transition-duration: 0s; }       /* un-ticking simply clears */
 @media (hover: hover) and (pointer: fine) { .check input:hover { border-color: var(--accent); box-shadow: 0 0 0 4px oklch(var(--accent-lc) var(--accent-h, var(--h)) / 0.16); } }
 .row.completing .check input { animation: pop var(--t-move) var(--ease-out); }
 @keyframes pop { from { transform: scale(0.86); } 45% { transform: scale(1.18); } }
@@ -742,10 +743,6 @@ kbd { font: 600 0.8em var(--font-body); padding: 1px 6px; border-radius: 6px; ba
 .row .handle { height: 58px; width: 44px; }
 /* a new task drops into place */
 .row.entering { animation: arrive var(--t-move) var(--ease-out); }
-/* a draft opened in place (tap below, Insert, spread) grows out of its own top edge, opaque almost at once, so
-   nothing behind it can be read through it */
-.row.draft.entering { position: relative; z-index: 2; animation: draft-in 200ms var(--ease-out); transform-origin: 50% 0; }
-@keyframes draft-in { from { opacity: 0.85; transform: scale(0.96); } 30% { opacity: 1; } }
 /* spread-to-insert: the rows part and a slot appears */
 .spreading > li { transition: transform 0.12s linear; }
 .spread-slot {
@@ -763,7 +760,8 @@ kbd { font: 600 0.8em var(--font-body); padding: 1px 6px; border-radius: 6px; ba
 @keyframes arrive { from { opacity: 0; transform: translateY(-22px) scale(0.92); } 70% { opacity: 1; } }
 .dragging { z-index: 5; }
 /* carried: ringed in the accent (fading in and out with it); the lift's deep shadow is a layer of its own that fades */
-.dragging > .card, .dragging > .tile { box-shadow: var(--shadow), 0 0 0 1.5px var(--accent); transition: box-shadow var(--t-quick) var(--ease-out); }
+.dragging > .card, .dragging > .tile { box-shadow: var(--shadow), 0 0 0 1.5px var(--accent); }
+.dragging > .tile { transition: box-shadow var(--t-quick) var(--ease-out); }        /* (a task card's: see .row > .card) */
 .sorting > :not(.dragging) { transition: transform var(--t-move) var(--ease); }
 .is-dragging, .is-dragging * { cursor: grabbing !important; }
 
@@ -888,8 +886,6 @@ dialog.sheet.dragging { transition: none; }
 dialog.sheet::backdrop { background: var(--scrim); --dim: inherit; opacity: var(--dim, 1); animation: scrim-in var(--t-move) var(--ease-out); }
 @keyframes scrim-in { from { opacity: 0; } }
 @keyframes fade-in { from { opacity: 0; } }
-/* A sheet that has closed and is on its way out: already out of the way of every touch and of the keyboard. */
-dialog.sheet.leaving { z-index: 60; pointer-events: none; }
 .sheet-scrim { position: fixed; inset: 0; z-index: 59; pointer-events: none; background: var(--scrim); }
 .sheet-frame { flex: 1; min-width: 0; min-height: 0; display: flex; flex-direction: column; position: relative; }
 .sheet-grab { flex: none; height: 24px; display: grid; place-items: center; touch-action: none; cursor: grab; }
@@ -1119,7 +1115,9 @@ dialog.stage::backdrop { background: var(--bg); animation: scrim-in var(--t-quic
   box-shadow: inset 0 1px 0 oklch(1 0 0 / 0.35), 0 12px 22px -10px oklch(0 0 0 / 0.55);
   transform: rotate(6deg);
 }
-#combo.leave { transition: opacity var(--t-quick), transform var(--t-quick) var(--ease-out); opacity: 0; transform: rotate(6deg) translateY(-12px) scale(0.9); }
+#combo.bump { animation: combo 0.34s var(--spring); }
+#combo.leave { transition: opacity 0.4s, transform 0.4s; opacity: 0; transform: rotate(6deg) translateY(-12px) scale(0.9); }
+@keyframes combo { from { transform: rotate(-8deg) scale(0.5); } 60% { transform: rotate(10deg) scale(1.25); } }
 #finale { position: absolute; inset: 0; z-index: 30; width: 100%; height: 100%; pointer-events: none; }
 #banner, .preview-strip {
   display: flex; align-items: center; gap: 12px; padding: 12px 18px 12px 14px; border-radius: 22px;
@@ -1131,7 +1129,7 @@ dialog.stage::backdrop { background: var(--bg); animation: scrim-in var(--t-quic
   position: absolute; z-index: 31; left: 50%; top: calc(18px + var(--sat)); transform: translateX(-50%); width: max-content; max-width: calc(100% - 28px); pointer-events: none;
   background: oklch(var(--surface-hi-lc) var(--room-hue, var(--h)) / max(var(--ca), 0.9));
   -webkit-backdrop-filter: var(--frost); backdrop-filter: var(--frost);
-  box-shadow: var(--lift);
+  box-shadow: var(--lift); animation: banner-in 0.42s var(--ease-out);
 }
 /* the trophy is a small gold medal, the same in every theme, so it is never a brown glyph on a pale panel */
 #banner svg, .preview-strip svg {
@@ -1141,6 +1139,7 @@ dialog.stage::backdrop { background: var(--bg); animation: scrim-in var(--t-quic
 }
 #banner b, .preview-strip b { display: block; font: 700 1.125rem/1.2 var(--font-display); }
 #banner small, .preview-strip small { display: block; font-size: 0.875rem; color: var(--muted); }
+@keyframes banner-in { from { opacity: 0; transform: translate(-50%, -24px) scale(0.9); } }
 .preview-strip { margin: 12px 0 2px; background: var(--well); border-style: dashed; animation: steps-in 0.3s var(--ease-out); }
 
 /* ---------- pick one, move, recently deleted, trophies ---------- */
@@ -1305,12 +1304,6 @@ dialog.stage::backdrop { background: var(--bg); animation: scrim-in var(--t-quic
 .card-chip { display: flex; align-items: center; gap: 8px; height: 46px; padding: 0 10px; border-radius: 12px; border: 1px solid var(--card-rim, var(--edge)); background: var(--card-bg, var(--card)); box-shadow: var(--card-glow, none); }
 .card-chip i { width: 16px; height: 16px; border-radius: 50%; border: 2px solid var(--accent); flex: none; }
 .card-chip b { flex: 1; height: 7px; border-radius: 4px; background: var(--ink); opacity: 0.8; }
-/* a run of quick ticks: a wave of light travels down the rest of the list (script: comboWave fades each one in turn) */
-.card > .sheen {
-  position: absolute; inset: -1px; border-radius: inherit; pointer-events: none; opacity: 0;
-  background: linear-gradient(100deg, transparent 8%, oklch(var(--accent-lc) var(--accent-h, var(--h)) / 0.3) 46%, oklch(var(--accent-lc) var(--accent-h, var(--h)) / 0.12) 60%, transparent 92%);
-  box-shadow: inset 0 0 0 1.5px oklch(var(--accent-lc) var(--accent-h, var(--h)) / 0.7);
-}
 
 /* ---------- due dates ---------- */
 .chips { grid-column: 2 / -1; display: flex; flex-wrap: wrap; align-items: center; gap: 2px 6px; margin: -12px 0 4px -8px; }
@@ -1357,10 +1350,9 @@ dialog.stage::backdrop { background: var(--bg); animation: scrim-in var(--t-quic
   --ink: var(--on-tile); --muted: var(--on-tile);
   color: var(--on-tile);
   background: radial-gradient(120% 160% at 0% 0%, oklch(1 0 0 / 0.16), transparent 55%), linear-gradient(150deg, var(--tile), var(--tile2));
-  border-radius: 0 0 26px 26px;
+  position: relative; border-radius: 0 0 26px 26px; padding-bottom: 14px; margin-bottom: 4px;
   box-shadow: inset 0 -1px 0 oklch(1 0 0 / 0.12), 0 16px 34px -20px oklch(var(--tint-l) var(--tint-c) var(--h) / 0.9);
 }
-#list > .bar, .pane.ghost > .bar { position: relative; padding-bottom: 14px; margin-bottom: 4px; }
 #list > .bar .dock-btn.primary, .pane.ghost > .bar .dock-btn.primary { background: var(--on-tile); color: var(--tile); box-shadow: 0 8px 18px -10px oklch(0 0 0 / 0.5); }
 #list > .bar .dock-btn.primary::before, .pane.ghost > .bar .dock-btn.primary::before { opacity: 0.5; }
 @media (hover: hover) and (pointer: fine) { #list > .bar .dock-btn:hover { background: color-mix(in oklch, var(--on-tile) 14%, transparent); } #list > .bar .dock-btn.primary:hover { background: var(--on-tile); } }
@@ -1552,15 +1544,25 @@ dialog.stage::backdrop { background: var(--bg); animation: scrim-in var(--t-quic
 .pane > .morph-plate { z-index: 2; }                                  /* over the rows, which rise in or fade out beneath it, */
 .pane.morphing > .bar { z-index: 3; }                                 /* and under the header's own words and buttons */
 .pane > .morph-room { inset: 0; background: var(--room); }
-.pane > .morph-plate { left: 0; top: 0; transform-origin: 0 0; will-change: transform; overflow: hidden; }
+.pane > .morph-plate { left: 0; top: 0; padding: 0; margin: 0; transform-origin: 0 0; will-change: transform; overflow: hidden; }      /* (the header's paint, not its spacing) */
 /* the tile's own paint over the plate at the tile's end of the move: where a theme paints the two differently
    (Black Gold), the colour is carried across rather than cut */
 .morph-plate > i {
   position: absolute; inset: 0;
   background: radial-gradient(120% 140% at 0% 0%, oklch(1 0 0 / 0.16), transparent 55%), linear-gradient(150deg, var(--tile), var(--tile2));
 }
-.tile-row.is-source { visibility: hidden; }
+/* the tile being left or landed on is unpainted, never hidden: it can still be tapped (which turns the move round)
+   and it keeps the focus Back gives it */
+.tile-row.is-source { opacity: 0; }
+/* the tile's ring, count and grip ride with the plate's corner (script: morphFace); the plate is their paint */
+.pane > .morph-face { position: absolute; z-index: 3; pointer-events: none; }
+.morph-face > .tile { height: 100%; background: none !important; border-color: transparent !important; box-shadow: none !important; }
+.morph-face > .tile::before, .morph-face > .tile::after, .morph-face .tile-name { visibility: hidden; }
 #title { transform-origin: 0 0; }
+/* the title's dot belongs to the header, not the tile: it is not carried across, and comes up once the header lands */
+.title::before { transition: opacity var(--t-quick) var(--ease-out); }
+.pane.morphing .title::before { opacity: 0; }
+.pane.morphing:not(.folding) .title::before { transition-duration: 0s; }
 
 /* Launch (boot.js sets data-boot before the first paint; app.js lifts it when the first screen is drawn).
    Until then only the room's colour shows: never a half-built header, never another theme. If the start
@@ -1571,6 +1573,16 @@ dialog.stage::backdrop { background: var(--bg); animation: scrim-in var(--t-quic
 #boot .mark { width: 56px; height: 56px; }
 [data-boot] #boot { animation: boot-in 0.3s 0.4s both; }
 @keyframes boot-in { to { opacity: 0.9; } }
+
+/* A task card's transitions are one list with a slot for each, so that one state never drops another's: the spring
+   home after a swipe (script: settle), the lift's ring, the hover light and the press (below). Only the spring home
+   moves transform: under a finger or a mouse, the card follows it with no lag at all. */
+.row > .card {
+  --tr-move: transform 0s; --tr-lift: box-shadow 0s; --tr-light: filter 0s; --tr-press: scale 0s;
+  transition: var(--tr-move), var(--tr-lift), var(--tr-light), var(--tr-press);
+}
+.row > .card.spring { --tr-move: transform var(--t-snap) var(--ease-drawer); }      /* (as .spring) */
+.row.dragging > .card { --tr-lift: box-shadow var(--t-quick) var(--ease-out); }
 
 /* Pressed. Script marks whatever a finger lands on with data-pressed in the same frame (touch does not reliably
    give :active at touch-down); :active covers the mouse and the keyboard. Down in --t-press, back up with
@@ -1593,58 +1605,77 @@ dialog.stage::backdrop { background: var(--bg); animation: scrim-in var(--t-quic
   .handle svg { transition: transform var(--t-quick) var(--spring-snap), opacity var(--t-quick); }
   .handle:is(:active, [data-pressed]) svg { transform: scale(1.2); opacity: 1; transition-duration: var(--t-press); }
   /* the row's own body: a moment later than the rest, so a scroll that begins on a row never flashes. It uses
-     `scale`, not transform, which belongs to the swipe. This is also the first beat of the hold that lifts a row. */
-  .row > .card { transition: scale var(--t-quick) var(--spring-snap); }
-  .row > .card:has(> .text:is(:active, [data-pressed])) { scale: var(--press-l); transition: scale var(--t-press) var(--ease-out) 70ms; }
+     `scale`, not transform, which belongs to the swipe, and a card being swiped is no longer pressed. This is also
+     the first beat of the hold that lifts a row. */
+  .row > .card { --tr-press: scale var(--t-quick) var(--spring-snap); }
+  .row:not([data-swipe]) > .card:has(> .text:is(:active, [data-pressed])) { scale: var(--press-l); --tr-press: scale var(--t-press) var(--ease-out) 70ms; }
   /* switches: the thumb leans the way it is about to go */
   .switch::after { transform-origin: 0 50%; }
   .switch[aria-checked="true"]::after { transform-origin: 100% 50%; }
   .switch:is(:active, [data-pressed])::after { transform: scaleX(1.15); }
   .switch[aria-checked="true"]:is(:active, [data-pressed])::after { transform: translateX(24px) scaleX(1.15); }
 }
-/* Hover: only where a pointer can really hover, colour and light only, never a move. */
+/* Hover: only where a pointer can really hover, colour and light only, never a move. (Each list below is the
+   element's own, plus the light: nothing that a drag or a swipe moves is ever given a transition here.) */
 @media (hover: hover) and (pointer: fine) {
-  .tile, .today-tile, #list .row:not([data-done]) > .card, .result, .agenda-item, .theme-card, .pack-card { transition-property: transform, scale, filter, --lit, border-color, background-color; }
+  .row > .card { --tr-light: filter var(--t-press); }
+  .tile { transition: transform var(--t-quick) var(--spring-snap), --lit 0.5s ease-out, filter var(--t-press); }
+  .today-tile { transition: transform var(--t-quick) var(--spring-snap), filter var(--t-press); }
   .tile:hover, .today-tile:hover { filter: brightness(1.06); }
   #list .row:not([data-done], .draft) > .card:not(.editing):hover, .result:hover, .agenda-item:hover, label:hover > :is(.theme-card, .pack-card) { filter: brightness(1.07); }
 }
 
-/* The toast, banners and the release hint come and go by transition (script: showSoft, hideSoft), so each has
-   an exit, either can be turned round part-way, and a second toast never blinks the first one out.
-   data-off is the away state; arriving starts from the same place. The toast rises from below and leaves that
-   way; the two at the top come down and go back up. Leaving takes about two thirds of arriving. */
-#toast, #banner:not(.trophy), #release-hint { transition: opacity var(--t-quick) linear, transform var(--t-move) var(--ease-out); }
+/* The toast and the release hint come and go by transition (script: showSoft, hideSoft), so each has an exit,
+   either can be turned round part-way, and a second toast never blinks the first one out. data-off is the
+   away state; arriving starts from the same place. The toast rises from below and leaves that way; the hint
+   at the top comes down and goes back up. Leaving takes about two thirds of arriving. (The trophy banner is
+   the rewards' own, and keeps its own entrance.) */
+#toast, #release-hint { transition: opacity var(--t-quick) linear, transform var(--t-move) var(--ease-out); }
 #toast[data-off] { opacity: 0; transform: translate(-50%, 12px) scale(0.96); pointer-events: none; transition-duration: var(--t-quick); }
 #toast[data-off="quick"] { transition-duration: var(--t-press); }             /* Undo was pressed: it is out of the way at once */
-#banner[data-off], #release-hint[data-off] { opacity: 0; transform: translate(-50%, -12px) scale(0.96); transition-duration: var(--t-quick); }
-#release-hint[data-off] { transition-duration: var(--t-press); }
+#release-hint[data-off] { opacity: 0; transform: translate(-50%, -12px) scale(0.96); transition-duration: var(--t-press); }
 @starting-style {
   #toast { opacity: 0; transform: translate(-50%, 12px) scale(0.96); }
-  #banner:not(.trophy), #release-hint { opacity: 0; transform: translate(-50%, -12px) scale(0.96); }
+  #release-hint { opacity: 0; transform: translate(-50%, -12px) scale(0.96); }
 }
 #toast-undo { transition: transform var(--t-quick) var(--spring-snap), background-color var(--t-quick); }
-/* The sync dot beside the app's name (script: syncDot). The words in the sync line stay the full answer. */
-.sync-dot { width: 6px; height: 6px; margin-left: -4px; border-radius: 50%; align-self: center; flex: none; background: var(--muted); opacity: 0; transform: scale(0.6); transition: opacity var(--t-quick), transform var(--t-quick) var(--ease-out), background-color var(--t-quick); }
+/* The sync dot beside the app's name (script: syncDot). The words in the sync line stay the full answer. It hangs
+   off the name rather than taking a place in the row, so the header's buttons fit as they did on the narrowest phone. */
+.brand > span { position: relative; }
+.sync-dot { position: absolute; left: 100%; top: 50%; width: 6px; height: 6px; margin: -3px 0 0 6px; border-radius: 50%; pointer-events: none; background: var(--muted); opacity: 0; transform: scale(0.6); transition: opacity var(--t-quick), transform var(--t-quick) var(--ease-out), background-color var(--t-quick); }
 .sync-dot[data-state] { opacity: 1; transform: none; }
 .sync-dot[data-state="waiting"] { background: var(--accent); animation: sync-wait 1.2s ease-in-out infinite alternate; }
 .sync-dot[data-state="offline"] { background: oklch(0.8 0.15 75); }
 .sync-dot[data-state="back"] { background: var(--accent); animation: sync-back var(--t-pop) var(--spring-pop); }
 @keyframes sync-wait { from { opacity: 0.4; } }
 @keyframes sync-back { from { transform: scale(0.4); } }
-/* A segmented control has one thumb, which slides to the chosen option (a finger moved it: the snap spring). */
-.segmented { position: relative; --n: 3; }
+/* A segmented control has one thumb, which slides to the chosen option (a finger moved it: the snap spring).
+   The thumb is one cell wide, so every cell is the same size. Where the longest option cannot fit its share
+   (a narrow phone, large text), the four text sizes fold into two rows and the three ways to split stack;
+   the thumb then moves across and down. The widths below are what the longest option needs, in rem. */
+fieldset:has(> .segmented) { container-type: inline-size; }
+.segmented { position: relative; --n: 3; --cols: var(--n); --rows: 1; --c: var(--i, 0); --r: 0; grid-auto-rows: 1fr; }
+.segmented, .segmented.two, .segmented.four { grid-template-columns: repeat(var(--cols), minmax(0, 1fr)); }
 .segmented.two { --n: 2; }
 .segmented.four { --n: 4; }
-.segmented label { z-index: 1; }
+.segmented label { z-index: 1; min-width: 0; }
+.segmented span { overflow-wrap: anywhere; }
 .segmented::before {
-  content: ""; position: absolute; top: 4px; bottom: 4px; left: 4px; width: calc((100% - 8px - (var(--n) - 1) * 4px) / var(--n));
+  content: ""; position: absolute; top: 4px; left: 4px;
+  width: calc((100% - 8px - (var(--cols) - 1) * 4px) / var(--cols)); height: calc((100% - 8px - (var(--rows) - 1) * 4px) / var(--rows));
   border-radius: 12px; background: var(--surface-hi); box-shadow: var(--shadow); pointer-events: none;
-  transform: translateX(calc(var(--i, 0) * (100% + 4px))); transition: transform var(--t-snap) var(--spring-snap);
+  transform: translate(calc(var(--c) * (100% + 4px)), calc(var(--r) * (100% + 4px))); transition: transform var(--t-snap) var(--spring-snap);
 }
 .segmented:has(label:nth-child(2) > input:checked) { --i: 1; }
 .segmented:has(label:nth-child(3) > input:checked) { --i: 2; }
 .segmented:has(label:nth-child(4) > input:checked) { --i: 3; }
 .segmented:not(:has(input:checked))::before { opacity: 0; }
+@container (width < 17.5rem) {
+  .segmented.four { --cols: 2; --rows: 2; --c: 0; }
+  .segmented.four:has(label:nth-child(2n) > input:checked) { --c: 1; }
+  .segmented.four:has(label:nth-child(n+3) > input:checked) { --r: 1; }
+  .segmented:not(.two, .four) { --cols: 1; --rows: var(--n); --c: 0; --r: var(--i, 0); }
+}
 /* The room's slow drift rests while it cannot be seen: under an open list (phones) and behind a sheet. */
 @media (max-width: 899.98px) { #app[data-view="list"] #home::before { animation-play-state: paused; } }
 body.sheet-up #home::before { animation-play-state: paused; }
@@ -1666,6 +1697,27 @@ body.sheet-up #home::before { animation-play-state: paused; }
 /* A choice card is pressed, lit or scaled as a layer of its own; the real radio button stays the top layer, so the
    touch always lands on it (it is invisible and covers the whole card). */
 :is(.theme-grid, .pack-grid, .card-grid) input { z-index: 1; }
+/* Rules this pass added to parts of the app that were already there, kept here with the rest of it. */
+@property --dim { syntax: "<number>"; inherits: false; initial-value: 1; }      /* a sheet's dimming under a drag: read by its backdrop only, so the sheet's own contents are not restyled each frame */
+/* the glint on the one primary button: */
+.dock-btn.primary.relit::before { animation-name: shimmer-again; }      /* lit again as its screen arrives (script toggles the class) */
+@keyframes shimmer-again { 0%, 78% { transform: translateX(-120%); } 100% { transform: translateX(120%); } }
+/* a chip on the Lists screen: */
+.pulse-chip.fresh { animation: chip-in var(--t-pop) var(--spring-pop) both; }      /* one that has just been earned (script): never on a redraw */
+/* the tick: */
+.check input:not(:checked)::after { transition-duration: 0s; }       /* un-ticking simply clears */
+/* a draft opened in place (tap below, Insert, spread) grows out of its own top edge, opaque almost at once, so
+   nothing behind it can be read through it */
+.row.draft.entering { position: relative; z-index: 2; animation: draft-in 200ms var(--ease-out); transform-origin: 50% 0; }
+@keyframes draft-in { from { opacity: 0.85; transform: scale(0.96); } 30% { opacity: 1; } }
+/* A sheet that has closed and is on its way out: already out of the way of every touch and of the keyboard. */
+dialog.sheet.leaving { z-index: 60; pointer-events: none; }
+/* a run of quick ticks: a wave of light travels down the rest of the list (script: comboWave fades each one in turn) */
+.card > .sheen {
+  position: absolute; inset: -1px; border-radius: inherit; pointer-events: none; opacity: 0;
+  background: linear-gradient(100deg, transparent 8%, oklch(var(--accent-lc) var(--accent-h, var(--h)) / 0.3) 46%, oklch(var(--accent-lc) var(--accent-h, var(--h)) / 0.12) 60%, transparent 92%);
+  box-shadow: inset 0 0 0 1.5px oklch(var(--accent-lc) var(--accent-h, var(--h)) / 0.7);
+}
 /* ================= end of MOTION (round 8) ================= */
 
 /* Swiping a list: the card follows the finger to a stop and is held there (script). The strip behind it stays
@@ -1750,7 +1802,7 @@ body.sheet-up #home::before { animation-play-state: paused; }
   <section id="home" class="pane hue" aria-label="All lists">
     <header class="bar">
       <div class="bar-row">
-        <div class="brand"><svg class="mark"><use href="#i-mark"/></svg><span>Quiet List</span><i id="sync-dot" class="sync-dot" aria-hidden="true"></i></div>
+        <div class="brand"><svg class="mark"><use href="#i-mark"/></svg><span>Quiet List<i id="sync-dot" class="sync-dot" aria-hidden="true"></i></span></div>
         <nav id="home-dock" class="dock" aria-label="App">
           <button id="home-search" class="dock-btn" type="button" aria-label="Search all lists"><svg><use href="#i-search"/></svg></button>
           <button id="open-trophies" class="dock-btn" type="button" aria-label="Trophies"><svg><use href="#i-trophy"/></svg></button>
@@ -3713,15 +3765,60 @@ function writeCount(node, text, { roll = false, delay = 0 } = {}) {
   return true;
 }
 
-// A box whose height has just changed is shown growing (or closing) to its new size: it is clipped from
-// its old lower edge to its new one, in step with whatever is gliding below it. `extra` is how much taller
-// it became (negative: shorter, in which case the caller keeps the old content on show while it closes).
-// `spill`: how far its ring and shadow reach outside it, so the clip never cuts them off (and they never pop in).
-function growClip(node, extra, { duration = MOTION.move, easing = MOTION.ease, radius = 16, spill = 6 } = {}) {
+// A box whose height has just changed is shown growing to its new size: its lower edge travels from where it was
+// to where it now is, in step with whatever is gliding below it, and mid-move it is still a whole box. It is cut
+// off flat one corner's height above that edge, and the edge itself (round corners, border, ring and the end of
+// its background) is drawn by a short stand-in for its lower part, its lip, that travels with the cut and is gone
+// when the move ends. `extra` is how much taller it became (negative: shorter, in which case the caller keeps the
+// old content on show while it closes, and the box is only cut). `spill`: how far its ring and shadow reach out
+// at the top and the sides, so the cut never takes them. The box's parent must be what it is placed in.
+function growClip(node, extra, { duration = MOTION.move, easing = MOTION.ease, spill = 6 } = {}) {
   if (stillMotion.matches || !node?.isConnected || Math.abs(extra) < 1) return null;
-  const edge = (bottom) => `inset(${-spill}px ${-spill}px ${bottom}px ${-spill}px round ${radius + spill}px)`;
-  return node.animate([{ clipPath: edge(extra > 0 ? extra : -spill) }, { clipPath: edge(extra > 0 ? -spill : -extra) }], { duration, easing });
+  const look = getComputedStyle(node), round = parseFloat(look.borderTopLeftRadius) || 0;
+  const cut = (bottom, corner = round + spill) => `inset(${-spill}px ${-spill}px ${bottom}px ${-spill}px round ${round + spill}px ${round + spill}px ${corner}px ${corner}px)`;
+  const timing = { duration, easing };
+  if (extra < 0) return node.animate([{ clipPath: cut(-spill) }, { clipPath: cut(-extra) }], timing);
+  if (!LENGTHS || node.offsetParent !== node.parentElement) return node.animate([{ clipPath: cut(extra) }, { clipPath: cut(-spill) }], timing);
+  const w = node.offsetWidth, h = node.offsetHeight, tall = Math.max(round, parseFloat(look.borderBottomWidth) || 0, 1);
+  const side = edge => `${look[`border${edge}Width`]} ${look[`border${edge}Style`]} ${look[`border${edge}Color`]}`;
+  const lip = document.createElement('div');
+  lip.className = 'grow-lip'; lip.setAttribute('aria-hidden', 'true');
+  Object.assign(lip.style, {
+    position: 'absolute', left: `${node.offsetLeft}px`, top: `${node.offsetTop + h - tall}px`, width: `${w}px`, height: `${tall}px`,
+    boxSizing: 'border-box', pointerEvents: 'none', borderTop: '0', borderLeft: side('Left'), borderRight: side('Right'), borderBottom: side('Bottom'),
+    borderRadius: `0 0 ${look.borderBottomRightRadius} ${look.borderBottomLeftRadius}`,
+    // the bottom of the background as the whole box shows it (a gradient runs over the whole box, not over the lip)
+    backgroundColor: look.backgroundColor, backgroundImage: look.backgroundImage, backgroundRepeat: 'no-repeat',
+    backgroundSize: `${node.clientWidth}px ${node.clientHeight}px`, backgroundPosition: '0 100%',
+    boxShadow: outerShadows(look.boxShadow), filter: look.filter, backdropFilter: look.backdropFilter,
+    // (a card let go of a moment ago is still easing back from its press: the lip keeps step, about the same centre)
+    transformOrigin: `${w / 2}px ${tall - h / 2}px`, scale: look.scale,
+  });
+  node.parentElement.append(lip);
+  for (const press of node.getAnimations()) {
+    if (!press.effect?.getKeyframes().some(frame => 'scale' in frame)) continue;
+    const twin = lip.animate(press.effect.getKeyframes(), { ...press.effect.getTiming(), fill: 'forwards' });
+    twin.currentTime = press.currentTime;
+  }
+  lip.style.clipPath = `inset(0px ${-4 * spill}px ${-4 * spill}px)`;        // nothing of its ring along its own top
+  // The cut and the lip must meet on every frame, so both follow one number each, sampled on the main thread in the
+  // same frame. (A clip moves on the main thread and a transform on the compositor: left like that, the lip runs
+  // ahead of the cut whenever the page is busy, and a strip of page shows between them.) The card's cut reaches
+  // 1px under the lip, so no hairline shows where they meet.
+  node.style.clipPath = `inset(${-spill}px ${-spill}px calc(var(--grow-cut) + ${tall - 1}px) ${-spill}px round ${round + spill}px ${round + spill}px 0px 0px)`;
+  lip.style.transform = 'translateY(var(--grow-lip))';
+  const open = node.animate([{ '--grow-cut': `${extra}px` }, { '--grow-cut': '0px' }], { ...timing, fill: 'forwards' });
+  const ride = lip.animate([{ '--grow-lip': `${-extra}px` }, { '--grow-lip': '0px' }], { ...timing, fill: 'forwards' });
+  afterMotion(open, () => { open.cancel(); ride.cancel(); lip.remove(); node.style.removeProperty('clip-path'); });
+  return open;
 }
+// (the two numbers a growing box and its lip follow; registered, so they glide rather than jump)
+const LENGTHS = (() => {
+  try { for (const name of ['--grow-cut', '--grow-lip']) CSS.registerProperty({ name, syntax: '<length>', inherits: false, initialValue: '0px' }); return true; }
+  catch { return false; }
+})();
+// A computed box-shadow list without its inset shadows (a highlight along the top inside would draw across a lip).
+const outerShadows = list => list.split(/,(?![^(]*\))/).filter(shadow => !/\binset\b/.test(shadow)).join(',') || 'none';
 
 
 const $ = id => document.getElementById(id);
@@ -3795,7 +3892,10 @@ function rememberLook(room) {
   try { look = JSON.parse(storage.getItem(LOOK_KEY)) || {}; } catch { look = {}; }
   Object.assign(look, { theme: root.dataset.theme, auto: themeChoice() === 'auto', size: root.dataset.size, cards: root.dataset.cards, surface: root.dataset.surface, glass: style.getPropertyValue('--glass') });
   if (style.getPropertyValue('--h')) look.tint = ['--cl', '--cc', '--h', '--h2'].map(name => style.getPropertyValue(name));
-  if (room) look.room = room;
+  if (room) {
+    look.room = room;
+    look.rooms = { ...(look.rooms && typeof look.rooms === 'object' ? look.rooms : {}), [root.dataset.theme]: room };     // (one for each look: Match phone moves between two)
+  }
   try { storage.setItem(LOOK_KEY, JSON.stringify(look)); } catch { /* cosmetic only */ }
 }
 applyTheme();
@@ -3833,6 +3933,7 @@ const current = () => state.lists.find(l => l.id === activeId) || state.lists[0]
 const wait = ms => new Promise(resolve => setTimeout(resolve, ms));
 // Runs once what has just been changed is on the screen: for work that would otherwise hold back the frame that answers a touch.
 const afterPaint = run => requestAnimationFrame(() => requestAnimationFrame(run));
+let unsettled = false;                     // a move has landed and left the room's colour and reach for later (settle)
 const plural = (n, word) => `${n} ${word}${n === 1 ? '' : 's'}`;
 
 function el(tag, className, text) {
@@ -3956,7 +4057,7 @@ function act(ops, { toast: message, undo: offerUndo = false, throws = false, toa
   else if (message) showToast(message, before, { delay: toastDelay });
   return true;
 }
-// Something small that comes and goes (the toast, a banner, the release hint). It arrives by a transition and
+// Something small that comes and goes (the toast, the release hint). It arrives by a transition and
 // leaves by one, so either can be turned round part-way and nothing ever blinks out. `data-off` is its away
 // state (stylesheet); `hidden` follows once it has left.
 function showSoft(node) {
@@ -3972,11 +4073,14 @@ function hideSoft(node, { quick = false } = {}) {
 }
 // `delay`: ms to wait before it shows (a sheet is still leaving over the place it lands).
 function showToast(message, before = null, { delay = 0 } = {}) {
+  settle();                                    // the toast wears the room's colour
   const words = $('toast-text'), up = !toast.hidden && !toast.hasAttribute('data-off');
-  if (up && !calm.matches && words.textContent !== message) {
-    // already there: the pill stays, and only its words change
-    words.animate([{ opacity: 0 }, { opacity: 1 }], { duration: MOTION.press });
-    toast.animate([{ transform: 'translate(-50%, 0) scale(1.03)' }, { transform: 'translate(-50%, 0) scale(1)' }], { duration: MOTION.quick, easing: MOTION.out });
+  if (up && !calm.matches) {
+    // already there: the pill stays and gives a small nudge, so a second delete is seen to own it (and its Undo)
+    // now; its words cross-fade only if they change
+    if (words.textContent !== message) words.animate([{ opacity: 0 }, { opacity: 1 }], { duration: MOTION.press });
+    toast.nudge?.cancel();
+    toast.nudge = toast.animate([{ transform: 'translate(-50%, 0) scale(1.03)' }, { transform: 'translate(-50%, 0) scale(1)' }], { duration: MOTION.quick, easing: MOTION.out });
   }
   words.textContent = message;
   $('toast-undo').hidden = !before;
@@ -4348,7 +4452,7 @@ function keptRow(task, index, openTasks) {
   return fresh;
 }
 let paintedListId = null;        // the list the header is showing
-function renderList() {
+function renderList({ landing = false } = {}) {
   const list = current();
   const openTasks = list.tasks.filter(t => !t.done);
   const doneTasks = list.tasks.filter(t => t.done);
@@ -4405,7 +4509,9 @@ function renderList() {
     }
   }
   for (const area of content.querySelectorAll('.edit-text')) autosize(area);
-  if (swapped) { void listPane.offsetWidth; listPane.classList.remove('swap'); }       // the new colours and the bar are in place before transitions are allowed again
+  // The new colours and the bar are in place before transitions are allowed again. A tile turning into this header
+  // reads the layout anyway, which puts them in place; the pane lets go of .swap (a restyle of all of it) once it has landed.
+  if (swapped && !landing) { void listPane.offsetWidth; listPane.classList.remove('swap'); }
 }
 let rollDelay = 0;               // ms a changed count waits before it rolls: the task that caused it is still on its way
 
@@ -4557,7 +4663,7 @@ function render({ flip = true, focus = null, landing = false, ...glide } = {}) {
   const had = flip && calm.matches && listOnShow() ? new Set(rowCache.keys()) : null;
   paintChrome(landing);
   if (homeOnShow()) { staleHome = false; renderHome(); } else staleHome = true;
-  if (listOnShow()) { staleList = false; renderList(); } else staleList = true;
+  if (listOnShow()) { staleList = false; renderList({ landing }); } else staleList = true;
   updateBadge();
   if (before) playFlip(before, glide);
   else if (had) appear([...content.querySelectorAll('.row:not(.entering)')].filter(row => row.dataset.id && !had.has(row.dataset.id)));
@@ -4627,8 +4733,8 @@ function arriveHome() {
 }
 // The list's own content arriving: the field, then the rows, one after another.
 function arriveList(delay = 0) {
-  riseIn([$('capture'), $('thought-when'), ...openEl.children, $('empty'), $('done-wrap')].filter(node => !node.hidden), { delay });
   relight($('fab'));
+  return riseIn([$('capture'), $('thought-when'), ...openEl.children, $('empty'), $('done-wrap')].filter(node => !node.hidden), { delay });
 }
 // The one primary button catches the light twice as its screen arrives, then rests (CSS: shimmer).
 const litAt = new Map([[$('fab'), performance.now()], [$('home-add'), performance.now()]]);
@@ -4654,14 +4760,57 @@ const titlePlace = ({ name, title, words }) =>
   `translate(${name.left - title.left - (words.left - title.left) * NAME_SCALE}px, ${name.top - title.top - (words.top - title.top) * NAME_SCALE}px) scale(${NAME_SCALE})`;
 // Everything the move needs to know about the header, read in one go while nothing is waiting to be laid out.
 const headerRects = () => ({ bar: $('list-bar').getBoundingClientRect(), title: $('title').getBoundingClientRect(), words: textBox($('title')) });
+// What the plate does not carry: the tile's ring, count and grip. A copy of the tile with only those painted rides
+// with the plate's corner (opening, they fade as the tile leaves; going back, they come up as it lands), so the
+// real tile takes over from the same pixels and never sits there blank.
+function morphFace(tileRow) {
+  const face = el('div', 'morph-face hue');
+  face.append(tileRow.querySelector('.tile').cloneNode(true));
+  for (const node of face.querySelectorAll('[data-fk], [data-pressed]')) { node.removeAttribute('data-fk'); node.removeAttribute('data-pressed'); }
+  face.inert = true;
+  face.setAttribute('aria-hidden', 'true');
+  return face;
+}
+// Where the plate's corner is drawn by `transform`, as a move of the face from the tile's own place.
+const faceAt = (transform, { bar, tile }) => {
+  const m = new DOMMatrixReadOnly(transform);
+  return `translate(${bar.left + m.m41 - tile.left}px, ${bar.top + m.m42 - tile.top}px)`;
+};
+// What a move leaves for later: the room takes the list's colour, and the screen that left goes out of reach. Each
+// restyles a whole screen, so it waits until nothing is moving; anything that would show it sooner (a sheet, the
+// toast) settles it first, and the next move takes it over.
+function settleSoon(arriving = []) {
+  if (unsettled) return;
+  unsettled = true;
+  const soon = () => { if (window.requestIdleCallback) requestIdleCallback(settle, { timeout: 150 }); else setTimeout(settle, 100); };
+  if (arriving.length) Promise.allSettled(arriving.map(move => move.finished)).then(soon); else soon();      // (rows still rising in: after them)
+}
+function settle() {
+  if (!unsettled) return;
+  unsettled = false;
+  reach();
+  tint(document.documentElement, current()?.color);
+  listPane.classList.remove('swap');
+  if (home.classList.contains('under') && !morph) {   // covered by the list: it goes without playing its own exit
+    home.classList.add('gone'); home.classList.remove('under');
+    afterPaint(() => home.classList.remove('gone'));
+  }
+}
 // Starts (or turns round) the move. `to`: 'list' (tile into header) or 'home' (header into tile).
 // `place`: a last change to the page (focus, scrolling the tile into view) made once both screens are held
 // still, so that the one layout the move reads also covers it.
+// The tile being left or landed on is only unpainted (is-source), never hidden: it can still be tapped to turn
+// the move round, and it keeps the focus that Back puts on it.
 function runMorph(to, tileRow, place = null) {
+  if (morph && morph.tileRow !== tileRow) morph.end();      // toward another tile: not a turn-round; the last move simply lands
+  unsettled = false;                                        // (this move settles when it lands)
   const was = morph, opening = to === 'list', title = $('title'), bar = $('list-bar');
+  // the rest of the header, and the list below it, which come and go around the move
+  const around = [bar.querySelector('.bar-row'), $('count'), bar.querySelector('.progress'), $('pager'), scroller];
   // where things are drawn at this moment, if a move is being turned round
-  const now = was && { plate: shownTransform(was.plate), radius: getComputedStyle(was.plate).borderRadius, room: getComputedStyle(was.room).opacity, title: shownTransform(title) };
-  const plate = was?.plate ?? el('div', 'morph-plate hue'), room = was?.room ?? el('div', 'morph-room');
+  const now = was && { plate: shownTransform(was.plate), radius: getComputedStyle(was.plate).borderRadius, room: getComputedStyle(was.room).opacity, title: shownTransform(title), face: getComputedStyle(was.face).opacity,
+    around: around.map(node => getComputedStyle(node).opacity) };
+  const plate = was?.plate ?? el('div', 'morph-plate hue'), room = was?.room ?? el('div', 'morph-room'), face = was?.face ?? morphFace(tileRow);
   const skin = plate.firstChild ?? plate.appendChild(el('i'));
   const skinNow = was && getComputedStyle(skin).opacity;
   was?.stop();
@@ -4674,50 +4823,55 @@ function runMorph(to, tileRow, place = null) {
   const rects = { ...headerRects(), tile: tileRow.querySelector('.tile').getBoundingClientRect(), name: textBox(tileRow.querySelector('.tile-name')) };
   tileRow.classList.add('is-source');
   if (!was) {
-    tint(plate, current().color);
+    tint(plate, current().color); tint(face, current().color);
     Object.assign(plate.style, { width: `${rects.bar.width}px`, height: `${rects.bar.height}px` });
+    Object.assign(face.style, { left: `${rects.tile.left - rects.bar.left}px`, top: `${rects.tile.top - rects.bar.top}px`, width: `${rects.tile.width}px`, height: `${rects.tile.height}px` });
     listPane.prepend(room, plate);
+    listPane.append(face);
   }
   const atTile = tilePlace(rects.bar, rects.tile), atName = titlePlace(rects);
   const duration = opening ? MOTION.enter : MOTION.move, timing = { duration, easing: MOTION.drawer, fill: 'both' };
   const here = { transform: 'none', radius: '0px 0px 26px 26px', title: 'none' }, there = { transform: atTile.transform, radius: atTile.radius, title: atName };
   const from = opening ? there : here, goal = opening ? here : there;
+  const plateFrom = now?.plate ?? from.transform;
   const moves = [
-    plate.animate([{ transform: now?.plate ?? from.transform }, { transform: goal.transform }], timing),
+    plate.animate([{ transform: plateFrom }, { transform: goal.transform }], timing),
     plate.animate([{ borderRadius: now?.radius ?? from.radius }, { borderRadius: goal.radius }], timing),
     title.animate([{ transform: now?.title ?? from.title }, { transform: goal.title }], timing),
-    room.animate([{ opacity: now?.room ?? (opening ? 0 : 1) }, { opacity: opening ? 1 : 0 }], { duration: MOTION.quick, easing: opening ? MOTION.out : 'linear', fill: 'both' }),
+    // (going back, the room thins only once the rows on it have all but gone: never two texts at once)
+    opening ? room.animate([{ opacity: now?.room ?? 0 }, { opacity: 1 }], { duration: MOTION.quick, easing: MOTION.out, fill: 'both' })
+      : room.animate([{ opacity: now?.room ?? 1 }, { opacity: now?.room ?? 1, offset: 0.25 }, { opacity: 0 }], { duration: MOTION.quick + 40, fill: 'both' }),
     skin.animate([{ opacity: skinNow ?? (opening ? 1 : 0) }, { opacity: opening ? 0 : 1 }], { duration: opening ? 230 : duration, easing: opening ? 'linear' : MOTION.drawer, fill: 'both' }),
+    face.animate([{ transform: faceAt(plateFrom, rects) }, { transform: faceAt(goal.transform, rects) }], timing),
+    // opening: gone in the first few frames, while it is still over the tile; landing: up over the last half,
+    // while the plate's last few pixels settle, so it is all there the moment the plate stops
+    face.animate(opening ? [{ opacity: now?.face ?? 1 }, { opacity: 0 }] : [{ opacity: now?.face ?? 0 }, { opacity: now?.face ?? 0, offset: 0.4 }, { opacity: 1, offset: 0.85 }, { opacity: 1 }],
+      { duration: opening ? MOTION.press : duration, easing: opening ? MOTION.out : 'linear', fill: 'both' }),
   ];
-  // the rest of the header, and the list below it, come and go around the move
-  const chrome = [bar.querySelector('.bar-row'), $('count'), bar.querySelector('.progress'), $('pager')];
-  if (opening) {
-    for (const node of chrome) moves.push(node.animate([{ opacity: 0 }, { opacity: 1 }], { duration: MOTION.quick, delay: was ? 0 : 140, fill: 'backwards' }));
-    if (!was) arriveList(80);
-  } else {
-    for (const node of [...chrome, scroller]) moves.push(node.animate([{ opacity: 0 }], { duration: 100, fill: 'both' }));       // (from however visible each is now)
-  }
+  // Around it, each from however visible it is now: opening, the header's own words wait until the title is nearly
+  // home and the rows rise in (turned round, the list simply comes back); going back, they all go at once.
+  around.forEach((node, i) => {
+    const shown = now?.around[i];
+    if (!opening) moves.push(node.animate([{ opacity: shown ?? 1 }, { opacity: 0 }], { duration: 80, easing: MOTION.out, fill: 'both' }));
+    else if (node !== scroller || was) moves.push(node.animate([{ opacity: shown ?? 0 }, { opacity: 1 }], { duration: MOTION.quick, delay: node === scroller ? 0 : 140, fill: 'backwards' }));
+  });
+  const arriving = opening && !was ? arriveList(80) : [];
   let over = false;
   const stop = () => { over = true; for (const move of moves) move.cancel(); };
   const end = () => {                                 // the real header, or the real tile, takes over: the same pixels
     if (over) return;
     stop();
     morph = null;
-    plate.remove(); room.remove();
-    home.classList.remove('under');
-    listsEl.querySelector('.is-source')?.classList.remove('is-source');
+    plate.remove(); room.remove(); face.remove();
+    if (!opening) home.classList.remove('under');     // (opening, the Lists screen stays as it is, covered, until the move settles)
+    for (const node of listsEl.querySelectorAll('.is-source')) node.classList.remove('is-source');
     listPane.classList.add('gone');                   // (so the pane does not play its own exit now that the move has made it)
     listPane.classList.remove('morphing', 'folding');
     afterPaint(() => listPane.classList.remove('gone'));
-    reach();
-    tint(document.documentElement, current()?.color);
-    if (!opening) {
-      // the plate has become the tile; its ring and count, which did not travel, come up on it
-      for (const part of tileRow.querySelectorAll('.tile-mark, .tile-count')) part.animate([{ opacity: 0 }, { opacity: 1 }], { duration: MOTION.quick, easing: MOTION.out });
-      glint();
-    }
+    settleSoon(arriving);
+    if (!opening) glint();
   };
-  morph = { plate, room, stop, end };
+  morph = { plate, room, face, tileRow, stop, end };
   afterMotion(moves[0], end);
 }
 function showHome({ focus = true, fold = false } = {}) {
@@ -4870,13 +5024,18 @@ async function setDone(taskId, done, li, { speed = 0, listId = null, staged = fa
     const streak = streakOf(state);
     if (streak > streakBefore && STREAK_MARKS.includes(streak) && !cleared) setTimeout(() => { sound.play('streak'); showBanner(`${streak}-day streak`, STREAK_WORDS[STREAK_MARKS.indexOf(streak)]); }, 500);
   } else buzz(6);
-  // "N done" and the header's count answer once the task has gone into them; a reopened task travels up on top
-  rollDelay = done && li && !calm.matches ? wait + 140 : 0;
-  render({ focus: staged ? 'none' : done ? null : 'c:' + taskId, delay: wait, skip: done && li ? taskId : null, lift: done ? null : taskId });
-  if (done && li && doneOpen && !staged) riseIn([doneEl.querySelector(`.row[data-id="${CSS.escape(taskId)}"]`)], { delay: wait + 160, by: 6, duration: MOTION.move });       // with Done open it arrives there, in place
-  if (cleared && staged) pendingCheers.push({ list, reward });
-  else if (cleared) celebrate(list, reward);
-  if (done && !staged) thoughtOrNext();
+  // "N done" and the header's count answer once the task has gone into them; a reopened task travels up on top.
+  // A tapped tick is on its own for a beat (the copy covers the row meanwhile), so the redraw waits for the frame
+  // that shows the tick: that frame then carries only the tick, and the redraw keeps time with the copy.
+  const rest = (late = 0) => {
+    rollDelay = done && li && !calm.matches ? Math.max(0, wait + 140 - late) : 0;
+    render({ focus: staged ? 'none' : done ? null : 'c:' + taskId, delay: Math.max(0, wait - late), skip: done && li ? taskId : null, lift: done ? null : taskId });
+    if (done && li && doneOpen && !staged) riseIn([doneEl.querySelector(`.row[data-id="${CSS.escape(taskId)}"]`)], { delay: Math.max(0, wait + 160 - late), by: 6, duration: MOTION.move });       // with Done open it arrives there, in place
+    if (cleared && staged) pendingCheers.push({ list, reward });
+    else if (cleared) celebrate(list, reward);
+    if (done && !staged) thoughtOrNext();
+  };
+  if (wait) { const asked = performance.now(); afterPaint(() => rest(performance.now() - asked)); } else rest();
 }
 // A repeating task is never closed: it counts as done today and comes straight back on its next date.
 function rollRepeat(list, task, li, staged) {
@@ -4940,9 +5099,10 @@ function showRun() {
   if (run < 2) { badge.hidden = true; return; }
   badge.textContent = `×${run}`;
   badge.hidden = false;
-  badge.classList.remove('leave');
-  if (!calm.matches) badge.animate([{ transform: 'rotate(-8deg) scale(0.6)' }, { transform: 'rotate(6deg)' }], { duration: MOTION.popFor, easing: MOTION.pop });       // lands with a bounce each time it climbs
-  runTimer = setTimeout(() => { badge.classList.add('leave'); runTimer = setTimeout(() => { badge.hidden = true; }, calm.matches ? 0 : MOTION.quick + 20); }, RUN_WINDOW - 500);
+  badge.classList.remove('leave', 'bump');
+  void badge.offsetWidth;
+  badge.classList.add('bump');
+  runTimer = setTimeout(() => { badge.classList.add('leave'); runTimer = setTimeout(() => { badge.hidden = true; }, calm.matches ? 0 : 420); }, RUN_WINDOW - 500);
 }
 // A tick drawn on a box that was just checked: the box dips and pops, and the mark draws in from its left end.
 // (Used where the box is new from a redraw, so no transition of its own could show it.)
@@ -5759,9 +5919,15 @@ function smartDates(input, chip) {
   input.addEventListener('input', paint);
   chip.addEventListener('pointerdown', event => event.preventDefault());       // keep the keyboard up
   chip.addEventListener('click', () => { off = true; paint(); sound.play('tick'); input.focus({ preventScroll: true }); announce('Date ignored. The words stay in the task.'); });
+  // gone at once (the words it read have just been taken); in an open sheet the room it took closes as one move
+  const clear = () => {
+    leaving?.cancel(); leaving = null;
+    const sheet = chip.closest('dialog');
+    if (sheet && !chip.hidden) growSheet(sheet, () => { chip.hidden = true; }); else chip.hidden = true;
+  };
   return {
-    take() { const got = found; off = false; found = null; leaving?.cancel(); leaving = null; chip.hidden = true; return got; },
-    reset() { off = false; found = null; leaving?.cancel(); leaving = null; chip.hidden = true; },
+    take() { const got = found; off = false; found = null; clear(); return got; },
+    reset() { off = false; found = null; clear(); },
   };
 }
 function dueFromWords(found) {
@@ -5820,6 +5986,17 @@ thought.addEventListener('keydown', event => { if (event.key === 'Escape') thoug
 $('fab').addEventListener('click', () => { sound.play('pop'); focusCapture(); });
 
 /* ---------- list pane events ---------- */
+// A tap ticks the box the finger came down on. The rows close up fast as a task leaves, so a resting finger can have
+// the next task slide under it before it lifts, and the click would land on that task's box instead: it is put back.
+let pressedBox = null;
+content.addEventListener('pointerdown', event => { pressedBox = event.target.closest('.check')?.querySelector('input') ?? null; }, true);
+content.addEventListener('click', event => {
+  if (!event.pointerType) return;                     // a key, or the box's own click passed on by its label
+  const box = event.target.closest('.check')?.querySelector('input');
+  if (!box || box === pressedBox) return;
+  event.preventDefault();
+  if (pressedBox?.isConnected && !pressedBox.disabled) pressedBox.click();
+}, true);
 content.addEventListener('change', event => {
   const box = event.target.closest('.check input');
   if (!box) return;
@@ -6254,7 +6431,7 @@ function sheetArrive(dialog, from = null) {
   const frames = calm.matches ? [{ opacity: 0 }, { opacity: 1 }]
     : wide.matches ? [{ opacity: 0, transform: 'translateY(-14px) scale(0.97)' }, { opacity: 1, transform: 'none' }]
     : [{ transform: from ?? 'translateY(100%)' }, { transform: 'none' }];
-  const timing = calm.matches ? { duration: 120 } : wide.matches ? { duration: MOTION.move, easing: MOTION.out } : { duration: MOTION.enter, easing: MOTION.drawer };
+  const timing = calm.matches ? { duration: 120 } : wide.matches ? { duration: MOTION.move, easing: MOTION.out } : { duration: MOTION.enter, easing: MOTION.drawer, composite: 'add' };   // (on a phone, added to a change of height still sliding it: growSheet)
   const move = dialog.sheetMove = dialog.animate(frames, timing);
   afterMotion(move, () => { if (dialog.sheetMove === move) dialog.sheetMove = null; });
 }
@@ -6266,12 +6443,13 @@ function openSheet(dialog, { cue = 'sheet' } = {}) {
   if (dialog.open) return;
   syncViewport();
   // still leaving from a moment ago: it turns round from where it is
-  const from = dialog.classList.contains('leaving') && !wide.matches && !calm.matches ? `translateY(${shownY(dialog)}px)` : null;
+  const from = dialog.classList.contains('leaving') && !wide.matches && !calm.matches ? `translateY(${sheetY(dialog)}px)` : null;
   dialog.leave?.();
   dialog.classList.remove('dragging');
   dialog.style.transform = '';
   dialog.style.removeProperty('--dim');
   const nested = !!document.querySelector('dialog.sheet[open]');
+  settle();                                    // a sheet wears the room's colour (and opening one restyles everything anyway)
   dialog.showModal();
   restRoom();
   dialog.dataset.openedAt = String(performance.now());
@@ -6284,7 +6462,7 @@ function leaveSheet(dialog, { speed = 0 } = {}) {
   if (!dialog.quietClose) cueSoft('dismiss');
   dialog.quietClose = false;
   if (!dialog.open) return null;
-  const down = shownY(dialog), height = dialog.offsetHeight, dim = Number(dialog.style.getPropertyValue('--dim') || 1);
+  const down = sheetY(dialog), height = dialog.offsetHeight, dim = Number(dialog.style.getPropertyValue('--dim') || 1);
   dialog.sheetMove?.cancel();
   return () => {                                // run once the sheet has really closed
     dialog.classList.remove('dragging');
@@ -6296,10 +6474,10 @@ function leaveSheet(dialog, { speed = 0 } = {}) {
     dialog.before(scrim);
     const exit = calm.matches ? [{ opacity: 1 }, { opacity: 0 }]
       : wide.matches ? [{ transform: 'none', opacity: 1 }, { transform: 'translateY(-10px) scale(0.97)', opacity: 0 }]
-      : [{ transform: `translateY(${down}px)` }, { transform: 'translateY(104%)' }];
+      : [{ transform: `translateY(${down}px)` }, { transform: `translateY(${Math.ceil(height * 1.04)}px)` }];     // (in px: a change of height may still end on the way out)
     // about two thirds of the arrival; a thrown sheet keeps the speed it was thrown at
     const duration = calm.matches ? 120 : wide.matches ? MOTION.quick : speed > 0.3 ? Math.max(140, Math.min(260, (height - down) / Math.max(speed, 1.4))) : 240;
-    const move = dialog.animate(exit, { duration, easing: MOTION.drawer, fill: 'forwards' });
+    const move = dialog.animate(exit, { duration, easing: MOTION.drawer, fill: 'forwards', composite: calm.matches || wide.matches ? 'replace' : 'add' });
     const fade = scrim.animate([{ opacity: dim }, { opacity: 0 }], { duration: calm.matches ? 120 : Math.max(duration, 200), easing: MOTION.out, fill: 'forwards' });
     let over = false;
     dialog.leave = () => {
@@ -6312,26 +6490,68 @@ function leaveSheet(dialog, { speed = 0 } = {}) {
     fade.finished.catch(() => {});
   };
 }
-// A sheet whose content changes height (a confirm block, a date chip, an answer from the server) takes its new
-// height in one move: its top edge glides there and its buttons stay where the thumb is. A small sheet only (a
-// tall one keeps its height and scrolls), so following its height costs one small layout per frame.
+// A sheet whose content changes height (a date chip arriving or leaving) takes its new height in one move: its
+// top edge glides there and its buttons stay where the thumb is. A small sheet only (a tall one keeps its height
+// and scrolls).
+// On a phone nothing is laid out again while it moves, so typing (the keyboard is up) cannot hold it back: the
+// sheet takes the larger of its two heights at once (shrinking, it is held at the height it is drawn at until the
+// move is over) and is drawn at the other by sliding: its foot then hangs below the bottom edge, under the
+// keyboard, while its footer is held where it was drawn and its body is trimmed where the footer begins.
+// On a wide screen the sheet hangs from its top, and its round, shadowed bottom edge is on show: that edge follows
+// the height, one small layout a frame of a box of a dozen nodes.
+// (Mid-move, `sizing.lift()` is how far the slide has the sheet from its place: a drag or a close starts from there.)
 function growSheet(dialog, change) {
-  if (!dialog?.open || calm.matches || dialog.classList.contains('tall') || dialog.classList.contains('dragging')) { change(); return; }
-  const running = dialog.sizing;
-  const was = running ? dialog.getBoundingClientRect().height : dialog.offsetHeight;     // (turned round part-way: from the height on show)
-  running?.cancel();
+  const running = dialog?.sizing;
+  if (!dialog?.open || calm.matches || dialog.classList.contains('tall') || dialog.classList.contains('dragging')) { running?.end(); change(); return; }
+  const foot = dialog.querySelector(':scope > * > .sheet-foot'), body = dialog.querySelector(':scope > * > .sheet-body');
+  if (wide.matches || !foot || !body) {
+    const was = running ? dialog.getBoundingClientRect().height : dialog.offsetHeight;     // (turned round part-way: from the height on show)
+    running?.end();
+    change();
+    const now = dialog.offsetHeight;
+    if (Math.abs(now - was) < 2) return;
+    const size = dialog.animate([{ height: `${was}px` }, { height: `${now}px` }], { duration: MOTION.move, easing: MOTION.drawer });
+    const sizing = dialog.sizing = { lift: () => 0, end: () => size.cancel() };
+    afterMotion(size, () => { if (dialog.sizing === sizing) dialog.sizing = null; });
+    return;
+  }
+  const top = node => node.getBoundingClientRect().top;
+  const seen = { top: top(dialog), foot: top(foot) };         // where it is drawn now (turned round part-way: wherever the move has it)
+  running?.end();
   change();
-  const now = dialog.offsetHeight;
-  if (Math.abs(now - was) < 2) return;
-  const size = dialog.sizing = dialog.animate([{ height: `${was}px` }, { height: `${now}px` }], { duration: MOTION.move, easing: MOTION.drawer });
-  afterMotion(size, () => { if (dialog.sizing === size) dialog.sizing = null; });
+  const box = () => ({ top: top(dialog), foot: top(foot), gap: body.getBoundingClientRect().bottom - top(foot) });
+  const goal = box();
+  const short = (seen.foot - seen.top) - (goal.foot - goal.top);     // how much shorter than it is drawn it has become
+  if (Math.abs(short) < 2) return;
+  if (short > 0) dialog.style.minHeight = `${dialog.offsetHeight + short}px`;
+  const room = short > 0 ? box() : goal;                            // the box it is laid out in for the move
+  // drawn as `at`: the sheet slid by `lift`, its footer held `back` from its place, its body trimmed to meet it
+  const pose = at => { const lift = at.top - room.top; return { lift, back: at.foot - room.foot - lift }; };
+  const from = pose(seen), to = pose(goal);
+  const timing = { duration: MOTION.move, easing: MOTION.drawer, fill: 'forwards' };
+  const slide = dialog.animate([from, to].map(p => ({ transform: `translateY(${p.lift}px)` })), { ...timing, composite: 'add' });   // on top of an arrival or a finger
+  const moves = [slide,
+    foot.animate([from, to].map(p => ({ transform: `translateY(${p.back}px)` })), timing),
+    body.animate([from, to].map(p => ({ clipPath: `inset(0px 0px ${Math.max(0, room.gap - p.back)}px)` })), timing)];
+  const sizing = dialog.sizing = {
+    lift: () => from.lift + (to.lift - from.lift) * (slide.effect.getComputedTiming().progress ?? 1),
+    end() {
+      if (dialog.sizing !== sizing) return;
+      dialog.sizing = null;
+      dialog.style.minHeight = '';
+      for (const move of moves) move.cancel();
+    },
+  };
+  afterMotion(slide, sizing.end);
 }
+// Where a sheet is drawn, less a change of height that is still sliding it (that slide goes on, added on top).
+function sheetY(dialog) { return shownY(dialog) - (dialog.sizing?.lift() ?? 0); }
 // A sheet under a finger: it follows from wherever it is (caught mid-entrance, it carries on from there), gives
 // less and less upward, lifts its dimming as it comes down, and when let go either leaves at the finger's speed
 // or springs home. Where the speed would carry it decides, not only where it was let go.
 function sheetDrag(dialog) {
   const pace = speedometer();
-  const base = shownY(dialog), height = dialog.offsetHeight;
+  const base = sheetY(dialog), height = dialog.offsetHeight;
   let dy = base;
   dialog.sheetMove?.cancel();
   dialog.classList.add('dragging');
@@ -6350,7 +6570,7 @@ function sheetDrag(dialog) {
       dialog.style.transform = '';
       dialog.style.removeProperty('--dim');
       if (calm.matches || Math.abs(dy) < 0.5) return;
-      const home = dialog.sheetMove = dialog.animate([{ transform: `translateY(${dy}px)` }, { transform: 'none' }], { duration: MOTION.snapFor, easing: MOTION.snap });
+      const home = dialog.sheetMove = dialog.animate([{ transform: `translateY(${dy}px)` }, { transform: 'none' }], { duration: MOTION.snapFor, easing: MOTION.snap, composite: 'add' });
       afterMotion(home, () => { if (dialog.sheetMove === home) dialog.sheetMove = null; });
     },
   };
@@ -7471,10 +7691,9 @@ function showBanner(title, text, { trophy = false } = {}) {
   $('banner-text').textContent = text;
   const banner = $('banner');
   banner.classList.toggle('trophy', trophy);
-  if (trophy) { banner.hidden = true; void banner.offsetWidth; }       // (a trophy's own entrance starts over)
-  showSoft(banner);
+  banner.hidden = true; void banner.offsetWidth; banner.hidden = false;
   clearTimeout(bannerTimer);
-  bannerTimer = setTimeout(() => hideSoft(banner), 4200);
+  bannerTimer = setTimeout(() => { banner.hidden = true; }, 4200);
 }
 // Called only when the person's own tick cleared the list, never for changes from another device.
 function celebrate(list, reward) {
@@ -8397,7 +8616,8 @@ renderSyncLine();
 // No sound, and nothing scales: this is the app arriving, not an effect.
 function arrive() {
   const root = document.documentElement;
-  root.style.removeProperty('background-color');          // (boot.js held last time's colour there; the stylesheet has it from here)
+  root.style.removeProperty('background-color');          // (boot.js held last time's colour and scheme there; the stylesheet has them from here)
+  root.style.removeProperty('color-scheme');
   root.removeAttribute('data-boot');
   const boot = $('boot');
   if (boot) afterMotion(boot.animate([{ opacity: 0 }], { duration: 120, fill: 'forwards' }), () => boot.remove());       // (from however far in it had faded)

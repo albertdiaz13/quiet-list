@@ -1055,7 +1055,8 @@ function sendOff(li, kind, { toward = kind === 'done' ? 1 : -1, speed = 0 } = {}
 let run = 0, lastDoneAt = 0;       // tasks finished in quick succession
 const RUN_WINDOW = 3200;           // ms between completions that still count as the same run
 const pendingCheers = [];         // lists cleared from the focus screen; celebrated when it closes
-async function setDone(taskId, done, li, { speed = 0, listId = null, staged = false } = {}) {
+// `quiet`: the moment has its own, bigger voice (the last card of a Focus session), so this tick is not heard or felt.
+async function setDone(taskId, done, li, { speed = 0, listId = null, staged = false, quiet = false } = {}) {
   const list = listId ? state.lists.find(l => l.id === listId) : current();
   const task = list?.tasks.find(t => t.id === taskId);
   if (done && task && !task.done && dueOf(task)?.repeat) { rollRepeat(list, task, li, staged); return; }
@@ -1071,10 +1072,10 @@ async function setDone(taskId, done, li, { speed = 0, listId = null, staged = fa
     act({ type: 'award_clear', listId: list.id });
     reward = { counted: clearedOf(state) > before, total: clearedOf(state) };
   }
-  sound.play(cleared && !staged ? 'clear' : done ? 'done' : 'undone', { step: run - 1 });
+  if (!quiet) sound.play(cleared && !staged ? 'clear' : done ? 'done' : 'undone', { step: run - 1 });
   let wait = 0;
   if (done) {
-    buzz(12);
+    if (!quiet) buzz(12);
     if (!staged) showRun();
     if (li) { sparks(li); wait = sendOff(li, 'done', { speed }); }
     if (run >= 2 && !staged) setTimeout(comboWave, wait + 120);
@@ -1146,6 +1147,13 @@ function showRun() {
   badge.classList.remove('leave');
   if (!calm.matches) badge.animate([{ transform: 'rotate(-8deg) scale(0.6)' }, { transform: 'rotate(6deg)' }], { duration: MOTION.popFor, easing: MOTION.pop });       // lands with a bounce each time it climbs
   runTimer = setTimeout(() => { badge.classList.add('leave'); runTimer = setTimeout(() => { badge.hidden = true; }, calm.matches ? 0 : MOTION.quick + 20); }, RUN_WINDOW - 500);
+}
+// A tick drawn on a box that was just checked: the box dips and pops, and the mark draws in from its left end.
+// (Used where the box is new from a redraw, so no transition of its own could show it.)
+function tickIn(box, { delay = 0 } = {}) {
+  if (!box || calm.matches) return;
+  box.animate([{ transform: 'scale(0.86)' }, { transform: 'scale(1.18)', offset: 0.45 }, { transform: 'none' }], { duration: MOTION.move, delay, easing: MOTION.out });
+  try { box.animate([{ clipPath: 'inset(0 100% 0 0)' }, { clipPath: 'inset(0 0 0 0)' }], { duration: MOTION.quick, delay, easing: MOTION.out, fill: 'backwards', pseudoElement: '::after' }); } catch { /* the mark simply shows */ }
 }
 function sparks(li) {
   if (calm.matches) return;
@@ -2571,7 +2579,7 @@ function deleteListNow(listId) {
   if (!list) return false;
   const index = state.lists.indexOf(list);
   if (!act({ type: 'delete_list', listId }, { toast: `Deleted “${list.name}”`, undo: true })) return false;
-  sound.play('delete');
+  sound.play('delete'); buzz(10);
   if (activeId === listId) {
     activeId = state.lists[Math.min(index, state.lists.length - 1)].id;
     savePrefs();
@@ -2611,7 +2619,7 @@ $('quick-form').addEventListener('submit', event => {
     $('quick-status').textContent = `Added ${plural(quickCount, 'thought')}. Keep going, or tap Done.`;
     sound.play('add'); buzz(8);
     render({ flip: false, focus: 'none' });
-  } catch (error) { $('quick-status').textContent = error.message; sound.play('nope'); }
+  } catch (error) { $('quick-status').textContent = error.message; refuse(); }
   input.focus();
 });
 $('quick-done').addEventListener('click', () => quickDialog.close());
@@ -2811,12 +2819,14 @@ $('list-form').addEventListener('submit', event => {
       const id = crypto.randomUUID();
       act({ type: 'add_list', id, name, color, ...(icon ? { icon } : {}), ...(newListBefore ? { beforeId: newListBefore } : {}) }, { throws: true });
       listDialog.close();
-      sound.play('add');
+      sound.play('add'); buzz(8);
       openList(id, { focus: true });
       focusCapture();
     } else {
+      const was = JSON.stringify([current().name, current().color, current().icon ?? '']);
       act({ type: 'update_list', listId: activeId, name, color, ...((current().icon ?? '') !== icon ? { icon } : {}) }, { throws: true });
       listDialog.close();
+      if (JSON.stringify([current().name, current().color, current().icon ?? '']) !== was) { sound.play('step'); buzz(8); }
       render({ flip: false });
     }
   } catch (error) {
@@ -2868,6 +2878,7 @@ $('sound-toggle').addEventListener('click', () => {
   savePrefs();
   $('sound-toggle').setAttribute('aria-checked', String(quiet));
   settingsStatus(quiet ? 'Quiet mode is on. Sound effects are off.' : 'Quiet mode is off. Sound effects are back.');
+  buzz(6);                                      // (Quiet mode silences sound, not the small knocks a phone can give)
   if (!quiet) sound.play('done');               // a taste of what just came back
 });
 // Sound packs: the one place the list is built, so a pack can later be shown as locked here.
@@ -2912,10 +2923,10 @@ function syncSurfaceControls() {
   $('glass-row').classList.toggle('off', !glass);
   $('glass-value').textContent = `${glassLevel()}%`;
 }
-$('surface-choice').addEventListener('change', event => { prefs.surface = event.target.value; savePrefs(); applyTheme(); syncSurfaceControls(); });
+$('surface-choice').addEventListener('change', event => { prefs.surface = event.target.value; savePrefs(); applyTheme(); syncSurfaceControls(); sound.play('tick'); });
 $('glass-level').addEventListener('input', event => { prefs.glass = Number(event.target.value); applyTheme(); syncSurfaceControls(); });
 $('glass-level').addEventListener('change', savePrefs);
-$('size-choice').addEventListener('change', event => { prefs.size = event.target.value; savePrefs(); applyTheme(); syncViewport(); });
+$('size-choice').addEventListener('change', event => { prefs.size = event.target.value; savePrefs(); applyTheme(); syncViewport(); sound.play('tick'); });
 $('theme-choice').addEventListener('change', event => {
   prefs.theme = event.target.value;
   savePrefs();
@@ -3128,7 +3139,7 @@ $('login-form').addEventListener('submit', async event => {
     renderReminders();
     if (prefs.pushOn && pushReady() && Notification.permission === 'granted') ensureReminders();     // this device already allowed them: keep them going for this account
     settingsStatus('Signed in. Your lists now sync.');
-    sound.play('done');
+    sound.play('open');                         // (a way in: 'done' belongs to tasks)
   } catch {
     error.textContent = 'Could not reach the server. Check the connection and try again.';
   } finally { $('login-submit').disabled = false; }
@@ -3519,7 +3530,7 @@ function renderTrash() {
     restore.setAttribute('aria-label', `Restore: ${isList ? entry.list.name : entry.task.text}`);
     restore.addEventListener('click', () => {
       if (!act({ type: 'restore_trash', trashId: entry.id })) return;
-      sound.play('undo');
+      sound.play('undo'); buzz(8);
       announce('Restored.');
       render();
       renderTrash();
@@ -3833,7 +3844,18 @@ function tickStep(box) {
   if (!step || !act({ type: 'update_step', listId: list.id, itemId: taskId, stepId, done: box.checked })) { render({ flip: false }); return; }
   sound.play(box.checked ? 'step' : 'tick'); if (box.checked) buzz(8);       // a step is small, so un-ticking it is a tick: 'undone' belongs to a whole task
   announce((box.checked ? 'Step done: ' : 'Step reopened: ') + step.text);
+  const chipWas = box.closest('.row')?.querySelector('.steps-chip > span:last-child')?.textContent;
   render({ flip: false, focus: 'sc:' + stepId });
+  // The row is redrawn, so nothing else in it moves: only this step answers (its box pops and its mark draws, its
+  // words are struck through), and the count in the chip rolls on by one.
+  const row = content.querySelector(`.row[data-id="${CSS.escape(taskId)}"]`), now = row?.querySelector(`.step[data-step="${CSS.escape(stepId)}"]`);
+  if (!now || calm.matches) return;
+  if (box.checked) {
+    tickIn(now.querySelector('.check input'));
+    now.querySelector('.step-text')?.animate([{ textDecorationColor: 'transparent' }, { textDecorationColor: 'currentColor' }], { duration: MOTION.quick, delay: 60, easing: MOTION.out, fill: 'backwards' });
+  }
+  const words = row.querySelector('.steps-chip > span:last-child');
+  if (words && chipWas) { const to = words.textContent; writeCount(words, chipWas); writeCount(words, to, { roll: true }); }
 }
 function removeStep(row) {
   const { list, taskId, stepId } = stepPlace(row);
@@ -4098,19 +4120,29 @@ function renderStage() {
   tint(stage, (entries.find(entry => !entry.task.done)?.list ?? entries[0].list)?.color);
   $('focus-kicker').textContent = finished ? 'Focus complete' : 'Focus';
   $('focus-title').textContent = FOCUS_TITLES[finished ? 'done' : 'open'][total - 1];
-  const pips = entries.map((entry, i) => { const pip = el('i'); if (i < doneCount) pip.className = 'on'; return pip; });
-  $('focus-progress').replaceChildren(...pips, el('span', '', `${doneCount} of ${total} done`));
-  $('focus-cards').replaceChildren(...entries.map(({ list, task }, i) => {
-    const li = el('li', 'focus-card hue'); tint(li, list?.color); li.style.setProperty('--i', String(i));
+  // The pips and the cards are kept from one redraw to the next: a tick fills one pip and changes one card (its own
+  // transitions show it), and nothing on the stage leaves or arrives again.
+  const pips = $('focus-progress');
+  if (pips.querySelectorAll('i').length !== total) pips.replaceChildren(...entries.map(() => el('i')), el('span'));
+  pips.querySelectorAll('i').forEach((pip, i) => pip.classList.toggle('on', i < doneCount));
+  pips.lastElementChild.textContent = `${doneCount} of ${total} done`;
+  const shown = new Map([...$('focus-cards').children].map(li => [li.dataset.task, li]));
+  arrange($('focus-cards'), entries.map(({ list, task }) => {
+    let li = shown.get(task.id);
+    if (!li) {
+      li = el('li', 'focus-card hue');
+      const label = el('label', 'check'), box = el('input'); box.type = 'checkbox';
+      label.append(box);
+      li.append(label, el('div'));
+    }
+    tint(li, list?.color);
     li.dataset.list = list.id; li.dataset.task = task.id;
-    if (task.done) li.dataset.done = '';
-    const label = el('label', 'check');
-    const box = el('input'); box.type = 'checkbox'; box.checked = task.done; box.disabled = finished; box.dataset.fk = 'f:' + task.id;
+    li.toggleAttribute('data-done', task.done);
+    const box = li.querySelector('input');
+    box.checked = task.done; box.disabled = finished; box.dataset.fk = 'f:' + task.id;
     box.setAttribute('aria-label', (task.done ? 'Reopen: ' : 'Done: ') + task.text);
-    label.append(box);
-    const words = el('div'); const steps = stepsOf(task);
-    words.append(el('b', '', task.text), el('small', '', (list.icon ? list.icon + ' ' : '') + list.name + (steps.length ? ` · ${steps.filter(s => s.done).length}/${steps.length} steps` : '')));
-    li.append(label, words);
+    const steps = stepsOf(task);
+    li.lastElementChild.replaceChildren(el('b', '', task.text), el('small', '', (list.icon ? list.icon + ' ' : '') + list.name + (steps.length ? ` · ${steps.filter(s => s.done).length}/${steps.length} steps` : '')));
     return li;
   }));
   $('focus-done-text').hidden = !finished;
@@ -4124,6 +4156,8 @@ function openStage({ fresh = false } = {}) {
   syncViewport();
   stage.showModal();
   sound.play(fresh ? 'pick' : 'open');
+  // the three cards rise in once, as the stage arrives (never again on a redraw)
+  riseIn($('focus-cards').children, { delay: 80, step: 2 * MOTION.stagger });
   $('focus-title').focus({ preventScroll: true });
   render({ flip: false, focus: 'none' });                    // the dock shows that a session is running
 }
@@ -4147,7 +4181,11 @@ $('focus-cards').addEventListener('change', event => {
   const box = event.target.closest('input');
   const card = box?.closest('.focus-card');
   if (!card) return;
-  setDone(card.dataset.task, box.checked, null, { listId: card.dataset.list, staged: true });
+  // the last of the three has the session's own voice (focus), so the task's own tick stays silent
+  const last = box.checked && !focusSession()?.celebrated && focusSession()?.items.filter(ref => !taskAt(ref).task.done).length === 1;
+  setDone(card.dataset.task, box.checked, null, { listId: card.dataset.list, staged: true, quiet: last });
+  // the card is kept, so its own transitions draw the mark and ease it to its done look; the box pops as it lands
+  if (box.checked && !calm.matches) box.animate([{ transform: 'scale(0.86)' }, { transform: 'scale(1.18)', offset: 0.45 }, { transform: 'none' }], { duration: MOTION.move, easing: MOTION.out });
   const session = focusSession();
   if (!session) { endFocus(); return; }
   const allDone = session.items.every(ref => taskAt(ref).task.done);
@@ -4325,7 +4363,7 @@ $('pin-toggle').addEventListener('click', () => {
   savePrefs();
   if (!account) store.save(state);         // as above: the pinned list must still be there, under the same id, next time
   $('pin-toggle').setAttribute('aria-checked', String(on));
-  sound.play('tick');
+  sound.play('toggle', { on }); buzz(6);
 });
 
 /* ---------- joining a list someone shared (an invitation link ends in #join-…) ---------- */

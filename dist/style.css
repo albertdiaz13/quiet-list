@@ -1000,9 +1000,9 @@ dialog.stage {
   padding: calc(18px + var(--sat)) max(20px, env(safe-area-inset-right, 0px)) calc(14px + var(--sab)) max(20px, env(safe-area-inset-left, 0px));
   background: var(--room); color: var(--ink);
 }
-dialog.stage[open] { display: flex; justify-content: center; animation: stage-in 0.32s var(--ease-out); }
-dialog.stage::backdrop { background: var(--bg); }
-@keyframes stage-in { from { opacity: 0; transform: scale(1.03); } }
+dialog.stage[open] { display: flex; justify-content: center; animation: stage-in var(--t-enter) var(--ease-drawer); }
+dialog.stage::backdrop { background: var(--bg); animation: scrim-in var(--t-quick) var(--ease-out); }      /* the room comes up as the stage does: never one blank frame between them */
+@keyframes stage-in { from { opacity: 0; transform: scale(1.03); } 50% { opacity: 1; } }
 .stage-frame { flex: 1; min-width: 0; max-width: 620px; min-height: 0; display: flex; flex-direction: column; gap: 14px; position: relative; z-index: 1; }
 .stage-head { flex: none; }
 .kicker { font-size: 0.8125rem; font-weight: 700; letter-spacing: 0.08em; text-transform: uppercase; color: var(--accent); }
@@ -1014,7 +1014,7 @@ dialog.stage::backdrop { background: var(--bg); }
 .focus-card {
   position: relative; display: grid; grid-template-columns: 58px minmax(0, 1fr); align-items: center; min-height: 96px; padding: 10px 18px 10px 6px;
   border-radius: 24px; background: var(--card); border: 1px solid var(--edge); box-shadow: var(--shadow); cursor: pointer;
-  animation: rise 0.42s var(--ease-out) both; animation-delay: calc(var(--i, 0) * 60ms + 80ms);
+  transition: background-color var(--t-move) var(--ease-out), box-shadow var(--t-move) var(--ease-out);      /* (the cards rise in once, from script, as the stage opens) */
 }
 .focus-card .check { width: 58px; height: 64px; }
 .focus-card .check input { width: 32px; height: 32px; border-width: 2.5px; }
@@ -1028,7 +1028,7 @@ dialog.stage::backdrop { background: var(--bg); }
 .stage.finished .focus-cards { flex: 0 1 auto; grid-auto-rows: auto; }
 .stage.finished .focus-card { min-height: 64px; cursor: default; }
 .stage.finished .focus-card b { font-size: 1.125rem; }
-.stage.finished h2 { font-size: 2.25rem; animation: roll 0.5s var(--spring); }
+.stage.finished h2 { font-size: 2.25rem; animation: roll var(--t-pop) var(--spring-pop); }
 .finale-layer { position: absolute; inset: 0; z-index: 5; width: 100%; height: 100%; pointer-events: none; }
 .pick-group { margin-top: 14px; }
 .pick-group > h3 { display: flex; align-items: center; gap: 8px; margin: 0 0 8px; }

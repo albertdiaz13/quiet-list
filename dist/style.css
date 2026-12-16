@@ -1748,7 +1748,8 @@ dialog.stage::backdrop { background: var(--bg); }
 }
 .lock-at svg { width: 13px; height: 13px; }
 .theme-card .lock-at { position: absolute; top: 13px; right: 13px; }
-.pack-card .lock-at { margin-left: auto; }
+/* on a sound pack it is a tag on the card's corner: the row has no room to spare for it on a narrow phone */
+.pack-card .lock-at { position: absolute; top: -9px; right: -5px; padding: 1px 7px 1px 5px; box-shadow: 0 2px 6px -2px oklch(0 0 0 / 0.35); }
 
 @media (prefers-reduced-motion: reduce) {
   #trying-bar, .plus-fly { display: none !important; }

@@ -3547,7 +3547,19 @@ const cleanSweep = watched(async page => {
   assert.deepEqual([first.moments, first.finales, first.buzz, await tallies(page)], [['alldone'], [], [12], [131, 11]], 'one light tap, as for any task; no finale; nothing counted');
   assert.ok(first.cues.includes('clear') && !first.cues.includes('cleansweep'));
   assert.deepEqual([await page.textContent('#empty-title'), await page.textContent('#empty-text'), await page.textContent('#clear-done')], ['All done', 'Pull up to sweep clean', 'Sweep clean']);
+  // (when the sweep happened, and when the room began to dim, in the page's own time)
+  await page.evaluate(() => {
+    document.addEventListener('quiet:sweep', () => { window.__sweptAt = performance.now(); }, { once: true });
+    const watch = new MutationObserver(() => { if (!document.getElementById('moment').hidden) { window.__dimmedAt = performance.now(); watch.disconnect(); } });
+    watch.observe(document.getElementById('moment'), { attributes: true, attributeFilter: ['hidden'] });
+  });
   await page.tap('#clear-done'); await page.waitForTimeout(1300);
+  const dimmed = await page.evaluate(() => window.__dimmedAt - window.__sweptAt);
+  assert.ok(dimmed >= 110 && dimmed < 700, `the swept rows are seen leaving before the room dims, and the card is not long in coming (${Math.round(dimmed)}ms)`);
+  assert.deepEqual(await page.evaluate(() => { const scrim = getComputedStyle(document.querySelector('#moment .moment-scrim')); return [document.getElementById('moment').classList.contains('clean'), /saturate/.test(scrim.backdropFilter || scrim.webkitBackdropFilter), document.querySelector('.moment-bloom').classList.contains('on')]; }),
+    [true, true, true], 'the room is turned down and its colour drained, and a light has come up behind the card');
+  assert.deepEqual(await page.evaluate(() => { const rest = document.getElementById('empty'); return [rest.classList.contains('unsettled'), +getComputedStyle(document.getElementById('empty-title')).opacity]; }), [true, 0],
+    'behind the card the list\'s rest still shows the noise: its words wait for the settling');
   const said = await heard(page);
   assert.deepEqual([said.moments, said.finales], [['cleansweep'], ['confetti']], 'the card and the chosen finale, at full size');
   assert.ok(said.cues.includes('cleansweep') && !said.cues.includes('sweep'), 'its own sound: ' + said.cues);
@@ -3564,6 +3576,7 @@ const cleanSweep = watched(async page => {
   await page.tap('#sweep-card'); await page.waitForTimeout(500);
   assert.equal(await page.isVisible('#moment'), false);
   assert.deepEqual([await page.textContent('#empty-title'), await page.textContent('#count'), await page.locator('#empty .quiet-art path').count(), await page.getAttribute('#empty', 'data-kind')], ['All quiet', 'All quiet', 3, 'quiet']);
+  assert.deepEqual(await page.evaluate(() => ['unsettled', 'settle'].map(name => document.getElementById('empty').classList.contains(name))), [false, true], 'as the card leaves, the waves are seen settling to one still line');
   assert.equal(await page.isVisible('#done-wrap'), false);
   // Undo: the tasks, both counts, and the list's state
   await page.tap('#toast-undo'); await page.waitForTimeout(500);
@@ -3688,6 +3701,8 @@ const listsScreenSweep = watched(async page => {
   assert.deepEqual([said.moments, said.finales, await page.getAttribute('#app', 'data-view')], [['cleansweep'], ['confetti'], 'home']);
   assert.ok(said.cues.includes('cleansweep'));
   assert.deepEqual(await texts(page, 'sweep-plus', 'sweep-total', 'sweep-count'), ['+3', '133', 'Your first clean sweep']);
+  assert.deepEqual(await page.evaluate(() => [getComputedStyle(document.getElementById('sweep-plus')).getPropertyValue('--h').trim(), document.documentElement.style.getPropertyValue('--h').trim()]), ['152', '80'],
+    'its "+3" wears the swept list\'s colour (green), not the open list\'s (marigold)');
   await page.tap('#sweep-card'); await page.waitForTimeout(500);
   assert.deepEqual([await page.isVisible('#moment'), await page.textContent('#lists .tile-row:nth-child(3) .tile-count'), await page.textContent('#tally-chip')], [false, 'All quiet', '133 cleared']);
   assert.equal(await page.locator('#lists .tile-row:nth-child(3)[data-can-sweep]').count(), 0);

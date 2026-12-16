@@ -111,6 +111,21 @@ button, a tap outside, Escape, or by dragging the handle down. They never enter 
 home-indicator areas, and sit on top of the keyboard when it is open. Nothing waits on an animation. With Reduce Motion on, nothing
 slides, scales or sweeps: screens swap at once, sheets use a short fade, and celebrations are described instead of animated.
 
+**Themes and sound packs.** Ten themes: Jewel, Velvet Noir, Neon Arcade, Aurora, Deep Sea, Blossom, Moonstone, Black Gold, Sunset
+Lacquer and Light (plus Match phone). The four newest are made to be rewards, and each has something no other theme has. Deep Sea
+is ultramarine water: daylight comes down in shafts from the surface, living light glows far below, and a list's header floats on
+a line of cyan. Blossom is cherry-blossom pink on warm pearl, with petals in and out of focus and every card trimmed in pink. Moonstone is a silver-grey stone with a
+band of light across it, and every open card is rimmed with one hairline that runs blue, lilac, sea-green and rose. Black Gold is
+the only theme that takes the colour off a list's header: black lacquer, the title and the finished ticks in gold, and the list's
+colour kept as three small lights (its dot, the bar that fills, the add button). A theme with its own room colour and accent keeps
+them everywhere (selected text, search matches, chosen dates and icons, finished rows, sheet footers, the toast), so a warm list
+never tints them brown or beige, and such a room takes no colour washes at all. As frosted glass, a banner never thins past 90%, so it
+reads over the darkest header, and the pale reward themes and Black Gold keep their sheets nearly whole at 100%.
+Settings → Sounds chooses one of five packs that voice every cue: Classic (the original), Glass, Wood, Arcade and Hush, the
+quietest; choosing one plays a short phrase in it. The grandest cue (the last done task swept from a finished list) ends on a
+chord that is held for about a second and a half in every pack. The audio engine sleeps half a minute after the last cue and
+wakes as the next finger lands.
+
 **Task cards.** Settings → Task cards paints every task card in one style, whatever each list's colour: List colour (the
 default), Candy, Ocean glass, Sunset, Mint, Midnight neon or Paper. Each style brings its own ink, so it keeps its contrast on every
 theme and surface (measured). It is a per-device choice.

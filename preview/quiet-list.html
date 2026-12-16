@@ -25,7 +25,7 @@
   /* the room's light, and the slow drift behind the lists on the Lists screen */
   --glow-1: oklch(0.52 0.22 300 / 0.42); --glow-2: oklch(0.5 0.18 258 / 0.3);
   --drift-1: oklch(0.55 0.22 302 / 0.55); --drift-2: oklch(0.55 0.17 250 / 0.45); --drift-3: oklch(0.6 0.2 345 / 0.32);
-  --accent-lc: 0.84 0.11;
+  --accent-lc: 0.84 0.11;                           /* the accent; a theme may also name what its translucent fills are made of (--fill-lc) */
   --on-accent-lc: 0.17 0.04;
   /* A list's colour: its own lightness, chroma and hues (set from script, per colour), so a yellow
      is really yellow and a red really red. Themes only tone it (--tone-l, --tone-c). */
@@ -41,7 +41,7 @@
   --lift: inset 0 1px 0 var(--shine), 0 22px 44px -12px oklch(0 0 0 / 0.7);
   --scrim: oklch(0.08 0.015 290 / 0.62);
   --grain: 0.05;
-  --wash-a: 0.5;                    /* how strongly a list's colour fills its card on the Lists screen */
+  --wash-a: 0;                      /* a wash of colour over a surface (a Due soon row, an earned trophy). Only a room that takes its hue from the list (Light, Sunset) has one: over a dark room a warm wash turns to mud, and over pearl to beige */
   --rim-a: 0.5;
 
   /* Surfaces. Solid: every alpha is 1 and nothing is blurred. Frosted glass (below) lowers the
@@ -72,7 +72,7 @@
 :root[data-surface="glass"] {
   --sa: calc(1 - var(--glass) * 0.58);
   --ca: calc(1 - var(--glass) * 0.4);
-  --pa: calc(1 - var(--glass) * 0.3);
+  --pa: max(calc(1 - var(--glass) * 0.3), var(--pa-floor, 0));      /* a theme may say how thin its sheets can get (--pa-floor) */
   --wa: calc(1 - var(--glass) * 0.5);
   --frost: blur(calc(12px + var(--glass) * 16px)) saturate(1.5);
   --glow-strength: 0.5;             /* a little more light in the room, so the glass has something to hold */
@@ -103,7 +103,7 @@
   color-scheme: light;
 }
 :root[data-theme="light"][data-surface="glass"] { --glow-strength: 0.9; }
-:root[data-theme="light"], :root[data-theme="sunset"] { --glint: oklch(1 0 0 / 0.75); }      /* light passing over a pale card is white, never grey */
+:root:is([data-theme="light"], [data-theme="sunset"], [data-theme="blossom"], [data-theme="moonstone"]) { --glint: oklch(1 0 0 / 0.75); }      /* light passing over a pale card is white, never grey */
 @property --lit { syntax: "<number>"; inherits: true; initial-value: 0; }
 @property --far { syntax: "<number>"; inherits: false; initial-value: 0; }      /* not inherited: see .pane */
 
@@ -122,12 +122,62 @@
   --drift-1: oklch(0.6 0.27 335 / 0.6); --drift-2: oklch(0.7 0.16 200 / 0.5); --drift-3: oklch(0.55 0.25 295 / 0.45);
   --sunk-lc: 0.13 0.05; --line-lc: 0.6 0.18; --ink-lc: 0.985 0.006; --muted-lc: 0.83 0.04;
   --accent-lc: 0.88 0.2; --on-accent-lc: 0.14 0.04; --tone-c: 1.12;
-  --edge-lc: 0.82 0.2; --edge-a: 0.42; --glow-strength: 0.42; --grain: 0.03; --wash-a: 0.42; --rim-a: 0.85;
+  --edge-lc: 0.82 0.2; --edge-a: 0.42; --glow-strength: 0.42; --grain: 0.03; --rim-a: 0.85;
 }
 :root[data-theme="aurora"] {          /* Aurora: deep polar night with green, teal and violet light */
   --room-hue: 235; --bg-lc: 0.165 0.045; --glow-lc: 0.5 0.14; --surface-lc: 0.25 0.045; --surface-hi-lc: 0.285 0.048; --surface-lo-lc: 0.225 0.042;
   --drift-1: oklch(0.68 0.17 160 / 0.5); --drift-2: oklch(0.62 0.13 200 / 0.42); --drift-3: oklch(0.55 0.2 300 / 0.42);
   --sunk-lc: 0.2 0.04; --line-lc: 0.42 0.04; --muted-lc: 0.8 0.03; --accent-lc: 0.86 0.12;
+}
+:root[data-theme="deepsea"] {         /* Deep Sea: ultramarine water, daylight in shafts from the surface, living light far below */
+  --room-hue: 258; --bg-lc: 0.085 0.045; --surface-lc: 0.2 0.075; --surface-hi-lc: 0.24 0.085; --surface-lo-lc: 0.17 0.068;
+  --drift-1: oklch(0.74 0.13 195 / 0.5); --drift-2: oklch(0.56 0.19 262 / 0.5); --drift-3: oklch(0.52 0.2 292 / 0.38);
+  --sunk-lc: 0.135 0.058; --line-lc: 0.48 0.11; --ink-lc: 0.975 0.012; --muted-lc: 0.83 0.045;
+  --accent-lc: 0.87 0.13; --accent-h: 192; --on-accent-lc: 0.17 0.04;
+  --edge-lc: 0.84 0.12; --edge-h: 200; --edge-a: 0.26; --shine: oklch(0.92 0.08 200 / 0.2); --grain: 0.045;
+  --shadow: inset 0 1px 0 var(--shine), 0 14px 24px -16px oklch(0.72 0.14 196 / 0.6), 0 6px 16px -10px oklch(0 0 0 / 0.6);
+  --lift: inset 0 1px 0 var(--shine), 0 22px 44px -12px oklch(0.02 0.03 258 / 0.8), 0 0 34px -10px oklch(0.7 0.14 196 / 0.45);
+  --scrim: oklch(0.05 0.04 258 / 0.66);
+}
+:root[data-theme="blossom"] {         /* Blossom: cherry-blossom pinks on warm pearl; airy, with ink the colour of the branch */
+  --room-hue: 2; --bg-lc: 0.975 0.012; --surface-lc: 0.996 0.003; --surface-hi-lc: 1 0; --surface-lo-lc: 0.984 0.007;
+  --drift-1: oklch(0.89 0.08 2 / 0.36); --drift-2: oklch(0.9 0.07 358 / 0.3); --drift-3: oklch(0.9 0.07 346 / 0.32);
+  --sunk-lc: 0.952 0.011; --line-lc: 0.83 0.04; --ink-lc: 0.23 0.04; --muted-lc: 0.42 0.04;
+  --accent-lc: 0.5 0.19; --accent-h: 2; --on-accent-lc: 0.99 0.008;
+  --danger: oklch(0.51 0.21 25); --on-danger: oklch(0.99 0.01 25);
+  --edge-lc: 0.62 0.17; --edge-a: 0.3; --shine: oklch(1 0 0 / 0.9);      /* every card and field is trimmed in blossom pink */
+  --shadow: inset 0 1px 0 var(--shine), 0 8px 18px -12px oklch(0.55 0.16 0 / 0.5);
+  --lift: inset 0 1px 0 var(--shine), 0 22px 40px -14px oklch(0.42 0.12 0 / 0.42);
+  --scrim: oklch(0.3 0.05 350 / 0.38); --grain: 0.03;
+  --rim-a: 0.35; --ambient: 0.8;
+  --pa-floor: 0.94;                   /* pearl over a row of warm lists would go beige, so a sheet stays nearly whole */
+  color-scheme: light;
+}
+:root[data-theme="moonstone"] {       /* Moonstone: a silver-grey stone with light moving inside it, blue, lilac and sea-green; its cards are polished white */
+  --room-hue: 272; --bg-lc: 0.912 0.018; --surface-lc: 0.993 0.004; --surface-hi-lc: 1 0; --surface-lo-lc: 0.972 0.009;
+  --drift-1: oklch(0.84 0.1 238 / 0.7); --drift-2: oklch(0.85 0.09 308 / 0.6); --drift-3: oklch(0.9 0.07 190 / 0.6);
+  --sunk-lc: 0.935 0.014; --line-lc: 0.78 0.04; --ink-lc: 0.22 0.04; --muted-lc: 0.4 0.04;
+  --accent-lc: 0.47 0.16; --accent-h: 266; --on-accent-lc: 0.99 0.008;
+  --danger: oklch(0.51 0.21 25); --on-danger: oklch(0.99 0.01 25);
+  --edge-lc: 0.45 0.1; --edge-h: 262; --edge-a: 0.15; --shine: oklch(1 0 0 / 0.95);
+  --shadow: inset 0 1px 0 var(--shine), 0 8px 18px -12px oklch(0.5 0.13 262 / 0.45);
+  --lift: inset 0 1px 0 var(--shine), 0 22px 40px -14px oklch(0.38 0.1 270 / 0.45);
+  --scrim: oklch(0.26 0.04 280 / 0.4); --grain: 0.03;
+  --rim-a: 0.35; --ambient: 0.8;
+  --pa-floor: 0.94;
+  color-scheme: light;
+}
+:root[data-theme="gilt"] {            /* Black Gold: true black; gold only where light would catch: edges, marks, one passing glint */
+  --room-hue: 88; --bg-lc: 0 0; --surface-lc: 0.13 0.004; --surface-hi-lc: 0.19 0.005; --surface-lo-lc: 0.11 0.004;
+  --sunk-lc: 0.075 0.003; --line-lc: 0.52 0.07; --ink-lc: 0.972 0.012; --muted-lc: 0.79 0.022;
+  --accent-lc: 0.86 0.115; --accent-h: 88; --on-accent-lc: 0.17 0.03;
+  --fill-lc: 0.8 0.02;                /* gold is light here, never pigment: a gold wash over black would be brown, so what is chosen lifts to satin */
+  --edge-lc: 0.86 0.115; --edge-a: 0.3; --shine: oklch(0.92 0.1 92 / 0.34); --grain: 0.04;
+  --glint: oklch(0.93 0.11 92 / 0.34);
+  --foil: linear-gradient(150deg, oklch(0.93 0.09 96), oklch(0.82 0.125 86) 48%, oklch(0.7 0.12 74));      /* gold leaf, for the few solid gold things */
+  --shadow: inset 0 1px 0 var(--shine), 0 8px 18px -10px oklch(0 0 0 / 0.8);
+  --lift: inset 0 1px 0 var(--shine), 0 22px 44px -12px oklch(0 0 0 / 0.9), 0 0 0 1px oklch(0.86 0.115 88 / 0.3);
+  --scrim: oklch(0 0 0 / 0.72); --pa-floor: 0.9;      /* black stays black: no sepia from the lists behind a sheet */
 }
 :root[data-theme="sunset"] {          /* Sunset Lacquer: warm dusk, bright and glossy */
   --room-hue: initial; --glow-1: initial; --glow-2: initial; --drift-1: initial; --drift-2: initial; --drift-3: initial;
@@ -180,11 +230,124 @@
     radial-gradient(90% 50% at 60% 110%, oklch(0.55 0.12 200 / 0.3), transparent 65%),
     var(--bg);
 }
+:root[data-theme="deepsea"], :root[data-theme="deepsea"] .hue {
+  --room:
+    radial-gradient(circle at 17% 47%, oklch(0.86 0.13 190 / 0.45) 1px, oklch(0.8 0.13 190 / 0.13) 3px, transparent 7px),
+    radial-gradient(circle at 84% 55%, oklch(0.82 0.12 200 / 0.22) 2px, transparent 9px),
+    radial-gradient(circle at 71% 66%, oklch(0.86 0.13 185 / 0.45) 1px, oklch(0.8 0.13 185 / 0.13) 3px, transparent 6px),
+    radial-gradient(circle at 9% 74%, oklch(0.8 0.12 205 / 0.18) 3px, transparent 13px),
+    radial-gradient(circle at 38% 86%, oklch(0.86 0.13 180 / 0.45) 1px, oklch(0.8 0.13 180 / 0.13) 3px, transparent 7px),
+    radial-gradient(circle at 92% 82%, oklch(0.82 0.13 192 / 0.26) 2px, transparent 10px),
+    radial-gradient(130% 40% at 50% 112%, oklch(0.7 0.14 190 / 0.6), transparent 70%),                      /* the living light below */
+    linear-gradient(180deg, transparent 24%, oklch(var(--bg-lc) var(--room-hue) / 0.62) 56%, var(--bg) 80%),      /* the deep takes the shafts */
+    conic-gradient(from 138deg at 64% -16%, transparent 0deg, oklch(0.8 0.12 222 / 0.14) 4deg, transparent 9deg, oklch(0.84 0.12 210 / 0.4) 15deg, transparent 23deg,
+      oklch(0.8 0.12 218 / 0.2) 30deg, transparent 36deg, oklch(0.86 0.11 204 / 0.44) 46deg, transparent 58deg, oklch(0.8 0.12 222 / 0.2) 65deg, transparent 71deg,
+      oklch(0.82 0.12 214 / 0.12) 77deg, transparent 83deg, transparent 360deg),                              /* daylight, in shafts */
+    radial-gradient(150% 80% at 56% -14%, oklch(0.47 0.2 258 / 0.95), oklch(0.34 0.17 258 / 0.72) 48%, transparent 80%),   /* the lit water near the surface */
+    radial-gradient(80% 40% at 104% 58%, oklch(0.4 0.18 292 / 0.26), transparent 66%),
+    var(--bg);
+}
+:root[data-theme="blossom"], :root[data-theme="blossom"] .hue {
+  --room:
+    radial-gradient(circle 9px at 85% 19%, oklch(0.84 0.11 2 / 0.5) 62%, transparent),                      /* a few petals near the eye */
+    radial-gradient(circle 6px at 69% 8%, oklch(0.86 0.1 356 / 0.46) 60%, transparent),
+    radial-gradient(circle 11px at 11% 73%, oklch(0.84 0.11 6 / 0.48) 62%, transparent),
+    radial-gradient(circle 7px at 31% 91%, oklch(0.86 0.1 350 / 0.46) 60%, transparent),
+    radial-gradient(circle 5px at 52% 97%, oklch(0.85 0.11 2 / 0.42) 58%, transparent),
+    radial-gradient(circle 62px at 97% 12%, oklch(0.87 0.1 2 / 0.5) 60%, transparent),                      /* and blossom out of focus behind them */
+    radial-gradient(circle 88px at 78% 3%, oklch(0.88 0.09 356 / 0.44) 62%, transparent),
+    radial-gradient(circle 44px at 90% 27%, oklch(0.86 0.1 6 / 0.44) 58%, transparent),
+    radial-gradient(circle 96px at -2% 84%, oklch(0.88 0.09 6 / 0.46) 62%, transparent),
+    radial-gradient(circle 52px at 16% 96%, oklch(0.86 0.1 358 / 0.46) 58%, transparent),
+    radial-gradient(circle 30px at 24% 80%, oklch(0.88 0.09 348 / 0.42) 56%, transparent),
+    linear-gradient(174deg, oklch(0.988 0.012 75), oklch(0.978 0.017 24) 46%, oklch(0.955 0.034 2));
+}
+:root[data-theme="moonstone"], :root[data-theme="moonstone"] .hue {
+  --room:
+    linear-gradient(118deg, transparent 30%, oklch(0.995 0.008 232 / 0.9) 46%, transparent 61%),            /* the band of light that floats across the stone */
+    radial-gradient(82% 38% at 14% 2%, oklch(0.85 0.1 240 / 0.85), transparent 72%),
+    radial-gradient(66% 34% at 98% 30%, oklch(0.86 0.09 306 / 0.75), transparent 72%),
+    radial-gradient(60% 26% at 4% 70%, oklch(0.9 0.06 340 / 0.5), transparent 72%),
+    radial-gradient(96% 40% at 78% 108%, oklch(0.88 0.08 192 / 0.8), transparent 70%),
+    linear-gradient(165deg, oklch(0.925 0.016 262), oklch(0.9 0.022 288));
+}
+:root[data-theme="gilt"], :root[data-theme="gilt"] .hue {
+  --room: radial-gradient(90% 150px at 50% 0%, oklch(0.8 0.01 90 / 0.13), transparent), var(--bg);
+}
 :root[data-theme="sunset"], :root[data-theme="sunset"] .hue {
   --room:
     radial-gradient(110% 50% at 10% -6%, oklch(var(--glow-lc) var(--h) / var(--glow-strength)), transparent 60%),
     linear-gradient(172deg, oklch(0.955 0.045 75), oklch(0.91 0.065 35) 48%, oklch(0.87 0.075 345));
 }
+/* Deep Sea: every card is lit from above, as things are under water, and a list's header floats on the
+   water with a line of cyan light where it meets it. */
+:root[data-theme="deepsea"] .card { background-image: linear-gradient(180deg, oklch(0.5 0.15 245 / 0.34), transparent 62%); }
+:root[data-theme="deepsea"] :is(#list, .pane.ghost) > .bar { box-shadow: inset 0 -1px 0 oklch(1 0 0 / 0.12), 0 1.5px 0 oklch(0.88 0.13 192 / 0.85), 0 12px 26px -16px oklch(0.76 0.14 196 / 0.6); }
+/* Motes of living light hang in the water, and drift on the Lists screen. */
+:root[data-theme="deepsea"] #home::before {
+  background:
+    radial-gradient(circle at 30% 38%, oklch(0.86 0.13 188 / 0.5) 1px, oklch(0.8 0.13 188 / 0.14) 3px, transparent 8px),
+    radial-gradient(circle at 62% 30%, oklch(0.82 0.12 200 / 0.26) 2px, transparent 11px),
+    radial-gradient(circle at 70% 66%, oklch(0.86 0.13 184 / 0.5) 1px, oklch(0.8 0.13 184 / 0.14) 3px, transparent 7px),
+    radial-gradient(circle at 26% 70%, oklch(0.82 0.13 196 / 0.3) 2px, transparent 10px),
+    radial-gradient(circle at 48% 52%, oklch(0.86 0.13 190 / 0.4) 1px, transparent 6px),
+    radial-gradient(32% 26% at 22% 30%, var(--drift-2), transparent 70%),
+    radial-gradient(30% 24% at 78% 52%, var(--drift-3), transparent 70%),
+    radial-gradient(40% 24% at 46% 78%, var(--drift-1), transparent 70%);
+}
+/* Blossom: on the Lists screen the blooms are out-of-focus petals, drifting. */
+:root[data-theme="blossom"] #home::before {
+  background:
+    radial-gradient(circle 10px at 34% 36%, oklch(0.88 0.085 2 / 0.5) 70%, transparent),
+    radial-gradient(circle 15px at 58% 60%, oklch(0.9 0.075 352 / 0.42) 70%, transparent),
+    radial-gradient(circle 8px at 68% 34%, oklch(0.89 0.08 8 / 0.46) 70%, transparent),
+    radial-gradient(circle 12px at 28% 72%, oklch(0.9 0.075 356 / 0.42) 70%, transparent),
+    radial-gradient(circle 70px at 72% 22%, var(--drift-1) 60%, transparent),
+    radial-gradient(circle 100px at 22% 56%, var(--drift-2) 62%, transparent),
+    radial-gradient(circle 56px at 66% 78%, var(--drift-3) 58%, transparent);
+}
+/* and a blush sits in the lower corner of each open card */
+:root[data-theme="blossom"] .card { background-image: linear-gradient(122deg, transparent 58%, oklch(0.93 0.055 2 / 0.7)); }
+/* Moonstone: the sheen lives in the cards too, a breath of blue at one corner and lilac at the other. */
+:root[data-theme="moonstone"] .card { background-image: linear-gradient(112deg, oklch(0.94 0.045 232 / 0.6), transparent 34%, transparent 66%, oklch(0.94 0.045 318 / 0.55)); }
+/* and each open card is rimmed like a cut stone: one hairline that runs blue, lilac, sea-green, rose (a starred card keeps its gold, the card styles their own rims) */
+:root[data-theme="moonstone"][data-cards="list"] .row:not([data-done], [data-star]) .card { border-color: transparent; }
+:root[data-theme="moonstone"][data-cards="list"] .row:not([data-done], [data-star]) .card::before {
+  content: ""; position: absolute; inset: -1px; border-radius: inherit; padding: 1.5px; pointer-events: none;
+  background: linear-gradient(118deg, oklch(0.74 0.13 240), oklch(0.8 0.11 300) 34%, oklch(0.84 0.09 192) 66%, oklch(0.8 0.1 340));
+  -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0); -webkit-mask-composite: xor; mask: linear-gradient(#000 0 0) content-box exclude, linear-gradient(#000 0 0);
+}
+/* Black Gold: black lacquer and gold leaf. A list keeps its colour as three small lights (its dot, the bar that
+   fills, the button that adds); the rest is black, with gold where light would catch: the title, an edge, a
+   finished tick. No other theme takes the colour off a list's header, so this one is known at a glance. */
+:root[data-theme="gilt"] .card { background-image: linear-gradient(180deg, oklch(1 0 0 / 0.05), transparent 70%); }
+:root[data-theme="gilt"] .tile { border-color: oklch(0.88 0.11 90 / 0.5); }
+:root[data-theme="gilt"] #home .dock-btn.primary { background: var(--foil); color: oklch(0.2 0.04 80); box-shadow: inset 0 1px 0 oklch(1 0 0 / 0.5), 0 8px 20px -8px oklch(0.8 0.12 85 / 0.6); }
+:root[data-theme="gilt"] :where(.sheet) h3, :root[data-theme="gilt"] .brand { color: var(--accent); }
+:root[data-theme="gilt"] #home::before { display: none; }       /* nothing drifts in a black room; the one light is still */
+:root[data-theme="gilt"] :is(#list, .pane.ghost) > .bar {
+  --ink: oklch(var(--ink-lc) var(--room-hue)); --muted: oklch(var(--muted-lc) var(--room-hue)); color: var(--ink);
+  background: linear-gradient(180deg, oklch(0.21 0.014 88), oklch(0.11 0.007 88) 58%, oklch(0.075 0.004 88));
+  box-shadow: inset 0 -1.5px 0 oklch(0.86 0.115 88 / 0.8), 0 16px 34px -20px oklch(var(--tint-l) var(--tint-c) var(--h) / 0.9);
+}
+:root[data-theme="gilt"] :is(#list, .pane.ghost) > .bar .title { color: oklch(0.9 0.1 90); }
+:root[data-theme="gilt"] :is(#list, .pane.ghost) > .bar .title:not(.has-icon)::before { box-shadow: inset 0 1px 0 oklch(1 0 0 / 0.35), 0 0 12px 1px var(--jewel-glow); }
+:root[data-theme="gilt"] :is(#list, .pane.ghost) > .bar .dock-btn.primary { background: var(--jewel); color: var(--on-tile); }
+:root[data-theme="gilt"] #list > .bar :focus-visible { outline-color: var(--accent); }
+@media (hover: hover) { :root[data-theme="gilt"] #list > .bar .dock-btn:not(.primary):hover { background: oklch(var(--ink-lc) var(--room-hue) / 0.1); } }
+:root[data-theme="gilt"] .progress { background: oklch(0.86 0.115 88 / 0.22); }
+:root[data-theme="gilt"] .progress i { background: var(--jewel); }
+/* a finished tick is a gold coin (the card styles keep their own) */
+:root[data-theme="gilt"][data-cards="list"] .check input:checked, :root[data-theme="gilt"] .focus-card .check input:checked { background: var(--foil); }
+:root[data-theme="gilt"][data-cards="list"] .check input::after, :root[data-theme="gilt"] .focus-card .check input::after { border-color: oklch(0.2 0.04 80); }
+/* Today is a black plaque with a gold rim, not an amber card */
+:root[data-theme="gilt"] .today-tile {
+  color: var(--ink); background: linear-gradient(180deg, oklch(0.19 0.012 88), oklch(0.09 0.005 88));
+  border-color: oklch(0.86 0.115 88 / 0.62); box-shadow: inset 0 1px 0 oklch(0.92 0.1 92 / 0.3), 0 14px 30px -18px oklch(0.8 0.12 85 / 0.55);
+}
+:root[data-theme="gilt"] .today-tile :is(.today-title, .today-mark) { color: var(--accent); }
+:root[data-theme="gilt"] .today-tile[data-late] { border-color: oklch(0.72 0.17 22 / 0.8); box-shadow: inset 0 1px 0 oklch(1 0 0 / 0.12), 0 14px 30px -18px oklch(0.6 0.19 25 / 0.7); }
+:root[data-theme="gilt"] .today-tile[data-late] :is(.today-title, .today-mark) { color: var(--danger); }
 /* Text size (Settings). Everything is sized in rem, so the whole app scales together. */
 :root[data-size="s"] { font-size: 93.75%; }
 :root[data-size="l"] { font-size: 112.5%; }
@@ -210,7 +373,7 @@ body::after {
   content: ""; position: fixed; inset: 0; z-index: 50; pointer-events: none; opacity: calc(var(--grain) * 0.6);
   background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='160' height='160'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.9' numOctaves='2' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='160' height='160' filter='url(%23n)'/%3E%3C/svg%3E");
 }
-::selection { background: oklch(var(--accent-lc) var(--h) / 0.35); color: var(--ink); }
+::selection { background: oklch(var(--fill-lc, var(--accent-lc)) var(--accent-h, var(--h)) / 0.35); color: var(--ink); }
 input, textarea { caret-color: var(--accent); }
 button, input, textarea { font: inherit; color: inherit; }
 button { cursor: pointer; border: 0; background: none; padding: 0; touch-action: manipulation; }
@@ -322,7 +485,7 @@ kbd { font: 600 0.8em var(--font-body); padding: 1px 6px; border-radius: 6px; ba
 .pulse-chip.streak[data-hot="1"] { background: oklch(0.7 0.18 45 / 0.16); border-color: oklch(0.72 0.18 45 / 0.4); }
 .pulse-chip.streak[data-hot="2"] { background: linear-gradient(100deg, oklch(0.7 0.2 35 / 0.24), oklch(0.75 0.18 75 / 0.24)); border-color: oklch(0.75 0.18 55 / 0.55); box-shadow: 0 0 16px -4px oklch(0.72 0.2 45 / 0.6); }
 @keyframes flicker { 0%, 100% { transform: scale(1) rotate(0); } 30% { transform: scale(1.08, 0.94) rotate(-3deg); } 60% { transform: scale(0.95, 1.07) rotate(2deg); } }
-.pulse-chip.due { color: var(--ink); background: oklch(var(--accent-lc) var(--accent-h, var(--h)) / 0.16); border-color: oklch(var(--accent-lc) var(--accent-h, var(--h)) / 0.45); cursor: pointer; min-height: 36px; }
+.pulse-chip.due { color: var(--ink); background: oklch(var(--fill-lc, var(--accent-lc)) var(--accent-h, var(--h)) / 0.16); border-color: oklch(var(--accent-lc) var(--accent-h, var(--h)) / 0.45); cursor: pointer; min-height: 36px; }
 .pulse-chip.due svg { color: var(--accent); animation: ring-bell 3s ease-in-out 1s infinite; transform-origin: 50% 15%; }
 .pulse-chip.due[data-late] { background: color-mix(in oklch, var(--danger) 16%, transparent); border-color: color-mix(in oklch, var(--danger) 55%, transparent); }
 .pulse-chip.due[data-late] svg { color: var(--danger); }
@@ -380,7 +543,7 @@ kbd { font: 600 0.8em var(--font-body); padding: 1px 6px; border-radius: 6px; ba
 .ring circle { fill: none; stroke-width: 3; }
 .ring-track { stroke: oklch(var(--ink-lc) var(--h) / 0.14); }
 .tile .ring-track { stroke: var(--on-tile); stroke-opacity: 0.25; }
-.ring-arc { stroke: oklch(var(--accent-lc) var(--h)); stroke-linecap: round; stroke-dasharray: var(--p) 100; transition: stroke-dasharray 0.7s var(--ease-out); filter: drop-shadow(0 0 3px oklch(var(--accent-lc) var(--h) / 0.6)); }
+.ring-arc { stroke: var(--accent); stroke-linecap: round; stroke-dasharray: var(--p) 100; transition: stroke-dasharray 0.7s var(--ease-out); filter: drop-shadow(0 0 3px oklch(var(--accent-lc) var(--accent-h, var(--h)) / 0.6)); }
 .ring-arc[style*="--p: 0;"] { opacity: 0; }
 .glint .ring-arc { animation: ring-fill 1.1s var(--ease-out) both; animation-delay: calc(min(var(--i, 0), 6) * 60ms + 150ms); }
 @keyframes ring-fill { from { stroke-dasharray: 0 100; } }
@@ -388,7 +551,7 @@ kbd { font: 600 0.8em var(--font-body); padding: 1px 6px; border-radius: 6px; ba
 .mark-dot { width: 13px; height: 13px; border-radius: 50%; background: var(--jewel); box-shadow: inset 0 1px 0 oklch(1 0 0 / 0.35), 0 3px 8px -2px var(--jewel-glow); }
 .mark-icon { font-size: 1.125rem; line-height: 1; }
 .tile .mark-dot, .tile .tile-mark[data-full] .mark-dot { background: var(--on-tile); box-shadow: none; }
-.tile-mark[data-full] .mark-dot { background: oklch(var(--accent-lc) var(--h)); box-shadow: 0 0 10px oklch(var(--accent-lc) var(--h) / 0.8); }
+.tile-mark[data-full] .mark-dot { background: var(--accent); box-shadow: 0 0 10px oklch(var(--accent-lc) var(--accent-h, var(--h)) / 0.8); }
 .glint .tile-row:not([aria-current]) { animation: tile-in 0.55s var(--ease-out) both; animation-delay: calc(min(var(--i, 0), 8) * 45ms); }
 @keyframes tile-in { from { opacity: 0; transform: translateY(14px) scale(0.97); } }
 .tile-name { font: 700 1.1875rem/1.2 var(--font-display); letter-spacing: -0.015em; overflow-wrap: anywhere; }
@@ -404,7 +567,7 @@ kbd { font: 600 0.8em var(--font-body); padding: 1px 6px; border-radius: 6px; ba
 @media (hover: hover) { .handle:hover, .handle:focus-visible { opacity: 1; } }
 .ghost-btn {
   display: flex; align-items: center; justify-content: center; gap: 8px; width: 100%; min-height: 56px; margin-top: 10px;
-  border-radius: var(--r-tile); border: 1px dashed oklch(var(--line-lc) var(--h) / 0.9); color: var(--muted); font-weight: 600;
+  border-radius: var(--r-tile); border: 1px dashed oklch(var(--line-lc) var(--room-hue, var(--h)) / 0.9); color: var(--muted); font-weight: 600;
   transition: color 0.2s, background-color 0.2s, transform 0.15s var(--ease-out);
 }
 .ghost-btn.small { min-height: 48px; margin-top: 8px; border-radius: 15px; }
@@ -420,7 +583,7 @@ kbd { font: 600 0.8em var(--font-body); padding: 1px 6px; border-radius: 6px; ba
 .notice > span:first-of-type { flex: 1; min-width: 0; }
 .notice b { display: block; font-weight: 700; }
 .notice small { display: block; font-size: 0.8125rem; color: var(--muted); }
-.notice-go { flex: none; display: grid; place-items: center; min-height: 40px; padding: 0 14px; border-radius: 13px; font-weight: 700; color: var(--accent); background: oklch(var(--accent-lc) var(--accent-h, var(--h)) / 0.13); }
+.notice-go { flex: none; display: grid; place-items: center; min-height: 40px; padding: 0 14px; border-radius: 13px; font-weight: 700; color: var(--accent); background: oklch(var(--fill-lc, var(--accent-lc)) var(--accent-h, var(--h)) / 0.13); }
 
 /* ---------- list header ---------- */
 .bar-title { flex: 1; min-width: 0; padding: 0 4px; }
@@ -485,7 +648,7 @@ kbd { font: 600 0.8em var(--font-body); padding: 1px 6px; border-radius: 6px; ba
 .row[data-swipe="complete"] { background: var(--accent); color: var(--on-accent); }
 .row[data-swipe="delete"] { background: var(--danger); color: var(--on-danger); }
 /* An open task has a first stop on the way left: let go there and its steps open. Further, it deletes. */
-.row[data-swipe="delete"][data-can-step]:not([data-armed]) { background: oklch(var(--sunk-lc) var(--h)); color: var(--ink); }
+.row[data-swipe="delete"][data-can-step]:not([data-armed]) { background: var(--sunk); color: var(--ink); }
 .row[data-swipe], .tile-row[data-swipe] { overflow: hidden; }
 .reveal { position: absolute; top: 0; bottom: 0; width: 76px; display: grid; place-items: center; opacity: 0; }
 .reveal svg { grid-area: 1 / 1; transition: transform 0.2s var(--spring), opacity 0.12s; }
@@ -524,7 +687,7 @@ kbd { font: 600 0.8em var(--font-body); padding: 1px 6px; border-radius: 6px; ba
 .row-ghost { z-index: 4; pointer-events: none; margin: 0; list-style: none; display: block; }
 .row-ghost .card { background: var(--surface-hi); }
 .capture.pulse { animation: pulse 0.45s var(--ease-out); }
-@keyframes pulse { from { box-shadow: 0 0 0 0 oklch(var(--accent-lc) var(--h) / 0.55); } to { box-shadow: 0 0 0 14px oklch(var(--accent-lc) var(--h) / 0); } }
+@keyframes pulse { from { box-shadow: 0 0 0 0 oklch(var(--accent-lc) var(--accent-h, var(--h)) / 0.55); } to { box-shadow: 0 0 0 14px oklch(var(--accent-lc) var(--accent-h, var(--h)) / 0); } }
 .text {
   text-align: left; padding: 16px 2px 16px 0; min-height: 58px; width: 100%; border-radius: 8px;
   font-size: 1.125rem; font-weight: 550; line-height: 1.32; letter-spacing: -0.005em; color: var(--ink);
@@ -547,9 +710,9 @@ kbd { font: 600 0.8em var(--font-body); padding: 1px 6px; border-radius: 6px; ba
 .spread-slot {
   position: absolute; left: 0; right: 0; height: 0; display: flex; align-items: center; justify-content: center; gap: 8px; z-index: 2;
   border-radius: var(--r-row); border: 2px dashed var(--accent); color: var(--accent); font-weight: 700; overflow: hidden; opacity: 0; pointer-events: none;
-  background: oklch(var(--accent-lc) var(--h) / 0.1);
+  background: oklch(var(--fill-lc, var(--accent-lc)) var(--accent-h, var(--h)) / 0.1);
 }
-.spread-slot.armed { border-style: solid; background: oklch(var(--accent-lc) var(--h) / 0.22); }
+.spread-slot.armed { border-style: solid; background: oklch(var(--fill-lc, var(--accent-lc)) var(--accent-h, var(--h)) / 0.22); }
 .rows, .tiles { position: relative; }
 .row.draft .card { box-shadow: 0 0 0 2px var(--accent), var(--shadow); }
 .row.found .card { animation: found 1.6s var(--ease); }
@@ -563,7 +726,7 @@ kbd { font: 600 0.8em var(--font-body); padding: 1px 6px; border-radius: 6px; ba
 .is-dragging, .is-dragging * { cursor: grabbing !important; }
 
 /* done rows are quieter and sit lower */
-.row[data-done] .card { background: oklch(var(--sunk-lc) var(--h) / calc(var(--sa) * 0.6)); box-shadow: none; }
+.row[data-done] .card { background: oklch(var(--sunk-lc) var(--room-hue, var(--h)) / calc(var(--sa) * 0.6)); box-shadow: none; }
 .row[data-done] .text { cursor: default; font-weight: 450; }
 .row-x { width: 44px; height: 58px; display: grid; place-items: center; color: var(--muted); }
 @media (hover: hover) { .row-x:hover { color: var(--danger); } }
@@ -645,11 +808,11 @@ kbd { font: 600 0.8em var(--font-body); padding: 1px 6px; border-radius: 6px; ba
   position: absolute; left: 50%; bottom: calc(24px + var(--sab)); z-index: 20; transform: translateX(-50%);
   display: flex; align-items: center; gap: 4px; max-width: min(440px, calc(100% - 32px)); width: max-content;
   padding: 4px 4px 4px 18px; min-height: 54px; border-radius: 20px;
-  background: oklch(var(--ink-lc) var(--h) / 0.95); color: var(--bg); box-shadow: 0 18px 40px -10px oklch(0 0 0 / 0.6); font-size: 0.9375rem; font-weight: 600;
+  background: oklch(var(--ink-lc) var(--room-hue, var(--h)) / 0.95); color: var(--bg); box-shadow: 0 18px 40px -10px oklch(0 0 0 / 0.6); font-size: 0.9375rem; font-weight: 600;
   animation: toast-in 0.32s var(--spring);
 }
 #toast-text { flex: 1; min-width: 0; padding: 8px 8px 8px 0; }
-#toast-undo { min-height: 44px; padding: 0 16px; border-radius: 15px; font-weight: 800; color: inherit; background: oklch(var(--bg-lc) var(--h) / 0.16); flex: none; }
+#toast-undo { min-height: 44px; padding: 0 16px; border-radius: 15px; font-weight: 800; color: inherit; background: oklch(var(--bg-lc) var(--room-hue, var(--h)) / 0.16); flex: none; }
 #toast-undo:focus-visible { outline-color: var(--bg); }
 @keyframes toast-in { from { opacity: 0; transform: translate(-50%, 18px) scale(0.92); } }
 #release-hint {
@@ -698,7 +861,7 @@ dialog.sheet::backdrop { background: var(--scrim); animation: scrim-in 0.3s ease
 .sheet-body:last-child { padding-bottom: calc(22px + var(--sab)); }
 .sheet-foot {
   flex: none; display: flex; align-items: center; flex-wrap: wrap; gap: 8px; padding: 12px 16px calc(12px + var(--sab));
-  border-top: 1px solid var(--edge); background: oklch(var(--sunk-lc) var(--h) / calc(var(--pa) * 0.6));
+  border-top: 1px solid var(--edge); background: oklch(var(--sunk-lc) var(--room-hue, var(--h)) / calc(var(--pa) * 0.6));
 }
 .kb-open .sheet-foot { padding-bottom: 12px; }                 /* the keyboard already covers the home indicator */
 .kb-open .sheet-body:last-child { padding-bottom: 22px; }
@@ -733,7 +896,7 @@ legend b { color: var(--ink); font-weight: 800; }
   background: var(--well); border: 1.5px solid transparent; transition: transform 0.25s var(--spring), border-color 0.2s, background-color 0.2s;
 }
 .icon-pick span:empty::before { content: ""; width: 18px; height: 2px; border-radius: 1px; background: var(--muted); transform: rotate(-45deg); }
-.icon-pick input:checked + span { border-color: var(--accent); background: oklch(var(--accent-lc) var(--h) / 0.16); transform: scale(1.08); }
+.icon-pick input:checked + span { border-color: var(--accent); background: oklch(var(--fill-lc, var(--accent-lc)) var(--accent-h, var(--h)) / 0.16); transform: scale(1.08); }
 .icon-pick input:focus-visible + span { outline: 3px solid var(--accent); outline-offset: 2px; }
 .icon-pick input:disabled + span { opacity: 0.4; }
 .error { color: var(--danger); font-size: 0.875rem; min-height: 1.3em; margin-top: 4px; }
@@ -771,7 +934,7 @@ legend b { color: var(--ink); font-weight: 800; }
 .setting.stacked .note { clear: both; padding-top: 6px; }
 #list-extras .setting { margin-top: 8px; }
 .switch {
-  position: relative; flex: none; width: 60px; height: 36px; border-radius: 18px; background: oklch(var(--ink-lc) var(--h) / 0.16); border: 1px solid var(--edge);
+  position: relative; flex: none; width: 60px; height: 36px; border-radius: 18px; background: oklch(var(--ink-lc) var(--room-hue, var(--h)) / 0.16); border: 1px solid var(--edge);
   transition: background-color 0.2s;
 }
 .switch::before { content: ""; position: absolute; inset: -6px 0; }      /* taller touch target */
@@ -781,7 +944,7 @@ legend b { color: var(--ink); font-weight: 800; }
 }
 .switch[aria-checked="true"] { background: var(--jewel); }
 .switch[aria-checked="true"]::after { transform: translateX(24px); }
-.segmented { clear: both; display: grid; grid-template-columns: repeat(3, 1fr); gap: 4px; padding: 4px; border-radius: 15px; background: oklch(var(--ink-lc) var(--h) / 0.08); }
+.segmented { clear: both; display: grid; grid-template-columns: repeat(3, 1fr); gap: 4px; padding: 4px; border-radius: 15px; background: oklch(var(--ink-lc) var(--room-hue, var(--h)) / 0.08); }
 .segmented.two { grid-template-columns: repeat(2, 1fr); }
 .segmented label { margin: 0; position: relative; }
 .segmented input { position: absolute; inset: 0; opacity: 0; margin: 0; cursor: pointer; }
@@ -853,7 +1016,7 @@ dialog.stage::backdrop { background: var(--bg); }
 .focus-card b { display: block; font: 700 1.5rem/1.22 var(--font-display); letter-spacing: -0.02em; overflow-wrap: anywhere; }
 .focus-card small { display: flex; align-items: center; gap: 7px; margin-top: 6px; font-size: 0.875rem; font-weight: 500; color: var(--muted); }
 .focus-card small::before { content: ""; width: 10px; height: 10px; border-radius: 50%; background: var(--jewel); flex: none; }
-.focus-card[data-done] { background: oklch(var(--sunk-lc) var(--h) / calc(var(--sa) * 0.6)); box-shadow: none; }
+.focus-card[data-done] { background: oklch(var(--sunk-lc) var(--room-hue, var(--h)) / calc(var(--sa) * 0.6)); box-shadow: none; }
 .focus-card[data-done] b { color: var(--muted); text-decoration: line-through; text-decoration-thickness: 2px; }
 .stage-foot { flex: none; display: flex; align-items: center; gap: 8px; min-height: 54px; }
 .stage.finished .focus-cards { flex: 0 1 auto; grid-auto-rows: auto; }
@@ -908,7 +1071,7 @@ dialog.stage::backdrop { background: var(--bg); }
 .result small { display: flex; align-items: center; gap: 6px; color: var(--muted); font-size: 0.8125rem; font-weight: 500; }
 .result small::before { content: ""; width: 10px; height: 10px; border-radius: 50%; background: var(--jewel); flex: none; }
 .result.is-done > span { text-decoration: line-through; color: var(--muted); }
-.result mark { background: oklch(var(--accent-lc) var(--h) / 0.3); color: inherit; border-radius: 4px; padding: 0 1px; }
+.result mark { background: oklch(var(--fill-lc, var(--accent-lc)) var(--accent-h, var(--h)) / 0.3); color: inherit; border-radius: 4px; padding: 0 1px; }
 
 /* ---------- combo badge, finale layer, trophy banner ---------- */
 #combo {
@@ -926,17 +1089,24 @@ dialog.stage::backdrop { background: var(--bg); }
   display: flex; align-items: center; gap: 12px; padding: 12px 18px 12px 14px; border-radius: 22px;
   background: var(--chrome); color: var(--ink); border: 1px solid var(--edge);
 }
+/* A banner lies over a list's coloured header, the one strong colour any chrome sits on. So as glass it never
+   thins past 90%: its words keep their contrast over the darkest header, and a warm header never muddies it. */
 #banner {
   position: absolute; z-index: 31; left: 50%; top: calc(18px + var(--sat)); transform: translateX(-50%); width: max-content; max-width: calc(100% - 28px); pointer-events: none;
+  background: oklch(var(--surface-hi-lc) var(--room-hue, var(--h)) / max(var(--ca), 0.9));
   -webkit-backdrop-filter: var(--frost); backdrop-filter: var(--frost);
   box-shadow: var(--lift); animation: banner-in 0.42s var(--ease-out);
 }
-#banner svg, .preview-strip svg { width: 34px; height: 34px; color: oklch(0.86 0.14 85); }
+/* the trophy is a small gold medal, the same in every theme, so it is never a brown glyph on a pale panel */
+#banner svg, .preview-strip svg {
+  width: 40px; height: 40px; padding: 8px; border-radius: 50%; color: oklch(0.3 0.08 75);
+  background: radial-gradient(circle at 32% 28%, oklch(0.97 0.08 95), oklch(0.85 0.15 85) 45%, oklch(0.68 0.15 70));
+  box-shadow: inset 0 -2px 4px oklch(0.5 0.12 60 / 0.5);
+}
 #banner b, .preview-strip b { display: block; font: 700 1.125rem/1.2 var(--font-display); }
 #banner small, .preview-strip small { display: block; font-size: 0.875rem; color: var(--muted); }
 @keyframes banner-in { from { opacity: 0; transform: translate(-50%, -24px) scale(0.9); } }
 .preview-strip { margin: 12px 0 2px; background: var(--well); border-style: dashed; animation: steps-in 0.3s var(--ease-out); }
-:root[data-theme="light"] :is(#banner, .preview-strip) svg, :root[data-theme="sunset"] :is(#banner, .preview-strip) svg { color: oklch(0.55 0.15 70); }
 
 /* ---------- pick one, move, recently deleted, trophies ---------- */
 .pick-task { font: 700 1.75rem/1.2 var(--font-display); letter-spacing: -0.025em; overflow-wrap: anywhere; text-wrap: balance; padding: 14px 0 10px; }
@@ -952,6 +1122,7 @@ dialog.stage::backdrop { background: var(--bg); }
 .tally { display: flex; align-items: baseline; gap: 10px; margin: 4px 0 4px; }
 .tally b { font: 800 3.25rem/1 var(--font-display); letter-spacing: -0.04em; color: oklch(0.86 0.14 85); font-variant-numeric: tabular-nums; }
 :root[data-theme="light"] .tally b, :root[data-theme="sunset"] .tally b { color: oklch(0.5 0.14 70); }
+:root:is([data-theme="blossom"], [data-theme="moonstone"]) .tally b { color: var(--accent); }      /* gold dark enough to read on pearl is brown; the count wears the theme's own colour */
 .tally span { font-weight: 700; color: var(--muted); }
 .trophy-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
 .trophy { position: relative; display: grid; justify-items: center; gap: 4px; padding: 16px 8px 6px; border-radius: 20px; text-align: center; background: var(--well); border: 1px solid var(--edge); }
@@ -971,7 +1142,7 @@ dialog.stage::backdrop { background: var(--bg); }
 .trophy-meter::before { content: ""; display: block; height: 100%; width: calc(var(--p, 0) * 1%); border-radius: inherit; background: oklch(0.86 0.14 85); }
 .trophy b { font: 700 1rem/1.2 var(--font-display); }
 .trophy small { font-size: 0.8125rem; color: var(--muted); }
-.trophy.earned { background: linear-gradient(160deg, oklch(0.86 0.14 85 / 0.2), var(--well) 70%); border-color: oklch(0.86 0.14 85 / 0.5); }
+.trophy.earned { background: linear-gradient(160deg, oklch(0.86 0.14 85 / var(--wash-a)), var(--well) 70%); border-color: oklch(0.86 0.14 85 / 0.5); }
 /* locked rewards say so in words and with a padlock, not by colour alone */
 .lock-tag { display: inline-flex; align-items: center; gap: 4px; padding: 2px 8px 2px 6px; border-radius: 9px; font-size: 0.75rem; font-weight: 700; letter-spacing: 0.02em; color: var(--ink); background: oklch(var(--ink-lc) var(--h) / 0.12); vertical-align: 1px; }
 .lock-tag svg { width: 14px; height: 14px; }
@@ -997,7 +1168,7 @@ dialog.stage::backdrop { background: var(--bg); }
 .theme-grid { clear: both; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
 .theme-grid label { position: relative; margin: 0; cursor: pointer; }
 .theme-grid input { position: absolute; inset: 0; opacity: 0; margin: 0; cursor: pointer; }
-.theme-card { display: grid; gap: 6px; padding: 8px 8px 10px; border-radius: 16px; border: 2px solid transparent; background: oklch(var(--ink-lc) var(--h) / 0.07); font-size: 0.875rem; font-weight: 700; color: var(--ink); text-align: center; }
+.theme-card { display: grid; gap: 6px; padding: 8px 8px 10px; border-radius: 16px; border: 2px solid transparent; background: oklch(var(--ink-lc) var(--room-hue, var(--h)) / 0.07); font-size: 0.875rem; font-weight: 700; color: var(--ink); text-align: center; }
 .theme-chip { height: 46px; border-radius: 11px; border: 1px solid oklch(0.5 0 0 / 0.3); position: relative; overflow: hidden; }
 .theme-chip::before { content: ""; position: absolute; left: 9px; right: 9px; top: 9px; height: 11px; border-radius: 5px; background: var(--chip-row); box-shadow: inset 9px 0 0 var(--chip-tile); }
 .theme-chip::after { content: ""; position: absolute; left: 9px; right: 9px; bottom: 9px; height: 11px; border-radius: 5px; background: var(--chip-row); box-shadow: inset 9px 0 0 var(--chip-tile); }
@@ -1007,11 +1178,32 @@ dialog.stage::backdrop { background: var(--bg); }
 .chip-noir { background: radial-gradient(120% 90% at 10% 0%, #2c2820, #0e0d0c 70%); --chip-row: #282623; --chip-tile: #d9b45a; }
 .chip-neon { background: #060609; --chip-row: #17161f; --chip-tile: #ff2bd6; box-shadow: inset 0 0 0 1.5px #27f5ff; }
 .chip-aurora { background: radial-gradient(90% 80% at 0% 0%, #1a7f68, transparent 60%), radial-gradient(90% 80% at 100% 10%, #5b34a0, transparent 60%), #111a2e; --chip-row: #28324d; --chip-tile: #49d6b0; }
+.chip-deepsea { background: radial-gradient(circle 2px at 82% 78%, #7ff, transparent), radial-gradient(circle 1.5px at 14% 84%, #7ff, transparent), linear-gradient(180deg, #1b4fd0, #0a1f6b 46%, #020617); --chip-row: #0d1d5c; --chip-tile: #4fe0d8; box-shadow: inset 0 -2px 0 #4fe0d8; }
+.chip-blossom { background: radial-gradient(circle 22px at 88% 12%, #f6b8cd, transparent), radial-gradient(circle 16px at 8% 88%, #f8c9d6, transparent), #fdf6f1; --chip-row: #ffffff; --chip-tile: #d6457e; }
+.chip-moonstone { background: linear-gradient(118deg, transparent 34%, #fff 48%, transparent 62%), radial-gradient(100% 90% at 0% 0%, #9cc0fb, transparent 62%), radial-gradient(90% 80% at 100% 100%, #cdb4f4, transparent 60%), #d9dcea; --chip-row: #ffffff; --chip-tile: #6f7fd8; box-shadow: inset 0 0 0 1px #aab8ea; }
+.chip-gilt { background: linear-gradient(180deg, #17140c, #000 62%); --chip-row: linear-gradient(90deg, #f1d88f, #c2953a); --chip-tile: #fff3c8; box-shadow: inset 0 0 0 1.5px #d9b45a; }
 .chip-sunset { background: linear-gradient(170deg, #ffe9c4, #ffc9b5 50%, #eaa6c6); --chip-row: #fffaf5; --chip-tile: #c2410c; }
 .chip-light { background: radial-gradient(120% 90% at 10% 0%, #e3d9fb, #f5f3fa 70%); --chip-row: #ffffff; --chip-tile: #6d3fd1; }
 .chip-auto { background: linear-gradient(115deg, #1a1722 0 50%, #f5f3fa 50% 100%); --chip-row: #8d88a0; --chip-tile: #8a5ae0; }
 .segmented.four { grid-template-columns: repeat(4, 1fr); }
 .segmented.four span { font-size: 0.8125rem; padding: 0 2px; }
+/* Sound packs: the same two columns as the themes below them, each with its voice drawn as five small bars. */
+.pack-grid { clear: both; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+.pack-grid label { position: relative; margin: 0; cursor: pointer; }
+.pack-grid input { position: absolute; inset: 0; opacity: 0; margin: 0; cursor: pointer; }
+.pack-card { display: flex; align-items: center; gap: 10px; min-height: 48px; padding: 0 12px; border-radius: 14px; border: 2px solid transparent; background: oklch(var(--ink-lc) var(--room-hue, var(--h)) / 0.07); font-size: 0.875rem; font-weight: 700; color: var(--ink); }
+.pack-grid input:checked + .pack-card { border-color: var(--accent); }
+.pack-grid input:focus-visible + .pack-card { outline: 3px solid var(--accent); outline-offset: 2px; }
+.pack-mark {
+  flex: none; width: 26px; height: 20px; color: var(--muted); --bar: linear-gradient(currentColor, currentColor);
+  background: var(--bar) 0 50% / 3px var(--b1) no-repeat, var(--bar) 5.75px 50% / 3px var(--b2) no-repeat, var(--bar) 11.5px 50% / 3px var(--b3) no-repeat, var(--bar) 17.25px 50% / 3px var(--b4) no-repeat, var(--bar) 23px 50% / 3px var(--b5) no-repeat;
+}
+.pack-grid input:checked + .pack-card .pack-mark { color: var(--accent); }
+.pack-mark[data-pack="classic"] { --b1: 35%; --b2: 70%; --b3: 100%; --b4: 60%; --b5: 30%; }      /* a round swell */
+.pack-mark[data-pack="glass"] { --b1: 100%; --b2: 60%; --b3: 80%; --b4: 45%; --b5: 25%; }        /* struck, then ringing on */
+.pack-mark[data-pack="wood"] { --b1: 100%; --b2: 45%; --b3: 22%; --b4: 12%; --b5: 12%; }         /* a knock, gone at once */
+.pack-mark[data-pack="arcade"] { --b1: 50%; --b2: 100%; --b3: 50%; --b4: 100%; --b5: 50%; }      /* square steps */
+.pack-mark[data-pack="hush"] { --b1: 14%; --b2: 26%; --b3: 38%; --b4: 26%; --b5: 14%; }          /* barely there */
 
 @keyframes sheet-in { from { opacity: 0; transform: translateY(-14px) scale(0.97); } }
 
@@ -1063,7 +1255,7 @@ dialog.stage::backdrop { background: var(--bg); }
 :root:not([data-cards="list"]) :is(#list, .pane.ghost) .card, .card-chip:not([data-cs="list"]) {
   --ink: oklch(var(--ink-lc) var(--h)); --muted: oklch(var(--muted-lc) var(--h)); --accent: oklch(var(--accent-lc) var(--accent-h));
   --tile: oklch(var(--tile-lc) var(--accent-h)); --tile2: oklch(var(--tile2-lc) calc(var(--accent-h) + 18)); --on-tile: oklch(var(--on-tile-lc) var(--h));
-  --jewel: linear-gradient(160deg, var(--tile), var(--tile2)); --danger: oklch(0.55 0.2 25);
+  --jewel: linear-gradient(160deg, var(--tile), var(--tile2)); --danger: oklch(0.55 0.2 25); --fill-lc: initial;
   background: var(--card-bg); color: var(--ink); border-color: var(--card-rim); box-shadow: var(--card-glow);
 }
 :root:not([data-cards="list"]) :is(#list, .pane.ghost) .row[data-done] .card { background: var(--card-bg); box-shadow: none; filter: saturate(0.45); }
@@ -1092,7 +1284,7 @@ dialog.stage::backdrop { background: var(--bg); }
   background: oklch(var(--ink-lc) var(--h) / 0.07);
 }
 .due-chip svg { width: 16px; height: 16px; }
-.due-chip[data-when="today"] { color: var(--ink); background: oklch(var(--accent-lc) var(--accent-h, var(--h)) / 0.28); box-shadow: inset 0 0 0 1px oklch(var(--accent-lc) var(--accent-h, var(--h)) / 0.5); }
+.due-chip[data-when="today"] { color: var(--ink); background: oklch(var(--fill-lc, var(--accent-lc)) var(--accent-h, var(--h)) / 0.28); box-shadow: inset 0 0 0 1px oklch(var(--accent-lc) var(--accent-h, var(--h)) / 0.5); }
 .due-chip[data-when="today"] svg { color: var(--accent); }
 .due-chip[data-when="late"] { color: var(--ink); background: color-mix(in oklch, var(--danger) 22%, transparent); box-shadow: inset 0 0 0 1px color-mix(in oklch, var(--danger) 55%, transparent); }
 .due-chip[data-when="late"] svg { color: var(--danger); animation: ring-bell 3s ease-in-out 0.6s infinite; transform-origin: 50% 15%; }
@@ -1103,7 +1295,7 @@ dialog.stage::backdrop { background: var(--bg); }
   background: var(--well); border: 1.5px solid transparent; transition: transform 0.2s var(--spring), border-color 0.2s, background-color 0.2s;
 }
 .due-quick button small { color: var(--muted); font-size: 0.8125rem; font-weight: 500; }
-.due-quick button[aria-pressed="true"] { border-color: var(--accent); background: oklch(var(--accent-lc) var(--h) / 0.15); }
+.due-quick button[aria-pressed="true"] { border-color: var(--accent); background: oklch(var(--fill-lc, var(--accent-lc)) var(--accent-h, var(--h)) / 0.15); }
 .due-quick button:active { transform: scale(0.96); }
 .due-fields { display: grid; grid-template-columns: minmax(0, 1.3fr) minmax(0, 1fr); gap: 10px; margin-bottom: 8px; }
 .due-fields label { display: grid; gap: 6px; font-weight: 700; font-size: 0.875rem; }
@@ -1146,7 +1338,7 @@ dialog.stage::backdrop { background: var(--bg); }
 .when-chip {
   display: inline-flex; align-items: center; gap: 6px; min-height: 36px; margin: 8px 0 2px; padding: 0 8px 0 10px; border-radius: 18px;
   font-size: 0.875rem; font-weight: 700; color: var(--ink);
-  background: oklch(var(--accent-lc) var(--accent-h, var(--h)) / 0.2); box-shadow: inset 0 0 0 1px oklch(var(--accent-lc) var(--accent-h, var(--h)) / 0.5);
+  background: oklch(var(--fill-lc, var(--accent-lc)) var(--accent-h, var(--h)) / 0.2); box-shadow: inset 0 0 0 1px oklch(var(--accent-lc) var(--accent-h, var(--h)) / 0.5);
   animation: chip-in 0.32s var(--spring) both;
 }
 .when-chip[hidden] { display: none; }
@@ -1161,7 +1353,7 @@ dialog.stage::backdrop { background: var(--bg); }
   min-height: 40px; padding: 0 14px; border-radius: 20px; font-size: 0.875rem; font-weight: 700; color: var(--muted);
   background: var(--well); border: 1.5px solid transparent; transition: transform 0.2s var(--spring), border-color 0.2s, color 0.2s;
 }
-.repeat-picks button[aria-checked="true"] { color: var(--ink); border-color: var(--accent); background: oklch(var(--accent-lc) var(--h) / 0.15); }
+.repeat-picks button[aria-checked="true"] { color: var(--ink); border-color: var(--accent); background: oklch(var(--fill-lc, var(--accent-lc)) var(--accent-h, var(--h)) / 0.15); }
 .repeat-picks button:active { transform: scale(0.94); }
 .due-chip .again { width: 14px; height: 14px; margin-left: -1px; opacity: 0.85; }
 
@@ -1810,6 +2002,11 @@ dialog.stage::backdrop { background: var(--bg); }
           <span id="sound-label">Quiet mode<small>Turns off sound effects.</small></span>
           <button type="button" id="sound-toggle" class="switch" role="switch" aria-checked="false" aria-labelledby="sound-label"></button>
         </div>
+        <fieldset class="setting stacked">
+          <legend>Sounds</legend>
+          <div class="pack-grid" id="sounds-choice"></div>
+          <p class="note">One voice for every cue in the app. Hush is the quietest.</p>
+        </fieldset>
         <fieldset class="setting stacked">
           <legend>Theme</legend>
           <div class="theme-grid" id="theme-choice"></div>
@@ -2853,14 +3050,186 @@ function createAccountSync({ storage, onChange, onStatus }) {
 //    actions, never for changes arriving from another device.
 //  - Off means off: no engine is created or kept running.
 //  - iPhone's silent switch and the device volume still apply; this cannot override them.
+//
+// Every cue is written once, as a small score of struck notes, plain tones and breaths of air. A sound
+// pack is the instrument that plays the score, so choosing another pack changes the character of the
+// whole app without changing when anything sounds. Classic is the original voice, note for note.
 
 const NOTE = name => 440 * 2 ** (name / 12);          // semitones from A4
 const PENTATONIC = [3, 5, 7, 10, 12, 15, 17, 19, 22, 24];   // C major pentatonic, from C5
 const CLIMB = [0, 2, 4, 7, 9, 12, 14, 16];                  // how far each step of a completion run is raised
+const SWEEP_RUN = [7, 12, 19, 24, 26, 31];                  // open fifths, then on up: sweeping more tasks plays more of it
+const IDLE = 30_000;                                        // the engine sleeps this long after the last cue
 
-function createSound({ enabled = true } = {}) {
+const SOUND_PACKS = [['classic', 'Classic'], ['glass', 'Glass'], ['wood', 'Wood'], ['arcade', 'Arcade'], ['hush', 'Hush']];
+
+// The score. `v` is the pack's voice: v.chime strikes a run of notes (semitones from A4), v.tone is one
+// plain voice that may glide, v.air is a breath of filtered noise. A chime may ask for its notes to be
+// held (`hold`, in seconds) before they die away; each pack holds a note in its own way.
+const score = v => ({
+  tick: () => v.tone({ from: 1500, to: 1100, length: 0.03, level: 0.07 }),
+  add: () => v.chime([7, 12], { gap: 0.055, length: 0.14 }),
+  // Finishing tasks in quick succession climbs a scale: each step starts a note higher and a touch
+  // softer, so a long run stays gentle. At the top it holds and adds a small sparkle instead of climbing on.
+  done: ({ step = 0 } = {}) => {
+    const rung = Math.min(step, CLIMB.length - 1), lift = CLIMB[rung];
+    v.chime([3, 7, 10, 15].map(n => n + lift), { gap: 0.05, length: 0.24, level: 0.16 * (1 - rung * 0.045) });
+    if (step >= CLIMB.length - 1) v.air({ at: 0.12, length: 0.3, from: 4000, to: 8000, level: 0.018 });
+  },
+  undone: () => v.chime([10, 5], { gap: 0.07, length: 0.16, level: 0.12 }),
+  delete: () => { v.tone({ from: 440, to: 130, length: 0.2, level: 0.18, shape: 'triangle' }); v.air({ length: 0.16, from: 1800, to: 500, level: 0.04 }); },
+  undo: () => { v.tone({ from: 180, to: 520, length: 0.18, level: 0.16, shape: 'triangle' }); v.tone({ at: 0.12, from: NOTE(12), length: 0.16, level: 0.1 }); },
+  lift: () => v.tone({ from: 260, to: 390, length: 0.07, level: 0.14, shape: 'triangle' }),
+  drop: () => { v.tone({ from: 300, to: 170, length: 0.09, level: 0.2, shape: 'triangle' }); v.tone({ at: 0.01, from: 900, to: 600, length: 0.04, level: 0.05 }); },
+  // Each list has its own note, so moving between lists plays a little scale.
+  nav: ({ index = 0, direction = 1 } = {}) => {
+    v.air({ length: 0.16, from: direction > 0 ? 700 : 2400, to: direction > 0 ? 2400 : 700, level: 0.05 });
+    v.chime([PENTATONIC[index % PENTATONIC.length]], { at: 0.05, length: 0.26, level: 0.13 });
+  },
+  open: () => v.chime([5, 12], { gap: 0.04, length: 0.12, level: 0.1 }),
+  back: () => v.chime([12, 5], { gap: 0.04, length: 0.12, level: 0.1 }),
+  pop: () => v.tone({ from: 520, to: 780, length: 0.06, level: 0.12 }),
+  close: () => v.tone({ from: 700, to: 460, length: 0.06, level: 0.1 }),
+  nope: () => { v.tone({ from: 150, length: 0.07, level: 0.2, shape: 'triangle' }); v.tone({ at: 0.1, from: 130, length: 0.09, level: 0.2, shape: 'triangle' }); },
+  spread: () => { v.tone({ from: 300, to: 520, length: 0.09, level: 0.1, shape: 'triangle' }); v.air({ length: 0.1, from: 600, to: 1800, level: 0.03 }); },
+  move: () => { v.air({ length: 0.18, from: 500, to: 2600, level: 0.05 }); v.chime([10, 15], { at: 0.06, gap: 0.05, length: 0.16, level: 0.11 }); },
+  // A step is smaller than a task, so its note is too: one soft, short blip.
+  step: () => v.chime([15], { length: 0.1, level: 0.09 }),
+  // Three for three: three even, unhurried notes (one per task), then a held open fifth. Deliberately not the list-clear run.
+  focus: () => { v.chime([0, 7, 12], { gap: 0.2, length: 0.42, level: 0.15 }); v.chime([19, 24], { at: 0.66, gap: 0.001, length: 1.1, level: 0.11 }); v.air({ at: 0.6, length: 0.9, from: 1800, to: 6000, level: 0.022 }); },
+  // A streak milestone: a warm rising fanfare, smaller than a trophy.
+  streak: () => { v.chime([0, 4, 7, 12], { gap: 0.08, length: 0.3, level: 0.15 }); v.chime([16, 19], { at: 0.36, gap: 0.08, length: 0.5, level: 0.12 }); },
+  // A due date is set: a soft two-note bell.
+  due: () => { v.chime([12, 19], { gap: 0.09, length: 0.3, level: 0.12 }); },
+  pick: () => v.chime([15, 10, 12, 19], { gap: 0.06, length: 0.14, level: 0.11 }),
+  // A brush of air across the strings, then a bright little lift: done tasks swept away. The more tasks
+  // go at once, the longer the brush and the further up the run reaches (two or three: the original).
+  sweep: ({ count = 2 } = {}) => {
+    const many = Math.max(1, Math.min(count, 5)), more = Math.max(0, many - 2);
+    v.air({ length: 0.34 + more * 0.05, from: 600, to: 5200 + more * 700, level: 0.06 });
+    v.chime(SWEEP_RUN.slice(0, many + 1), { at: 0.16, gap: 0.05, length: 0.22, level: 0.12 });
+    if (count > 5) v.air({ at: 0.34, length: 0.3, from: 4000, to: 8000, level: 0.018 });
+  },
+  // The last done task swept from a list with nothing left open: the grand one. A flourish rises on the
+  // fourth, then settles a half step down into the home chord, which is held: about 1.6s in all.
+  cleansweep: () => {
+    v.air({ length: 0.5, from: 500, to: 6000, level: 0.05 });
+    v.chime([-4, 3, 8, 12, 15, 20], { gap: 0.055, length: 0.26, level: 0.13 });
+    v.chime([3, 10, 19], { at: 0.44, gap: 0.03, length: 1.15, level: 0.1, hold: 0.45 });
+    v.chime([27], { at: 0.62, length: 0.9, level: 0.05 });
+    v.air({ at: 0.4, length: 0.9, from: 2600, to: 7000, level: 0.02 });
+  },
+  // A reward is earned: a key turns (two small clicks), then light comes through the door.
+  unlock: () => {
+    v.tone({ from: 880, to: 1320, length: 0.035, level: 0.08 });
+    v.tone({ at: 0.07, from: 1100, to: 1650, length: 0.035, level: 0.08 });
+    v.chime([10, 15, 19, 22], { at: 0.16, gap: 0.06, length: 0.34, level: 0.14 });
+    v.chime([27], { at: 0.42, length: 0.7, level: 0.11 });
+    v.air({ at: 0.36, length: 0.6, from: 3000, to: 8000, level: 0.025 });
+  },
+  // A gesture reaches the point where letting go will act: the smallest tick there is.
+  arm: () => v.tone({ from: 2000, to: 1600, length: 0.02, level: 0.05 }),
+  // A sheet rises or leaves: softer than open and back, which belong to whole screens.
+  sheet: () => { v.air({ length: 0.12, from: 500, to: 1500, level: 0.03 }); v.chime([5], { at: 0.02, length: 0.12, level: 0.06 }); },
+  dismiss: () => { v.air({ length: 0.12, from: 1500, to: 500, level: 0.03 }); v.chime([0], { at: 0.02, length: 0.1, level: 0.05 }); },
+  // A switch flips: two tiny steps, up for on and down for off.
+  toggle: ({ on = true } = {}) => { v.tone({ from: on ? 700 : 1050, length: 0.025, level: 0.07 }); v.tone({ at: 0.045, from: on ? 1050 : 700, length: 0.04, level: 0.08 }); },
+  // The look changes: a short shimmer, like light crossing a room.
+  theme: () => { v.air({ length: 0.36, from: 2200, to: 7000, level: 0.03 }); v.chime([12, 19, 24, 31], { gap: 0.04, length: 0.3, level: 0.07 }); },
+  trophy: () => { v.chime([3, 7, 10, 15, 19], { gap: 0.09, length: 0.34, level: 0.17 }); v.chime([22, 27], { at: 0.5, gap: 0.12, length: 0.7, level: 0.14 }); v.air({ at: 0.45, length: 0.7, from: 2500, to: 8000, level: 0.03 }); },
+  clear: () => { v.chime([3, 7, 10, 15, 19, 22], { gap: 0.065, length: 0.3 }); v.chime([27], { at: 0.42, length: 0.6, level: 0.12 }); v.air({ at: 0.36, length: 0.5, from: 3000, to: 7000, level: 0.03 }); },
+});
+const SOUND_CUES = Object.keys(score({}));
+
+// The packs. Each is given the studio (the few ways there are to make a sound: s.osc, s.hiss, a room
+// to play in) and answers with its voice: how a plain tone, a breath of air and a struck note sound,
+// and a short phrase that shows it off. (No prototype, so only these five names are ever found here.)
+const VOICES = {
+  __proto__: null,
+  // Classic: a triangle with a quiet sine an octave above it, dry, straight to the output.
+  classic: s => ({
+    tone: note => s.osc(s.out, note),
+    air: breath => s.hiss(s.out, breath),
+    strike: (step, { at, length, level, hold }) => {
+      s.osc(s.out, { at, from: NOTE(step), length, level, shape: 'triangle', hold });
+      s.osc(s.out, { at, from: NOTE(step + 12), length: length * 0.7, level: level * 0.25, hold });
+    },
+    demo: v => { v.chime([3, 7, 10, 15], { gap: 0.09, length: 0.26 }); v.chime([19], { at: 0.4, length: 0.5, level: 0.13 }); },
+  }),
+  // Glass: struck crystal. Pure partials at a bell's uneven ratios, the upper ones dying first, in a
+  // long bright room so every note leaves a shimmer behind it.
+  glass: s => {
+    const room = s.room({ level: 0.75, tail: 2.2, wet: 0.5, bright: true });
+    // each partial: [how far above the note, how loud, how long it rings]; ones too high to matter are left out
+    const ring = (note, partials) => {
+      for (const [ratio, gain, hold] of partials) if (note.from * ratio < 12000) s.osc(room, { ...note, from: note.from * ratio, to: (note.to ?? note.from) * ratio, length: note.length * hold, level: note.level * gain });
+    };
+    return {
+      tone: ({ length = 0.12, level = 0.2, shape, ...note }) => ring({ ...note, length: length * 1.5, level: level * 0.8, attack: 0.003 }, [[1, 1, 1], [2, 0.35, 0.8], [3.01, 0.14, 0.5]]),
+      air: ({ from = 900, to = 2400, level = 0.08, ...breath }) => s.hiss(room, { ...breath, from: from * 1.5, to: Math.min(to * 1.5, 11000), level: level * 0.7, q: 2.4 }),
+      strike: (step, { at, length, level }) => ring({ at, from: NOTE(step), length: length + 0.05, level, attack: 0.002 }, [[1, 0.72, 2.4], [2.003, 0.3, 1.7], [2.76, 0.24, 1.1], [5.4, 0.12, 0.4]]),
+      demo: v => v.chime([15, 19, 22, 27, 24], { gap: 0.15, length: 0.4, level: 0.13 }),
+    };
+  },
+  // Wood: a mallet on a wooden bar. Round, short and an octave down, with a small knock as it lands.
+  wood: s => {
+    const room = s.room({ tail: 0.3, wet: 0.2 });
+    const knock = (at, hz, level) => s.hiss(room, { at, length: 0.014, from: Math.min(hz * 6, 9000), to: Math.min(hz * 2.5, 4000), level, q: 1, swell: 0.1 });
+    return {
+      tone: ({ at = 0, length = 0.12, level = 0.2, ...note }) => { s.osc(room, { ...note, at, length: length * 0.9, level, attack: 0.002 }); knock(at, note.from, level * 0.2); },
+      air: ({ from = 900, to = 2400, ...breath }) => s.hiss(room, { ...breath, from: from * 0.7, to: to * 0.7, q: 0.9 }),
+      // a wooden bar cannot be held, so a held note is one left to ring
+      strike: (step, { at, length, level, hold = 0 }) => {
+        const hz = NOTE(step - 12);
+        s.osc(room, { at, from: hz, length: Math.max(0.16, length * 0.85) + hold * 1.5, level: level * 1.1, attack: 0.002 });
+        s.osc(room, { at, from: hz * 2, length: Math.max(0.1, length * 0.5), level: level * 0.3, attack: 0.002 });      // carries the note on a small speaker
+        s.osc(room, { at, from: hz * 3.93, length: 0.07, level: level * 0.22, attack: 0.001 });
+        knock(at, hz, level * 0.3);
+      },
+      demo: v => v.chime([3, 10, 7, 12, 15], { gap: 0.11, length: 0.22 }),
+    };
+  },
+  // Arcade: an old console's sound chip. A thin pulse wave in quick blips, slides that move in steps,
+  // crunchy noise. Kept gentle: short notes, the top rolled off, one faint echo.
+  arcade: s => {
+    const room = s.room({ ceiling: 4600, echo: 0.11, wet: 0.2 }), pulse = s.pulse(0.25);
+    const blip = (at, hz, length, level) => s.osc(room, { at, from: hz, length, level, shape: pulse, attack: 0.002 });
+    return {
+      tone: ({ shape, level = 0.2, ...note }) => s.osc(room, { ...note, shape: shape === 'triangle' ? shape : pulse, level: level * (shape === 'triangle' ? 1.3 : 0.9), attack: 0.002, steps: 5 }),
+      air: ({ level = 0.08, ...breath }) => s.hiss(room, { ...breath, level: level * 0.9, q: 0.8, rate: 0.22 }),
+      // a run's last note jumps an octave, the way a coin does; a held note is a quieter pulse left on
+      strike: (step, { at, length, level, last, hold = 0 }) => {
+        const hz = NOTE(step), short = Math.max(0.07, length * 0.45);
+        if (hold) s.osc(room, { at, from: hz, length: length * 0.9, level: level * 0.6, shape: pulse, attack: 0.002, hold });
+        else blip(at, hz, short, level * 0.77);
+        if (last) blip(at + Math.min(0.06, short * 0.5), hz * 2, short, level * 0.55);
+      },
+      demo: v => v.chime([3, 7, 10, 15, 19], { gap: 0.07, length: 0.18 }),
+    };
+  },
+  // Hush: felt and breath. Notes swell in instead of striking, each with a little air around it,
+  // lower, softer and further away than any other pack.
+  hush: s => {
+    const room = s.room({ level: 0.45, ceiling: 2600, tail: 1.1, wet: 0.3 });
+    return {
+      tone: ({ length = 0.12, level = 0.2, ...note }) => s.osc(room, { ...note, length: length * 1.25, level: level * 0.9, attack: Math.min(0.014, length * 0.4) }),
+      air: ({ from = 900, to = 2400, level = 0.08, ...breath }) => s.hiss(room, { ...breath, from: from * 0.6, to: to * 0.6, level: level * 0.8, q: 0.8, swell: 0.45 }),
+      strike: (step, { at, length, level }) => {
+        const hz = NOTE(step - 5);
+        s.osc(room, { at, from: hz, length: length * 1.3 + 0.1, level: level * 0.8, attack: 0.022 });
+        s.osc(room, { at, from: hz * 2, length: length * 0.6 + 0.04, level: level * 0.09, attack: 0.03 });
+        s.hiss(room, { at, length: length * 0.7 + 0.05, from: hz * 2, to: hz * 2.2, level: level * 0.16, q: 5 });
+      },
+      demo: v => v.chime([10, 7, 3, 7], { gap: 0.22, length: 0.4, level: 0.15 }),
+    };
+  },
+};
+
+function createSound({ enabled = true, pack = 'classic' } = {}) {
   let on = enabled;
-  let context = null, out = null, unlocked = false;
+  let current = VOICES[pack] ? pack : 'classic';
+  let context = null, out = null, noise = null, unlocked = false, idle = 0;
+  const kits = new Map();          // pack id -> its cues, built the first time it is heard
 
   const report = () => { document.documentElement.dataset.audio = !on ? 'off' : context ? context.state : 'idle'; };
 
@@ -2879,115 +3248,143 @@ function createSound({ enabled = true } = {}) {
     } catch { context = null; }
     return context;
   }
+  // Every voice unhooks itself when it has finished, so nothing is left connected between cues.
+  const once = (source, ...chain) => { source.onended = () => { source.disconnect(); for (const node of chain) node.disconnect(); }; };
 
-  // One soft voice: an oscillator through its own envelope.
-  function tone({ at = 0, from, to = from, length = 0.12, level = 0.2, shape = 'sine', attack = 0.006 }) {
+  // One soft voice: an oscillator through its own envelope. `steps` makes a glide move in a staircase.
+  // `hold` keeps the note up for that long first (easing to half its level), then it dies away over `length`.
+  function osc(into, { at = 0, from, to = from, length = 0.12, level = 0.2, shape = 'sine', attack = 0.006, steps = 0, hold = 0 }) {
     const start = context.currentTime + at;
-    const osc = context.createOscillator(), gain = context.createGain();
-    osc.type = shape;
-    osc.frequency.setValueAtTime(from, start);
-    if (to !== from) osc.frequency.exponentialRampToValueAtTime(to, start + length);
+    const source = context.createOscillator(), gain = context.createGain();
+    if (typeof shape === 'string') source.type = shape; else source.setPeriodicWave(shape);
+    source.frequency.setValueAtTime(from, start);
+    if (to !== from && steps) for (let i = 1; i <= steps; i++) source.frequency.setValueAtTime(from * (to / from) ** (i / steps), start + length * i / (steps + 1));
+    else if (to !== from) source.frequency.exponentialRampToValueAtTime(to, start + length);
     gain.gain.setValueAtTime(0.0001, start);
     gain.gain.exponentialRampToValueAtTime(level, start + attack);
-    gain.gain.exponentialRampToValueAtTime(0.0001, start + length);
-    osc.connect(gain).connect(out);
-    osc.start(start); osc.stop(start + length + 0.02);
+    if (hold) gain.gain.exponentialRampToValueAtTime(level * 0.5, start + attack + hold);
+    gain.gain.exponentialRampToValueAtTime(0.0001, start + hold + length);
+    source.connect(gain).connect(into);
+    source.start(start); source.stop(start + hold + length + 0.02);
+    once(source, gain);
   }
-  // A breath of filtered noise, for movement.
-  function air({ at = 0, length = 0.14, from = 900, to = 2400, level = 0.08 }) {
+  // A breath of filtered noise, for movement. All breaths read from one shared stretch of white noise.
+  function hiss(into, { at = 0, length = 0.14, from = 900, to = 2400, level = 0.08, q = 1.4, swell = 0.3, rate = 1 }) {
     const start = context.currentTime + at;
-    const frames = Math.ceil(context.sampleRate * length);
-    const buffer = context.createBuffer(1, frames, context.sampleRate);
-    const data = buffer.getChannelData(0);
-    for (let i = 0; i < frames; i++) data[i] = Math.random() * 2 - 1;
+    if (!noise) {
+      noise = context.createBuffer(1, context.sampleRate * 2, context.sampleRate);
+      const data = noise.getChannelData(0);
+      for (let i = 0; i < data.length; i++) data[i] = Math.random() * 2 - 1;
+    }
     const source = context.createBufferSource(), filter = context.createBiquadFilter(), gain = context.createGain();
-    source.buffer = buffer;
-    filter.type = 'bandpass'; filter.Q.value = 1.4;
+    source.buffer = noise; source.loop = true; source.playbackRate.value = rate;
+    filter.type = 'bandpass'; filter.Q.value = q;
     filter.frequency.setValueAtTime(from, start);
     filter.frequency.exponentialRampToValueAtTime(to, start + length);
     gain.gain.setValueAtTime(0.0001, start);
-    gain.gain.exponentialRampToValueAtTime(level, start + length * 0.3);
+    gain.gain.exponentialRampToValueAtTime(level, start + length * swell);
     gain.gain.exponentialRampToValueAtTime(0.0001, start + length);
-    source.connect(filter).connect(gain).connect(out);
-    source.start(start);
+    source.connect(filter).connect(gain).connect(into);
+    source.start(start, Math.random() * noise.duration); source.stop(start + length);
+    once(source, filter, gain);
   }
-  const chime = (steps, { gap = 0.07, length = 0.22, level = 0.16, at = 0 } = {}) => steps.forEach((step, i) => {
-    tone({ at: at + i * gap, from: NOTE(step), length, level, shape: 'triangle' });
-    tone({ at: at + i * gap, from: NOTE(step + 12), length: length * 0.7, level: level * 0.25 });
-  });
+  // A pack's room: its own level, an optional ceiling on the highs, and a little space around it (a
+  // generated reverb tail, or one slap-back echo). Built once per pack; with nothing playing it is silent.
+  function room({ level = 1, ceiling = 0, tail = 0, echo = 0, wet = 0, bright = false }) {
+    const input = context.createGain();
+    input.gain.value = level;
+    let dry = input;
+    if (ceiling) { dry = context.createBiquadFilter(); dry.type = 'lowpass'; dry.frequency.value = ceiling; dry.Q.value = 0.5; input.connect(dry); }
+    dry.connect(out);
+    if (tail || echo) {
+      const send = context.createGain(), space = tail ? context.createConvolver() : context.createDelay(1);
+      send.gain.value = wet;
+      if (tail) space.buffer = impulse(tail, bright); else space.delayTime.value = echo;
+      dry.connect(send).connect(space).connect(out);
+    }
+    return input;
+  }
+  // What a reverb is made from: noise dying away. Bright keeps only the shimmer; otherwise the highs
+  // are rolled off, like a small soft room.
+  function impulse(seconds, bright) {
+    const frames = Math.ceil(context.sampleRate * seconds), buffer = context.createBuffer(1, frames, context.sampleRate);
+    const data = buffer.getChannelData(0);
+    for (let i = 0, low = 0; i < frames; i++) {
+      const white = Math.random() * 2 - 1;
+      low += (white - low) * (bright ? 0.5 : 0.18);
+      data[i] = (bright ? white - low : low) * (1 - i / frames) ** 3;
+    }
+    return buffer;
+  }
+  // A pulse wave of the given duty: thinner than a square, the lead voice of old sound chips.
+  function pulse(duty) {
+    const real = new Float32Array(24), imag = new Float32Array(24);
+    for (let n = 1; n < real.length; n++) real[n] = Math.sin(Math.PI * n * duty) * 2 / (Math.PI * n);
+    return context.createPeriodicWave(real, imag);
+  }
 
-  const CUES = {
-    tick: () => tone({ from: 1500, to: 1100, length: 0.03, level: 0.07 }),
-    add: () => chime([7, 12], { gap: 0.055, length: 0.14 }),
-    // Finishing tasks in quick succession climbs a scale: each step starts a note higher and a touch
-    // softer, so a long run stays gentle. At the top it holds and adds a small sparkle instead of climbing on.
-    done: ({ step = 0 } = {}) => {
-      const rung = Math.min(step, CLIMB.length - 1), lift = CLIMB[rung];
-      chime([3, 7, 10, 15].map(n => n + lift), { gap: 0.05, length: 0.24, level: 0.16 * (1 - rung * 0.045) });
-      if (step >= CLIMB.length - 1) air({ at: 0.12, length: 0.3, from: 4000, to: 8000, level: 0.018 });
-    },
-    undone: () => chime([10, 5], { gap: 0.07, length: 0.16, level: 0.12 }),
-    delete: () => { tone({ from: 440, to: 130, length: 0.2, level: 0.18, shape: 'triangle' }); air({ length: 0.16, from: 1800, to: 500, level: 0.04 }); },
-    undo: () => { tone({ from: 180, to: 520, length: 0.18, level: 0.16, shape: 'triangle' }); tone({ at: 0.12, from: NOTE(12), length: 0.16, level: 0.1 }); },
-    lift: () => tone({ from: 260, to: 390, length: 0.07, level: 0.14, shape: 'triangle' }),
-    drop: () => { tone({ from: 300, to: 170, length: 0.09, level: 0.2, shape: 'triangle' }); tone({ at: 0.01, from: 900, to: 600, length: 0.04, level: 0.05 }); },
-    // Each list has its own note, so moving between lists plays a little scale.
-    nav: ({ index = 0, direction = 1 } = {}) => {
-      air({ length: 0.16, from: direction > 0 ? 700 : 2400, to: direction > 0 ? 2400 : 700, level: 0.05 });
-      chime([PENTATONIC[index % PENTATONIC.length]], { at: 0.05, length: 0.26, level: 0.13 });
-    },
-    open: () => chime([5, 12], { gap: 0.04, length: 0.12, level: 0.1 }),
-    back: () => chime([12, 5], { gap: 0.04, length: 0.12, level: 0.1 }),
-    pop: () => tone({ from: 520, to: 780, length: 0.06, level: 0.12 }),
-    close: () => tone({ from: 700, to: 460, length: 0.06, level: 0.1 }),
-    nope: () => { tone({ from: 150, length: 0.07, level: 0.2, shape: 'triangle' }); tone({ at: 0.1, from: 130, length: 0.09, level: 0.2, shape: 'triangle' }); },
-    spread: () => { tone({ from: 300, to: 520, length: 0.09, level: 0.1, shape: 'triangle' }); air({ length: 0.1, from: 600, to: 1800, level: 0.03 }); },
-    move: () => { air({ length: 0.18, from: 500, to: 2600, level: 0.05 }); chime([10, 15], { at: 0.06, gap: 0.05, length: 0.16, level: 0.11 }); },
-    // A step is smaller than a task, so its note is too: one soft, short blip.
-    step: () => chime([15], { length: 0.1, level: 0.09 }),
-    // Three for three: three even, unhurried notes (one per task), then a held open fifth. Deliberately not the list-clear run.
-    focus: () => { chime([0, 7, 12], { gap: 0.2, length: 0.42, level: 0.15 }); chime([19, 24], { at: 0.66, gap: 0.001, length: 1.1, level: 0.11 }); air({ at: 0.6, length: 0.9, from: 1800, to: 6000, level: 0.022 }); },
-    // A streak milestone: a warm rising fanfare, smaller than a trophy.
-    streak: () => { chime([0, 4, 7, 12], { gap: 0.08, length: 0.3, level: 0.15 }); chime([16, 19], { at: 0.36, gap: 0.08, length: 0.5, level: 0.12 }); },
-    // A due date is set: a soft two-note bell.
-    due: () => { chime([12, 19], { gap: 0.09, length: 0.3, level: 0.12 }); },
-    pick: () => chime([15, 10, 12, 19], { gap: 0.06, length: 0.14, level: 0.11 }),
-    // A brush of air across the strings, then a bright little lift: done tasks swept away.
-    sweep: () => { air({ length: 0.34, from: 600, to: 5200, level: 0.06 }); chime([7, 12, 19], { at: 0.16, gap: 0.05, length: 0.22, level: 0.12 }); },
-    trophy: () => { chime([3, 7, 10, 15, 19], { gap: 0.09, length: 0.34, level: 0.17 }); chime([22, 27], { at: 0.5, gap: 0.12, length: 0.7, level: 0.14 }); air({ at: 0.45, length: 0.7, from: 2500, to: 8000, level: 0.03 }); },
-    clear: () => { chime([3, 7, 10, 15, 19, 22], { gap: 0.065, length: 0.3 }); chime([27], { at: 0.42, length: 0.6, level: 0.12 }); air({ at: 0.36, length: 0.5, from: 3000, to: 7000, level: 0.03 }); },
-  };
+  function kit(id) {
+    if (!kits.has(id)) {
+      const voice = VOICES[id]({ osc, hiss, room, pulse, out });
+      voice.chime = (steps, { gap = 0.07, length = 0.22, level = 0.16, at = 0, hold = 0 } = {}) => steps.forEach((step, i) =>
+        voice.strike(step, { at: at + i * gap, length, level, hold, last: i > 0 && i === steps.length - 1 }));
+      kits.set(id, { cues: score(voice), demo: () => voice.demo(voice) });
+    }
+    return kits.get(id);
+  }
+  // Half a minute after the last cue the engine is put to sleep, so an idle app holds no audio hardware
+  // (long enough that a run of actions never pays for waking it). The next touch or cue wakes it.
+  const rest = () => { if (context?.state === 'running') context.suspend().catch(() => {}); };
+  const stayUp = () => { clearTimeout(idle); idle = setTimeout(rest, IDLE); };
+  // Makes one sound, if sound is allowed at this moment. Says whether it did.
+  function sounding(make) {
+    if (!on || !unlocked) return false;
+    const ctx = engine();
+    if (!ctx || ctx.state === 'closed') return false;
+    if (ctx.state !== 'running') ctx.resume().catch(() => {});
+    try { make(); } catch { return false; }      // a cue must never break the app
+    stayUp();
+    return true;
+  }
+  // Lets tests (and nothing else) observe which cues were asked for.
+  const tell = detail => document.dispatchEvent(new CustomEvent('quiet:cue', { detail }));
 
   function play(name, detail) {
-    const cue = CUES[name];
-    let played = false;
-    if (cue && on && unlocked) {
-      const ctx = engine();
-      if (ctx) {
-        if (ctx.state === 'suspended') ctx.resume().catch(() => {});
-        if (ctx.state !== 'closed') { try { cue(detail); played = true; } catch { /* a cue must never break the app */ } }
-      }
-    }
-    // Lets tests (and nothing else) observe which cues were asked for.
-    document.dispatchEvent(new CustomEvent('quiet:cue', { detail: { name, played, step: detail?.step } }));
+    const played = SOUND_CUES.includes(name) && sounding(() => kit(current).cues[name](detail));
+    tell({ name, played, step: detail?.step, pack: current });
+    return played;
+  }
+  // A short phrase in any pack, so one that is not chosen (or not yet earned) can be heard. The pack in use stays as it is.
+  function demo(id) {
+    const played = !!VOICES[id] && sounding(() => kit(id).demo());
+    tell({ name: 'demo', played, pack: id });
     return played;
   }
 
   // The first real touch or key press allows audio. Until then every cue is silently skipped.
   const unlock = () => { unlocked = true; report(); };
   for (const type of ['pointerdown', 'keydown']) addEventListener(type, unlock, { capture: true, once: true, passive: true });
+  // A sleeping engine takes a moment to wake (longest on phones). A cue follows a finger going down, so the
+  // engine is woken as the finger lands and is running by the time the cue is asked for.
+  const wake = () => { if (on && context?.state === 'suspended' && !document.hidden) { context.resume().catch(() => {}); stayUp(); } };
+  for (const type of ['pointerdown', 'keydown']) addEventListener(type, wake, { capture: true, passive: true });
   // Stop the engine while the app is in the background; it resumes on the next cue.
-  document.addEventListener('visibilitychange', () => { if (document.hidden && context?.state === 'running') context.suspend().catch(() => {}); });
+  document.addEventListener('visibilitychange', () => { if (document.hidden) rest(); });
   report();
 
   return {
     play,
+    demo,
     get enabled() { return on; },
     setEnabled(value) {
       on = !!value;
-      if (!on && context) { context.close().catch(() => {}); context = null; out = null; }
+      if (!on) clearTimeout(idle);
+      if (!on && context) { context.close().catch(() => {}); context = null; out = null; noise = null; kits.clear(); }
       report();
     },
+    get pack() { return current; },
+    // Chooses the pack every cue is played in from now on. An unknown name changes nothing. Returns the pack in use.
+    setPack(id) { if (VOICES[id]) current = id; return current; },
   };
 }
 
@@ -3033,10 +3430,10 @@ const resumed = sync.resume();
 if (resumed) { account = { username: resumed }; state = sync.current(); }
 let prefs = {};
 try { prefs = JSON.parse(storage.getItem(UI_KEY)) || {}; } catch { prefs = {}; }
-// Per-device preferences: sound is on unless Quiet mode switched it off (stored as `sound: false`); dark is the default look.
-const sound = createSound({ enabled: prefs.sound !== false });
+// Per-device preferences: sound is on unless Quiet mode switched it off (stored as `sound: false`), in the chosen pack; dark is the default look.
+const sound = createSound({ enabled: prefs.sound !== false, pack: prefs.sounds });
 const phoneIsLight = matchMedia('(prefers-color-scheme: light)');
-const THEMES = [['jewel', 'Jewel'], ['noir', 'Velvet Noir'], ['neon', 'Neon Arcade'], ['aurora', 'Aurora'], ['sunset', 'Sunset Lacquer'], ['light', 'Light'], ['auto', 'Match phone']];
+const THEMES = [['jewel', 'Jewel'], ['noir', 'Velvet Noir'], ['neon', 'Neon Arcade'], ['aurora', 'Aurora'], ['deepsea', 'Deep Sea'], ['blossom', 'Blossom'], ['moonstone', 'Moonstone'], ['gilt', 'Black Gold'], ['sunset', 'Sunset Lacquer'], ['light', 'Light'], ['auto', 'Match phone']];
 const SIZES = ['s', 'm', 'l', 'xl'];
 const CARD_STYLES = [['list', 'List colour'], ['candy', 'Candy'], ['ocean', 'Ocean glass'], ['sunset', 'Sunset'], ['mint', 'Mint'], ['neon', 'Midnight neon'], ['paper', 'Paper']];
 const cardChoice = () => (CARD_STYLES.some(([id]) => id === prefs.cards) ? prefs.cards : 'list');
@@ -5472,6 +5869,7 @@ const settingsStatus = message => { $('settings-status').textContent = message; 
 $('open-settings').addEventListener('click', () => {
   $('settings-confirm').hidden = true;
   $('sound-toggle').setAttribute('aria-checked', String(!sound.enabled));       // the switch is Quiet mode: on means no sounds
+  $('sounds-' + sound.pack).checked = true;
   $('theme-' + themeChoice()).checked = true;
   $('cards-' + cardChoice()).checked = true;
   $('size-' + (SIZES.includes(prefs.size) ? prefs.size : 'm')).checked = true;
@@ -5497,6 +5895,21 @@ $('sound-toggle').addEventListener('click', () => {
   $('sound-toggle').setAttribute('aria-checked', String(quiet));
   settingsStatus(quiet ? 'Quiet mode is on. Sound effects are off.' : 'Quiet mode is off. Sound effects are back.');
   if (!quiet) sound.play('done');               // a taste of what just came back
+});
+// Sound packs: the one place the list is built, so a pack can later be shown as locked here.
+$('sounds-choice').replaceChildren(...SOUND_PACKS.map(([id, name]) => {
+  const label = el('label');
+  const radio = el('input'); radio.type = 'radio'; radio.name = 'sounds'; radio.value = id; radio.id = 'sounds-' + id;
+  const mark = el('i', 'pack-mark'); mark.dataset.pack = id; mark.setAttribute('aria-hidden', 'true');
+  const card = el('span', 'pack-card'); card.append(mark, name);
+  label.append(radio, card);
+  return label;
+}));
+$('sounds-choice').addEventListener('change', event => {
+  prefs.sounds = sound.setPack(event.target.value);
+  savePrefs();
+  sound.demo(prefs.sounds);                     // each pack introduces itself
+  settingsStatus(`Sounds: ${SOUND_PACKS.find(([id]) => id === prefs.sounds)[1]}.`);
 });
 $('theme-choice').replaceChildren(...THEMES.map(([id, name]) => {
   const label = el('label');
@@ -5534,6 +5947,7 @@ $('theme-choice').addEventListener('change', event => {
   savePrefs();
   applyTheme();
   paintBrowserChrome();
+  sound.play('theme');
 });
 // A backup holds your own lists: not a list someone shares with you, not sharing markers, not pending suggestions.
 function backupDoc() {

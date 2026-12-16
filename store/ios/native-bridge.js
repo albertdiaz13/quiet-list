@@ -90,12 +90,15 @@
   // The app's files are inside the phone (capacitor://localhost), so "/api/…" would lead nowhere. Requests for it
   // are sent to the real server instead. With CapacitorHttp switched on (capacitor.config.json) they leave the
   // phone as native requests: no cross-site rules apply, and the sign-in cookie is kept by the phone itself.
+  // "Same place as the page" is judged by scheme and host, not by `origin`: capacitor: is not a web scheme, so
+  // by the URL standard its origin is opaque ("null"), and WebKit and Chromium have not always agreed on that.
   const server = (document.currentScript?.dataset.server ?? '').replace(/\/$/, '');
+  const ours = url => url.protocol === location.protocol && url.host === location.host;
   if (/^https:\/\/[a-z0-9.-]+$/i.test(server) && !server.endsWith('.example')) {
     const send = window.fetch;
     window.fetch = (input, init) => {
       const url = typeof input === 'string' ? new URL(input, location.href) : null;
-      return url && url.origin === location.origin && url.pathname.startsWith('/api/') ? send(server + url.pathname + url.search, init) : send(input, init);
+      return url && ours(url) && url.pathname.startsWith('/api/') ? send(server + url.pathname + url.search, init) : send(input, init);
     };
   }
 

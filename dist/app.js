@@ -1,6 +1,7 @@
 import { COLORS, STORAGE_KEY, TRASH_DAYS, STEP_MAX, applyOp, validate, sample, trashOf, clearedOf, stepsOf, proposalsOf, proposalFits, okIcon, dueOf, daysOf, localDay, streakOf, parseWhen, nextDue } from './model.js';
 import { createLocalStore, safeStorage } from './store.js';
 import { createAccountSync, api } from './sync.js';
+import { createAccountTools } from './account.js';
 import { createSound } from './sound.js';
 
 const $ = id => document.getElementById(id);
@@ -38,7 +39,7 @@ const loaded = store.load();
 let state = loaded.state;
 // Account mode: lists come from the server (with an on-device copy). Local mode: this browser only.
 let account = null;            // { username } while signed in
-let server = null;             // { signupOpen, mcpUrl } once a server has answered
+let server = null;             // { signupOpen, signup, mcpUrl } once a server has answered
 const sync = createAccountSync({ storage, onChange: adoptRemote, onStatus: renderSyncLine });
 const resumed = sync.resume();
 if (resumed) { account = { username: resumed }; state = sync.current(); }
@@ -2271,8 +2272,9 @@ function renderAccount() {
   $('account-in').hidden = !account || sync.isSignedOut();
   $('signup-toggle').hidden = !server?.signupOpen || !!account;
   $('setup-row').hidden = !signingUp;
+  accountTools.render({ signingUp });
   $('login-submit').textContent = signingUp ? 'Create account' : 'Sign in';
-  $('signup-toggle').textContent = signingUp ? 'I already have an account' : 'Create an account';
+  $('signup-toggle').textContent = signingUp ? 'Sign in instead' : 'Create an account';
   $('login-password').autocomplete = signingUp ? 'new-password' : 'current-password';
   $('storage-note').textContent = account
     ? 'A backup file holds everything in your account at this moment. Restoring replaces the lists in your account on every device.'
@@ -2324,11 +2326,12 @@ async function enterAccount(username, { offerMove = true } = {}) {
   if (offerMove && localListsExist() && !prefs.moveAsked?.includes(username)) offerLocalMove();
   return true;
 }
-function leaveAccount() {
+// `keep` (after an account is deleted) is the lists that stay here as this browser's own.
+function leaveAccount(keep = null) {
   sync.stop({ forget: true });                   // removes the account copy from this device; local lists were never touched
   account = null;
   editingId = null;
-  state = store.load().state;
+  state = keep ?? store.load().state;
   activeId = state.lists[0].id;
   hideToast();
   render({ flip: false });
@@ -2361,6 +2364,44 @@ $('migrate-yes').addEventListener('click', () => {
   if (copied) { render(); settingsStatus('Copied. The originals are still in this browser and return when you sign out.'); }
 });
 
+// Account care (password, recovery code, sign out everywhere, delete) lives in account.js; this is what it may ask of the app.
+const accountTools = createAccountTools({
+  standalone: () => STANDALONE,
+  server: () => server,
+  username: () => (account && !sync.isSignedOut() ? account.username : null),
+  openSheet,
+  status: settingsStatus,
+  ownLists: backupDoc,
+  localLists: () => (localListsExist() ? store.load() : null),
+  settle: async () => { await sync.flush(); return sync.pending(); },
+  keepReminders() { if (prefs.pushOn && pushReady() && Notification.permission === 'granted') ensureReminders(); },
+  // Signed in again after a forgotten password.
+  async enter(username) {
+    if (account && account.username !== username) sync.stop({ forget: true });
+    signingUp = false;
+    if (!(await enterAccount(username))) return false;
+    renderAccount();
+    renderReminders();
+    this.keepReminders();
+    return true;
+  },
+  // The account has ended on the server (deleted, or signed out everywhere), so this device lets go of it too.
+  // After a deletion, `keep` is stored as this browser's own lists first; false means the browser refused to store it.
+  async leave(keep = null) {
+    try {
+      const subscription = pushReady() ? await (await navigator.serviceWorker.getRegistration())?.pushManager.getSubscription() : null;
+      if (subscription) await subscription.unsubscribe();
+    } catch { /* best effort: the server has already forgotten this device */ }
+    prefs.pushOn = false; savePrefs();
+    const stored = !keep || store.save(keep);
+    leaveAccount(keep);
+    renderAccount();
+    renderReminders();
+    return stored;
+  },
+  finish(message) { settingsDialog.close(); showToast(message); },
+  openSettings(section) { $('open-settings').click(); $(section).scrollIntoView({ block: 'start' }); },
+});
 $('signup-toggle').addEventListener('click', () => { signingUp = !signingUp; $('login-error').textContent = ''; renderAccount(); });
 $('login-form').addEventListener('submit', async event => {
   event.preventDefault();
@@ -2381,6 +2422,7 @@ $('login-form').addEventListener('submit', async event => {
     if (prefs.pushOn && pushReady() && Notification.permission === 'granted') ensureReminders();     // this device already allowed them: keep them going for this account
     settingsStatus('Signed in. Your lists now sync.');
     sound.play('done');
+    accountTools.showCode(result.data.recoveryCode);          // a new account gets its recovery code, shown this once
   } catch {
     error.textContent = 'Could not reach the server. Check the connection and try again.';
   } finally { $('login-submit').disabled = false; }
@@ -2409,8 +2451,8 @@ async function refreshServerInfo() {
   try {
     const result = await api('GET', '/api/session');
     if (!result.ok || !result.data || !('user' in result.data)) return false;
-    const changed = !server || server.signupOpen !== !!result.data.signupOpen || server.mcpUrl !== result.data.mcpUrl;
-    server = { signupOpen: !!result.data.signupOpen, mcpUrl: result.data.mcpUrl };
+    const changed = !server || server.signupOpen !== !!result.data.signupOpen || server.signup !== result.data.signup || server.mcpUrl !== result.data.mcpUrl;
+    server = { signupOpen: !!result.data.signupOpen, signup: result.data.signup, mcpUrl: result.data.mcpUrl };
     return changed;
   } catch { return false; }
 }
@@ -2420,7 +2462,7 @@ async function checkSession() {
   try {
     const result = await api('GET', '/api/session');
     if (!result.ok || !result.data || !('user' in result.data)) return;
-    server = { signupOpen: !!result.data.signupOpen, mcpUrl: result.data.mcpUrl };
+    server = { signupOpen: !!result.data.signupOpen, signup: result.data.signup, mcpUrl: result.data.mcpUrl };
     const user = result.data.user;
     if (user && account?.username === user.username) sync.pull();          // already running from the device copy
     else if (user) { if (account) sync.stop({ forget: true }); await enterAccount(user.username); }
@@ -3597,7 +3639,7 @@ $('join-form').addEventListener('submit', async event => {
   const error = $('join-error'), submit = $('join-submit');
   error.textContent = ''; submit.disabled = true;
   try {
-    let listId = null;
+    let listId = null, recoveryCode = null;
     if (!signedIn()) {
       const body = { username: $('join-name').value, password: $('join-password').value, ...(joinNew ? { inviteCode: joinCode } : {}) };
       const result = await api('POST', joinNew ? '/api/signup' : '/api/login', body);
@@ -3605,6 +3647,7 @@ $('join-form').addEventListener('submit', async event => {
       $('join-password').value = '';
       if (account && account.username !== result.data.user.username) sync.stop({ forget: true });
       listId = result.data.joined ?? null;
+      recoveryCode = result.data.recoveryCode;
       if (!(await enterAccount(result.data.user.username, { offerMove: false }))) { error.textContent = 'Signed in, but your lists could not be loaded. Check the connection and try again.'; return; }
     }
     if (!listId) {
@@ -3618,6 +3661,7 @@ $('join-form').addEventListener('submit', async event => {
     sound.play('done');
     render({ flip: false });
     if (state.lists.some(l => l.id === listId)) { openList(listId, { replace: true }); showToast(`Joined “${current().name}”.`); }
+    accountTools.showCode(recoveryCode);                       // an account made through the invitation gets its recovery code too
   } catch { error.textContent = 'Could not reach the server. Check the connection and try again.'; }
   finally { submit.disabled = false; }
 });
@@ -3683,6 +3727,7 @@ if (fromReminder.get('task')) {
   try { history.replaceState(null, '', location.pathname + location.hash); } catch { /* harmless */ }
   sessionReady.then(() => openFromReminder(fromReminder.get('list'), fromReminder.get('task')));
 }
+accountTools.start(sessionReady);
 const shortcut = new URLSearchParams(location.search).get('shortcut');
 if (shortcut) {
   try { history.replaceState(null, '', location.pathname + location.hash); } catch { /* some hosts refuse; harmless */ }

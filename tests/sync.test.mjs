@@ -1,0 +1,144 @@
+// The client side of store readiness, without a browser: how often an open app asks the server for
+// changes (fake timers), and which lists stay on a device after its account is deleted.
+import test, { mock } from 'node:test';
+import assert from 'node:assert/strict';
+import { pollDelay, createPoller, POLL_ACTIVE_MS, POLL_IDLE_MS, ACTIVE_FOR_MS } from '../dist/sync.js';
+import { listsToKeep, APP_VERSION } from '../dist/account.js';
+import { validate, sample, LIMITS } from '../dist/model.js';
+
+test('poll schedule: 8 seconds while someone is active, 30 after a quiet minute, nothing while hidden or offline', () => {
+  assert.equal(POLL_ACTIVE_MS, 8000);
+  assert.equal(POLL_IDLE_MS, 30000);
+  assert.equal(ACTIVE_FOR_MS, 60000);
+  assert.equal(pollDelay({ visible: true, online: true, idleFor: 0 }), 8000);
+  assert.equal(pollDelay({ visible: true, online: true, idleFor: 59_999 }), 8000);
+  assert.equal(pollDelay({ visible: true, online: true, idleFor: 60_000 }), 30000);
+  assert.equal(pollDelay({ visible: true, online: true, idleFor: 3_600_000 }), 30000);
+  assert.equal(pollDelay({ visible: false, online: true, idleFor: 0 }), null);
+  assert.equal(pollDelay({ visible: true, online: false, idleFor: 0 }), null);
+  assert.equal(pollDelay({ visible: true, online: true, idleFor: 0, failing: true }), 30000, 'a server that is not answering is asked gently');
+});
+
+// One poller with a clock we control. `looks` collects the second at which each look happened.
+function harness(t) {
+  t.mock.timers.enable({ apis: ['setTimeout', 'Date'], now: 1_000_000 });
+  const world = { visible: true, online: true, failing: false };
+  const looks = [];
+  const started = Date.now();
+  const poller = createPoller({ look: () => looks.push((Date.now() - started) / 1000), visible: () => world.visible, online: () => world.online, failing: () => world.failing });
+  // The clock moves a second at a time, so a timer that re-arms itself sees the moment it really fired.
+  return { world, looks, poller, pass: seconds => { for (let i = 0; i < seconds; i++) t.mock.timers.tick(1000); } };
+}
+
+test('poller: quick rhythm while active, then slow; a touch after a quiet minute looks at once', t => {
+  const { looks, poller, pass } = harness(t);
+  poller.start();
+  pass(60);
+  assert.deepEqual(looks, [8, 16, 24, 32, 40, 48, 56], 'every 8 seconds for the first minute');
+  pass(120);
+  assert.deepEqual(looks.slice(7), [64, 94, 124, 154], 'then every 30 seconds');
+  // a real hour of an untouched open app: about 120 requests instead of 450
+  pass(3600);
+  const hour = looks.filter(at => at > 180 && at <= 3780).length;
+  assert.ok(hour >= 119 && hour <= 121, `${hour} looks in an idle hour`);
+  // the person comes back to it, 3782 seconds in (the next slow look was not due until 3784)
+  const before = looks.length;
+  assert.equal(looks.at(-1), 3754);
+  pass(2);
+  poller.touched();
+  assert.deepEqual(looks.slice(before), [3782], 'the first touch after a quiet spell looks straight away');
+  pass(24);
+  assert.deepEqual(looks.slice(before), [3782, 3790, 3798, 3806], 'and the quick rhythm is back');
+});
+
+test('poller: touching while active neither adds requests nor starves the schedule', t => {
+  const { looks, poller, pass } = harness(t);
+  poller.start();
+  for (let second = 1; second <= 80; second++) { pass(1); poller.touched(); }      // someone tapping away for 80 seconds
+  assert.deepEqual(looks, [8, 16, 24, 32, 40, 48, 56, 64, 72, 80]);
+});
+
+test('poller: hidden or offline means silence; coming back looks once, however many signals arrive together', t => {
+  const { world, looks, poller, pass } = harness(t);
+  poller.start();
+  pass(10);
+  assert.deepEqual(looks, [8]);
+  world.visible = false; poller.wake();                // visibilitychange: hidden
+  pass(600);
+  assert.deepEqual(looks, [8], 'ten hidden minutes: not one request');
+  world.visible = true; poller.wake(); poller.wake();  // visibilitychange and focus arrive together
+  assert.deepEqual(looks, [8, 610], 'one look on return');
+  pass(30);
+  assert.deepEqual(looks, [8, 610, 640], 'and the schedule carries on (idle, since nothing was touched)');
+  world.online = false; poller.wake();
+  pass(300);
+  assert.equal(looks.length, 3, 'offline: nothing');
+  world.online = true; poller.wake();                  // the "online" event
+  assert.equal(looks.length, 4, 'back online: one look');
+  pass(2); poller.wake();                              // a push message two seconds later
+  assert.equal(looks.length, 5, 'a push message: one more');
+  // a server that stops answering is tried every 30 seconds even while the person is active
+  poller.touched(); world.failing = true; poller.refresh();
+  const from = looks.length;
+  for (let i = 0; i < 60; i++) { pass(1); poller.touched(); }
+  assert.equal(looks.length - from, 2, 'two looks in a failing minute');
+  // and the moment it answers again, the quick rhythm is back without waiting out the slow timer
+  world.failing = false; poller.refresh();
+  const recovered = looks.length;
+  for (let i = 0; i < 24; i++) { pass(1); poller.touched(); }
+  assert.equal(looks.length - recovered, 3, 'every 8 seconds again');
+  // stopped (signed out): nothing at all, whatever happens
+  poller.stop();
+  const end = looks.length;
+  pass(600); poller.touched(); poller.wake();
+  assert.equal(looks.length, end);
+});
+
+/* ---------- what stays on the device when an account is deleted ---------- */
+const list = (id, name, tasks = []) => ({ id, name, color: 'sage', rev: 1, tasks: tasks.map(([taskId, text]) => ({ id: taskId, text, done: false, rev: 1 })) });
+const doc = (lists, extra = {}) => ({ version: 2, lists, ...extra });
+const names = d => d.lists.map(l => l.name);
+
+test('after deletion the account\'s own lists become the device\'s lists, and nothing the device already had is lost', () => {
+  const own = doc([list('acc-1', 'From the account', [['t-1', 'Synced task']]), list('acc-2', 'Also from the account')], { stats: { cleared: 7 }, trash: [{ id: 't-gone', kind: 'task', listId: 'acc-1', listName: 'From the account', task: { id: 'gone', text: 'Binned in the account', done: false, rev: 1 }, at: 20_000 }] });
+  // no lists of its own on the device: the account's lists, exactly
+  const alone = listsToKeep(own, null);
+  assert.deepEqual(alone, validate(structuredClone(own)));
+  assert.notEqual(alone, own, 'a copy, never the live document');
+  // lists the browser held from before sign-in stay, beside the account's
+  const local = doc([list('loc-1', 'Only on this device', [['t-9', 'Local task']])], { trash: [{ id: 't-older', kind: 'task', listId: 'loc-1', listName: 'Only on this device', task: { id: 'older', text: 'Binned before sign-in', done: false, rev: 1 }, at: 19_990 }] });
+  const both = listsToKeep(own, local);
+  assert.deepEqual(names(both), ['From the account', 'Also from the account', 'Only on this device']);
+  assert.deepEqual(both.lists[2].tasks.map(t => t.text), ['Local task']);
+  assert.equal(both.stats.cleared, 7, 'the tally on screen is the one kept');
+  assert.deepEqual(both.trash.map(e => e.id), ['t-gone', 't-older'], 'Recently deleted keeps both');
+  assert.doesNotThrow(() => validate(structuredClone(both)), 'what is stored will load again');
+  // a list that was copied into the account earlier (same id) is not doubled: the account's version is the current one
+  const copied = doc([list('acc-1', 'Old copy from before sign-in', [['t-1', 'Synced task, as it was']]), list('loc-1', 'Only on this device')]);
+  assert.deepEqual(names(listsToKeep(own, copied)), ['From the account', 'Also from the account', 'Only on this device']);
+  // a task id used on both sides never breaks the document: the device's task gets a new id and stays
+  const clash = doc([list('loc-2', 'Clashing ids', [['t-1', 'Same id, different task']])]);
+  const merged = listsToKeep(own, clash);
+  assert.deepEqual(merged.lists[2].tasks.map(t => t.text), ['Same id, different task']);
+  assert.notEqual(merged.lists[2].tasks[0].id, 't-1');
+  assert.doesNotThrow(() => validate(structuredClone(merged)));
+  // a pointer to someone else's shared list is not a list to keep
+  const pointer = doc([{ id: 'theirs', name: 'Shared by someone', color: 'sky', rev: 1, tasks: [], link: 'owner-id' }, list('loc-3', 'Mine')]);
+  assert.deepEqual(names(listsToKeep(own, pointer)), ['From the account', 'Also from the account', 'Mine']);
+  // inputs are never modified
+  assert.deepEqual(names(own), ['From the account', 'Also from the account']);
+  assert.deepEqual(names(local), ['Only on this device']);
+});
+
+test('nothing of one\'s own to keep gives null; lists that cannot fit together stop the deletion before it starts', () => {
+  assert.equal(listsToKeep(doc([]), sample()), null, 'an account holding only lists shared by others');
+  const many = n => Array.from({ length: n }, (_, i) => list(`many-${n}-${i}`, `List ${i + 1}`));
+  const full = doc(many(LIMITS.lists));
+  assert.equal(listsToKeep(full, null).lists.length, LIMITS.lists);
+  assert.throws(() => listsToKeep(full, doc([list('one-more', 'One more')])), /supports/);
+  assert.equal(listsToKeep(doc(many(60)), doc(many(40).map(l => ({ ...l, id: 'x-' + l.id })))).lists.length, 100);
+});
+
+test('the app has one version constant', () => {
+  assert.match(APP_VERSION, /^\d+\.\d+\.\d+$/);
+});

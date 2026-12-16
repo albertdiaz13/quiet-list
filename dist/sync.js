@@ -8,7 +8,50 @@
 import { applyOp } from './model.js';
 
 const CACHE_KEY = 'quiet-list-account';
-const POLL_MS = 8000;
+// How often an open app looks at the server. Changes made here are always sent at once; this is only about
+// noticing changes made elsewhere. A server on a free plan has a daily allowance of requests, so an app
+// nobody is touching asks far less often, and a hidden or offline one does not ask at all.
+export const POLL_ACTIVE_MS = 8000;        // someone is using the app
+export const POLL_IDLE_MS = 30000;         // it is open, but nothing has been touched for a minute
+export const ACTIVE_FOR_MS = 60000;
+
+// The wait before the next look, or null for "not until something wakes us".
+export function pollDelay({ visible, online, idleFor, failing = false }) {
+  if (!visible || !online) return null;
+  if (failing) return POLL_IDLE_MS;        // the server is not answering: keep trying, gently
+  return idleFor < ACTIVE_FOR_MS ? POLL_ACTIVE_MS : POLL_IDLE_MS;
+}
+
+// Runs `look` on that rhythm. `visible`, `online` and `failing` are asked each time, never cached.
+export function createPoller({ look, visible, online, failing = () => false, now = () => Date.now() }) {
+  let timer = null, lastTouch = 0, lastLook = -Infinity, running = false;
+  const lookNow = () => { lastLook = now(); look(); };
+  function plan() {
+    clearTimeout(timer); timer = null;
+    if (!running) return;
+    const delay = pollDelay({ visible: visible(), online: online(), idleFor: now() - lastTouch, failing: failing() });
+    if (delay != null) timer = setTimeout(() => { timer = null; lookNow(); plan(); }, delay);
+  }
+  // Back on screen, back online, or a push message arrived: look now, then carry on. Coming back to the app
+  // fires several of these together (focus and visibility); they share one look.
+  function wake() {
+    if (!running) return;
+    if (visible() && online() && now() - lastLook >= 1000) lookNow();
+    plan();
+  }
+  return {
+    wake,
+    refresh: plan,          // something the rhythm depends on has changed (the server started or stopped answering)
+    start() { running = true; lastTouch = now(); plan(); },
+    stop() { running = false; plan(); },
+    // A touch, a key or a click. The first one after a quiet minute looks at once, so what is on screen is current.
+    touched() {
+      const wasIdle = now() - lastTouch >= ACTIVE_FOR_MS;
+      lastTouch = now();
+      if (running && wasIdle) wake();
+    },
+  };
+}
 
 export async function api(method, path, body, headers = {}) {
   const response = await fetch(path, {
@@ -25,10 +68,12 @@ export async function api(method, path, body, headers = {}) {
 
 export function createAccountSync({ storage, onChange, onStatus }) {
   let username = null, base = null, version = 0, queue = [];
-  let held = false, sending = false, online = true, signedOut = false, poll = 0, retry = 0;
+  let held = false, sending = false, online = true, signedOut = false, retry = 0;
 
   const persist = () => { try { storage.setItem(CACHE_KEY, JSON.stringify({ username, version, base, queue })); } catch { /* cache only */ } };
   const report = () => onStatus({ username, pending: queue.length, online, signedOut, sending });
+  // Whether the last request got through. The polling rhythm depends on it, so it is told when this flips.
+  const reached = ok => { if (online !== ok) { online = ok; poller.refresh(); } };
   const active = () => !!username && !!base;
 
   function current() {
@@ -41,13 +86,13 @@ export function createAccountSync({ storage, onChange, onStatus }) {
     if (!username || sending || signedOut) return;
     try {
       const result = await api('GET', '/api/state', undefined, base ? { 'if-none-match': `"${version}"` } : {});
-      online = true;
+      reached(true);
       if (result.status === 401) signedOut = true;
       else if (result.status === 200 && result.data?.doc && !sending && result.data.version >= version) {   // never step back to an older copy
         base = result.data.doc; version = result.data.version;
         persist(); onChange();
       }
-    } catch { online = false; }
+    } catch { reached(false); }
     report();
   }
 
@@ -59,7 +104,7 @@ export function createAccountSync({ storage, onChange, onStatus }) {
     const sent = new Set(batch.map(entry => entry.opId));
     try {
       const result = await api('POST', '/api/ops', { ops: batch });
-      online = true;
+      reached(true);
       if (result.status === 401) signedOut = true;
       else if (result.ok && result.data?.doc) {
         queue = queue.filter(entry => !sent.has(entry.opId));
@@ -69,17 +114,24 @@ export function createAccountSync({ storage, onChange, onStatus }) {
         queue = queue.filter(entry => !sent.has(entry.opId));   // the server will never accept these; do not wedge the queue
         persist(); onChange();
       }
-    } catch { online = false; }
+    } catch { reached(false); }
     sending = false; report();
     if (queue.length && !held && !signedOut) retry = setTimeout(flush, online ? 50 : 5000);
   }
 
-  const wake = () => { if (document.visibilityState === 'visible') { flush(); pull(); } };
+  const visible = () => document.visibilityState === 'visible';
+  // While changes are waiting, sending them is what brings the newest copy back, so there is nothing to look for.
+  const poller = createPoller({ look: () => { if (!queue.length) pull(); }, visible, online: () => navigator.onLine !== false, failing: () => !online });
+  const wake = () => { if (visible()) flush(); poller.wake(); };
+  const touched = () => poller.touched();
+  const pushed = event => { if (event.data?.type === 'sync') poller.wake(); };       // the offline worker says a push message came in
   function listen(on) {
-    clearInterval(poll);
-    const change = on ? addEventListener : removeEventListener;
-    change('online', wake); change('focus', wake); document[on ? 'addEventListener' : 'removeEventListener']('visibilitychange', wake);
-    if (on) poll = setInterval(() => { if (document.visibilityState === 'visible' && !queue.length) pull(); }, POLL_MS);
+    const change = on ? 'addEventListener' : 'removeEventListener';
+    for (const type of ['online', 'focus']) window[change](type, wake);
+    document[change]('visibilitychange', wake);
+    for (const type of ['pointerdown', 'keydown', 'touchstart']) window[change](type, touched, { capture: true, passive: true });
+    navigator.serviceWorker?.[change]('message', pushed);
+    if (on) poller.start(); else poller.stop();
   }
 
   return {

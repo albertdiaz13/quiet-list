@@ -132,8 +132,8 @@ response to your own touches, never on load and never for changes arriving from 
 | --- | --- |
 | Gesture-driven app (add, done, delete, steps, reorder, lists, paging, list swipes, top-edge swipe, sound) | Working. |
 | Local mode (no sign-in) | Working. Lists stay in one browser. |
-| Accounts | Working. Username + password; sign-up needs the setup code, or an invitation to a shared list. |
-| Sync across devices | Working. Devices on one account see each other's changes within about 8 seconds; offline changes queue and send later. |
+| Accounts | Working. Username + password; sign-up needs the setup code, or an invitation to a shared list, unless open sign-up is switched on. Change password, recovery code, sign out everywhere and in-app deletion: see Accounts and store readiness. |
+| Sync across devices | Working. Devices on one account see each other's changes within about 8 seconds while in use (30 when left idle); offline changes queue and send later. |
 | Sharing one list with one person | Working between two accounts on the same server. Tested with two emulated phones, not yet with two real ones. |
 | Installable home-screen app | Manifest, icons, shortcuts and offline shell are served. |
 | Due dates, typed dates, repeats, stars | Working, on every device and through sync. Typed dates are English only and apply to the add field and quick add, not Smart paste. |
@@ -230,6 +230,69 @@ ChatGPT's developer mode accepts remote MCP servers that use OAuth with discover
 server implements, and that availability depends on your plan. Treat that as a lead, not a fact, until you have added the
 connector in your own ChatGPT and seen it list and add a task. If your plan has no custom connectors, nothing here can change that.
 
+## Accounts and store readiness
+
+Both app stores expect an app that offers accounts to let people delete them from inside the app, and to have a privacy policy and a
+support page. All of it is built, and none of it changes how an existing account, session, list, share, reminder or assistant
+connection works.
+
+**Manage account** (Settings → Account, once signed in): Change password (other devices are signed out, this one stays), Recovery
+code (makes a new one), Sign out on this device, Sign out everywhere (every device, this one included; assistants stay connected),
+and Delete account….
+
+**Deleting an account** asks for the password, then removes from the server, at once: the account, its sessions, its lists, its
+recovery code, reminders and notification addresses, assistant connections with their tokens, lists it shared (the guest loses the
+list exactly as when sharing is stopped), invitations nobody used, and its place on lists other people shared with it (those lists
+stay with their owners). A wrong password deletes nothing and counts toward the same lockout as sign-in. On the device, the
+account's own lists stay as a local copy with no account; lists the browser held from before signing in are kept beside them.
+That differs from signing out, which removes the account's lists from the device and shows the browser's earlier ones. Other
+devices keep the copy they already had until someone signs out there.
+
+**Recovery code.** A new account is shown a code once (four groups of five characters, with no look-alike letters). "Forgot
+password?" on the sign-in form takes the username, the code and a new password; it signs in, ends every other session and gives a
+fresh code, because each code works once. The server keeps only a salted hash, in a `recovery` table that is created on first use.
+Without the code a password cannot be reset: there is no email on file to prove who is asking. Accounts made before this version
+have no code until their owner makes one under Manage account.
+
+**Open sign-up** is off unless the Worker variable `OPEN_SIGNUP` is exactly `1`. While it is off, accounts need the setup code or
+an invitation, as before. While it is on, anyone can create an account without a code, limited to 5 new accounts an hour per
+address and `SIGNUP_DAILY_CAP` a day for the whole server (the form says "try again tomorrow" after that).
+
+**Pages.** `privacy.html`, `support.html` and `delete-account.html` are served signed out, in the app's look, under the same strict
+headers, and are kept for offline use. Cloudflare answers them at `/privacy`, `/support` and `/delete-account` (the `.html`
+addresses redirect there); give the stores those addresses. Settings ends with an About group: version, Privacy, Support and, when
+signed in, Delete account. `delete-account.html` links to `/?settings=account`, which opens the app at Settings → Account.
+
+**Polite sync.** An open, signed-in app asks the server for changes every 8 seconds while someone is using it (a touch, key or
+click in the last minute), every 30 seconds after that, and not at all while hidden or offline. It looks once straight away when
+it comes back on screen, regains focus, comes back online, or a push message arrives. Changes made on the device are still sent
+at once. An untouched open app makes about 120 requests an hour instead of 450.
+
+| Worker variable | Default | What it does |
+| --- | --- | --- |
+| `OPEN_SIGNUP` | unset (closed) | `1` lets anyone create an account without the setup code. |
+| `SIGNUP_DAILY_CAP` | `300` | New accounts allowed per day while sign-up is open. |
+| `CONTACT_EMAIL` | unset | Shown on the three pages. Unset, they say "Contact details will be added before the public launch." |
+| `ASSET_LINKS` | unset | JSON served at `/.well-known/assetlinks.json` for an Android app (below). Unset or malformed: 404. |
+
+The Node host reads the same names from the environment. New routes: `POST /api/account/delete { password }`,
+`POST /api/account/password { current, next }`, `POST /api/account/signout-all`, `POST /api/account/recovery { password }`,
+`POST /api/recover { username, code, newPassword }`, `GET /api/meta` (public: `{ contact, signup }`), and
+`GET /.well-known/assetlinks.json`. `GET /api/session` now also says `signup: "open" | "code" | "invite"`.
+
+**Android app link.** An Android wrapper (Trusted Web Activity) is tied to the site by a Digital Asset Links file. Once the
+package exists, set `ASSET_LINKS` to one line of JSON with your own package name and the SHA-256 fingerprints of the Play
+app-signing key and the upload key (the Play Console lists both under its app signing page):
+
+```json
+[{"relation":["delegate_permission/common.handle_all_urls"],"target":{"namespace":"android_app","package_name":"your.package.name","sha256_cert_fingerprints":["AA:BB:…"]}}]
+```
+
+**Before submitting to a store:** set `CONTACT_EMAIL`; add the name of the developer or company to `dist/privacy.html` (the stores
+match it against the listing); check the two statements about database backups in `privacy.html` and `delete-account.html`
+against the host's current retention; switch `OPEN_SIGNUP` on when the public may come in; and fill `ASSET_LINKS` for Android.
+The database upgrade needs no manual step, though `npx wrangler d1 migrations apply quiet-list` keeps the migration record tidy.
+
 ## How the security works
 
 - List data sits in one database row per owner. The only code that touches it takes the owner from a verified session or token, never from the request. Tests try to cross accounts through every endpoint and tool.
@@ -239,14 +302,15 @@ connector in your own ChatGPT and seen it list and add a task. If your plan has 
 - No secrets in the browser bundle or this repository. `.dev.vars` (local test value only) and `data/` are git-ignored.
 - OAuth: PKCE required, exact return-address match, single-use codes, rotating refresh tokens, one-hour access tokens, per-connection revoke.
 - Strict Content-Security-Policy; no third-party requests (the font is served by the app).
-- Not done: password change/reset, account deletion, sign-out of all devices, two-factor sign-in, encryption of list text at rest beyond what the host provides, an independent security review.
+- Account deletion takes the account's id only from the verified session, and every statement in it is keyed to that id; a test deletes one of three linked accounts and compares every table row by row. A recovery attempt answers a wrong code, an unknown username and an account without a code identically, and is throttled per name and per address like sign-in. Counters that have run out are deleted, so no address lingers in the database.
+- Not done: two-factor sign-in, encryption of list text at rest beyond what the host provides, an independent security review.
 
 ## Sync behaviour to know about
 
 - Each device keeps a copy so the app opens instantly and works offline. Signing out removes that copy from the device.
 - If two devices edit the same item's text while apart, the later one to reach the server wins. Different items never conflict.
 - Deleting with Undo on screen is not sent until the Undo offer disappears (about 7 seconds).
-- Other devices pick changes up within about 8 seconds while open (polling, not push).
+- Other devices pick changes up within about 8 seconds while someone is using them, 30 when left idle, and at once on returning to the app (polling, not push; hidden or offline apps do not ask).
 
 ## Verification
 
@@ -265,12 +329,14 @@ to their owner, the reminder index following moves, completions and deletions, a
 - Contrast is measured from rendered pixels, not from colour tokens: each scenario photographs the screen with and without its text and compares the text colour with what is really behind every glyph. Across six themes, Solid and Frosted glass at 10%, 55% and 100% transparency, at phone and desktop sizes, the lowest text contrast is 4.58:1 (on a solid list tile) and the lowest icon contrast 14:1; every one of the thirty colours keeps its tile text at 4.6:1 or more on all six themes and its list header at 4.9:1 or more; across the seven task card styles the lowest is 5.1:1 (the targets are 4.5:1 and 3:1).
 - `tests/worker-smoke.mjs`: the same server in Cloudflare's local Workers runtime with a local D1 database (`npm run cf:dev`), including steps, suggestions and sharing.
 
+- Round 8 (accounts and store readiness) adds 25 unit tests in `tests/account.test.mjs` and `tests/sync.test.mjs`: deletion checked table by table against two other linked accounts; wrong password; password change; sign out everywhere; recovery (once only, indistinguishable failures, throttling); open sign-up on and off with its limits; a database built from the previously deployed tables upgraded in place with nothing lost; the meta and asset-link routes; the polling schedule on a fake clock; and which lists stay on a device after deletion. Two more browser scenarios walk the whole account life on a phone (code shown once, change password, sign out everywhere, recover, delete, lists still on the device, no row left on the server), measure every new screen's contrast on six themes and two surfaces (lowest 5.4:1) and the three pages in both looks (lowest 6.4:1), and open the pages at 390 and 320 px, from Settings and back, and offline. The Worker smoke test covers the same routes in the Workers runtime, where deletion runs as one database batch.
+
 Not verified, needs real hardware: iPhone Safari and Android Chrome themselves (the two-finger spread, whether Safari honours the zoom opt-out over the rows, the part-way swipe distance under a real thumb, the top-edge swipe's reach and how it sits with the status bar and Dynamic Island), how frosted glass looks and performs on a real phone GPU, long-pressing the installed icon for shortcuts (Android only; iOS has no such menu for web apps), how the sounds actually sound, screen readers, two real people sharing a list, and ChatGPT as the connected assistant.
 
 ## Layout
 
-- `dist/` — the app. `model.js` (data rules, shared with the server), `store.js` (browser-local lists), `sync.js` (account copy and change queue), `sw.js` (offline shell).
+- `dist/` — the app. `model.js` (data rules, shared with the server), `store.js` (browser-local lists), `sync.js` (account copy, change queue and the polling rhythm), `account.js` (manage account, recovery code, deletion, About), `sw.js` (offline shell). `privacy.html`, `support.html` and `delete-account.html` share `pages.css` and `pages.js`.
 - `server/app.js` — the whole server as one portable handler. `node.js` and `worker.js` are thin hosts for it.
 - `server/push.js` — Web Push (message encryption and VAPID) with Web Crypto only, no library.
-- `server/migrations/` — database schema for Cloudflare D1. `0002_shares.sql` adds the sharing table and `0003_reminders.sql` the reminder tables; the server also creates them on first use, so a deploy needs no manual step.
+- `server/migrations/` — database schema for Cloudflare D1. `0002_shares.sql` adds the sharing table, `0003_reminders.sql` the reminder tables and `0004_recovery.sql` the recovery-code table; the server also creates them on first use, so a deploy needs no manual step.
 - `tests/` — all of the above.

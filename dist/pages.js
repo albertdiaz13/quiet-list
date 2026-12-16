@@ -1,0 +1,42 @@
+// Shared by the Privacy, Support and Delete account pages. It reads no list data: only the look chosen in
+// the app, where the reader came from, and what the server says about contact and sign-up (/api/meta).
+(() => {
+  const root = document.documentElement;
+  // Follow the app's theme when it is a light one, before anything is painted.
+  try {
+    const theme = JSON.parse(localStorage.getItem('quiet-list-ui') || '{}').theme;
+    if (theme === 'light' || theme === 'sunset' || (theme === 'auto' && matchMedia('(prefers-color-scheme: light)').matches)) {
+      root.dataset.theme = 'light';
+      document.querySelector('meta[name="theme-color"]')?.setAttribute('content', '#f2f1fa');
+    }
+  } catch { /* the default look is fine */ }
+
+  addEventListener('DOMContentLoaded', () => {
+    // Opened from the app's Settings: the way back returns there. Either way it replaces this page in the
+    // history, so the phone's own back gesture never lands on a page the reader already left.
+    const fromSettings = new URLSearchParams(location.search).get('from') === 'settings';
+    for (const link of document.querySelectorAll('[data-back]')) {
+      if (fromSettings) link.href = './?settings=about';
+      link.addEventListener('click', event => {
+        if (event.metaKey || event.ctrlKey || event.shiftKey || event.button) return;
+        event.preventDefault();
+        location.replace(link.href);
+      });
+    }
+    if (fromSettings) for (const link of document.querySelectorAll('[data-page]')) link.href += '?from=settings';
+
+    const slots = document.querySelectorAll('[data-contact]');
+    fetch('api/meta', { credentials: 'omit' }).then(response => (response.ok ? response.json() : null)).then(meta => {
+      if (meta && meta.signup !== 'open') for (const note of document.querySelectorAll('[data-closed-signup]')) note.hidden = false;
+      if (!meta?.contact) return;                    // the page already says that contact details are on their way
+      for (const slot of slots) {
+        const link = document.createElement('a');
+        link.href = 'mailto:' + meta.contact;
+        link.textContent = meta.contact;
+        slot.replaceChildren('Email ', link, '.');
+      }
+    }).catch(() => {
+      for (const slot of slots) slot.textContent = 'Contact details could not be loaded just now. Check the connection and open this page again.';
+    });
+  });
+})();

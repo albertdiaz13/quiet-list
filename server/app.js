@@ -40,6 +40,11 @@ CREATE TABLE IF NOT EXISTS reminders (user_id TEXT NOT NULL, task_id TEXT NOT NU
 CREATE INDEX IF NOT EXISTS reminders_due ON reminders (sent, at);
 `;
 
+// Recovery codes: a way back in after a forgotten password, without an email service. Only a salted hash is kept.
+export const SCHEMA_4 = `
+CREATE TABLE IF NOT EXISTS recovery (user_id TEXT PRIMARY KEY, code_hash TEXT NOT NULL, salt TEXT NOT NULL, created INTEGER NOT NULL);
+`;
+
 const SCOPES = ['lists:read', 'lists:write'];
 const INVITE_DAYS = 7;
 // What the one invited person may do on a list shared with them: work with its tasks, nothing else.
@@ -57,6 +62,10 @@ const CODE_SECONDS = 300;
 const MAX_DOC_BYTES = 900_000;          // stays under the 1 MB row limit of the smallest hosts
 const MAX_BODY_BYTES = 1_200_000;
 const MCP_VERSIONS = ['2025-11-25', '2025-06-18', '2025-03-26', '2024-11-05'];
+const OPEN_SIGNUPS_PER_HOUR = 5;        // new accounts from one address while sign-up is open to everyone
+// Recovery codes use letters and digits that cannot be mistaken for each other (no I, L, O, U, 0 or 1).
+const CODE_ALPHABET = 'ABCDEFGHJKMNPQRSTVWXYZ23456789';
+const CODE_GROUPS = 4, CODE_GROUP = 5;
 
 /* ---------- small crypto helpers (Web Crypto, available on Node 20+ and Workers) ---------- */
 const encoder = new TextEncoder();
@@ -76,6 +85,35 @@ async function same(a, b) {
   let diff = 0;
   for (let i = 0; i < x.length; i++) diff |= x.charCodeAt(i) ^ y.charCodeAt(i);
   return diff === 0;
+}
+
+// Twenty characters, each picked evenly (bytes that would favour the early letters are thrown away): about 98 bits.
+function newRecoveryCode() {
+  const picked = [];
+  while (picked.length < CODE_GROUPS * CODE_GROUP) {
+    for (const byte of crypto.getRandomValues(new Uint8Array(32))) {
+      if (byte < 240 && picked.length < CODE_GROUPS * CODE_GROUP) picked.push(CODE_ALPHABET[byte % CODE_ALPHABET.length]);
+    }
+  }
+  return picked.join('').match(new RegExp(`.{${CODE_GROUP}}`, 'g')).join('-');
+}
+// What the person typed, however they spaced or cased it.
+const plainCode = value => String(value ?? '').toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 64);
+const recoveryHash = (code, saltHex) => sha256Hex(`recovery:${saltHex}:${plainCode(code)}`);
+const newSalt = () => toHex(crypto.getRandomValues(new Uint8Array(16)));
+function cleanContact(value) {
+  const text = String(value ?? '').trim();
+  return text.length <= 200 && /^[^\s@<>"'&]+@[^\s@<>"'&]+\.[^\s@<>"'&]+$/.test(text) ? text : null;
+}
+// Digital Asset Links for an Android app, as the owner pasted it. Anything that is not the expected shape is ignored.
+function cleanAssetLinks(value) {
+  try {
+    const links = typeof value === 'string' ? JSON.parse(value) : value;
+    const ok = Array.isArray(links) && links.length > 0 && links.length <= 20 && links.every(link => link && typeof link === 'object'
+      && Array.isArray(link.relation) && link.relation.length > 0 && link.relation.every(r => typeof r === 'string')
+      && link.target && typeof link.target === 'object' && typeof link.target.namespace === 'string');
+    return ok && JSON.stringify(links).length <= 20_000 ? JSON.stringify(links) : null;
+  } catch { return null; }
 }
 
 const escapeHtml = text => String(text).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -103,6 +141,12 @@ class HttpError extends Error {
 
 export function createApp({ db, assets, config = {} }) {
   const setupCode = config.setupCode || '';
+  // Open sign-up is a deliberate switch: only the exact value "1" (or true) turns it on.
+  const openSignup = config.openSignup === true || config.openSignup === '1';
+  const signupDailyCap = Number(config.signupDailyCap) >= 1 ? Math.floor(Number(config.signupDailyCap)) : 300;
+  const signupMode = openSignup ? 'open' : setupCode ? 'code' : 'invite';
+  const contact = cleanContact(config.contact);
+  const assetLinks = cleanAssetLinks(config.assetLinks);
   const vapid = config.vapid?.publicKey && config.vapid?.privateKey ? { subject: 'https://quiet-list.invalid', ...config.vapid } : null;
   const pushFetch = config.pushFetch || ((...args) => fetch(...args));
   const iterations = Number(config.passwordIterations) || 100_000;
@@ -182,6 +226,7 @@ ul{margin:6px 0 0;padding-left:20px}code{word-break:break-all}.check{display:fle
   }
   async function strike(key, windowSeconds) {
     const t = now();
+    await db.run('DELETE FROM throttle WHERE reset < ?', t);       // counters that have run out mean nothing; do not keep them
     await db.run(`INSERT INTO throttle (key, count, reset) VALUES (?, 1, ?)
       ON CONFLICT(key) DO UPDATE SET count = CASE WHEN reset <= ? THEN 1 ELSE count + 1 END, reset = CASE WHEN reset <= ? THEN ? ELSE reset END`,
       key, t + windowSeconds, t, t, t + windowSeconds);
@@ -193,6 +238,24 @@ ul{margin:6px 0 0;padding-left:20px}code{word-break:break-all}.check{display:fle
     if (!/^[a-z0-9._@+-]{3,80}$/.test(name)) throw new HttpError(400, 'Usernames are 3 to 80 letters, digits or . _ @ + -');
     return name;
   };
+  const cleanPassword = value => {
+    const password = String(value ?? '');
+    if (password.length < 12 || password.length > 200) throw new HttpError(400, 'Use a password of at least 12 characters.');
+    return password;
+  };
+  const clearedCookie = secure => `${cookieName(secure)}=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0${secure ? '; Secure' : ''}`;
+  async function setPassword(userId, password) {
+    const salt = newSalt();
+    await db.run('UPDATE users SET pw_hash = ?, pw_salt = ?, pw_iter = ? WHERE id = ?', await passwordHash(password, salt, iterations), salt, iterations, userId);
+  }
+  // Makes a recovery code for one account, replacing any earlier one. The code itself is returned once and never stored.
+  async function issueRecoveryCode(userId) {
+    const code = newRecoveryCode(), salt = newSalt();
+    await db.run(`INSERT INTO recovery (user_id, code_hash, salt, created) VALUES (?, ?, ?, ?)
+      ON CONFLICT(user_id) DO UPDATE SET code_hash = excluded.code_hash, salt = excluded.salt, created = excluded.created`,
+      userId, await recoveryHash(code, salt), salt, now());
+    return code;
+  }
   async function startSession(userId, secure) {
     const token = randomToken();
     await db.run('DELETE FROM sessions WHERE expires < ?', now());
@@ -310,7 +373,7 @@ ul{margin:6px 0 0;padding-left:20px}code{word-break:break-all}.check{display:fle
      list is ever reachable through it. */
   let schemaReady = null;
   const ensureSchema = () => (schemaReady ??= (async () => {
-    for (const statement of (SCHEMA_2 + SCHEMA_3).split(';').map(x => x.trim()).filter(Boolean)) await db.run(statement);
+    for (const statement of (SCHEMA_2 + SCHEMA_3 + SCHEMA_4).split(';').map(x => x.trim()).filter(Boolean)) await db.run(statement);
   })().catch(error => { schemaReady = null; throw error; }));
   const bump = userId => db.run('UPDATE docs SET version = version + 1 WHERE user_id = ?', userId);
   const sharesOf = userId => db.all(`SELECT s.list_id, s.owner_id, s.member_id, s.invite_expires, uo.username AS owner_name, um.username AS member_name
@@ -441,6 +504,41 @@ ul{margin:6px 0 0;padding-left:20px}code{word-break:break-all}.check{display:fle
     return true;
   }
 
+  /* ---------- deleting an account ----------
+     Everything one account has on this server goes, and nothing of anybody else's. `userId` and `username`
+     come from the verified session, never from the request, and every statement below is keyed to them. */
+  async function deleteAccount(userId, username) {
+    // Who is on the other side of this person's shares: guests on lists they shared out, and the owners of lists shared with them.
+    const guests = await db.all('SELECT list_id, member_id FROM shares WHERE owner_id = ? AND member_id IS NOT NULL', userId);
+    const hosts = await db.all('SELECT DISTINCT owner_id FROM shares WHERE member_id = ?', userId);
+    // Everything goes as one unit where the host can do that: all of it, or none of it. The share rows cover lists
+    // shared out, invitations nobody used, and membership of other people's lists (those lists stay with their owners).
+    // The user row goes last, so a run that is cut short on a host without transactions leaves an account that can
+    // still sign in and delete again.
+    const own = [
+      ['DELETE FROM shares WHERE owner_id = ? OR member_id = ?', userId, userId],
+      ['DELETE FROM oauth_tokens WHERE user_id = ?', userId],
+      ['DELETE FROM oauth_codes WHERE user_id = ?', userId],
+      ['DELETE FROM oauth_grants WHERE user_id = ?', userId],
+      ['DELETE FROM push_subs WHERE user_id = ?', userId],
+      ['DELETE FROM reminders WHERE user_id = ?', userId],
+      ['DELETE FROM recovery WHERE user_id = ?', userId],
+      ['DELETE FROM throttle WHERE key IN (?, ?, ?)', `login:${username}`, `recover:${username}`, `push-test:${userId}`],
+      ['DELETE FROM docs WHERE user_id = ?', userId],
+      ['DELETE FROM sessions WHERE user_id = ?', userId],
+      ['DELETE FROM users WHERE id = ?', userId],
+    ];
+    if (db.batch) await db.batch(own);
+    else for (const [sql, ...params] of own) await db.run(sql, ...params);
+    // The same tidying as when sharing is stopped by hand: a guest's pointer to a list that is gone is removed, and
+    // everyone affected is told to look again. Access ended with the share rows above, so none of this can undo
+    // or hold up the deletion.
+    for (const row of guests) {
+      try { await changeOne(row.member_id, [{ opId: null, op: { type: 'unlink_list', listId: row.list_id } }]); await bump(row.member_id); } catch { /* the pointer shows nothing without its share */ }
+    }
+    for (const row of hosts) { try { await bump(row.owner_id); } catch { /* their next change shows it */ } }
+  }
+
   /* ---------- browser API ---------- */
   async function api(request, url, ctx) {
     const { origin, secure, ip } = ctx;
@@ -452,7 +550,11 @@ ul{margin:6px 0 0;padding-left:20px}code{word-break:break-all}.check{display:fle
 
     if (route === 'GET /api/session') {
       const user = await sessionOf(request, secure);
-      return json({ user: user ? { username: user.username } : null, signupOpen: !!setupCode, mcpUrl: `${origin}/mcp` });
+      // `signupOpen` is what earlier versions of the app read: true whenever the sign-up form can work.
+      return json({ user: user ? { username: user.username } : null, signupOpen: signupMode !== 'invite', signup: signupMode, mcpUrl: `${origin}/mcp` });
+    }
+    if (route === 'GET /api/meta') {                                           // public facts the privacy and support pages show
+      return json({ contact, signup: signupMode }, 200, { 'cache-control': 'public, max-age=300' });
     }
     if (request.method === 'GET' && url.pathname.startsWith('/api/invites/')) {      // what an invitation is for, shown before joining
       if (await blocked(`invite-ip:${ip}`, 40)) throw new HttpError(429, 'Too many attempts. Try again later.');
@@ -467,14 +569,23 @@ ul{margin:6px 0 0;padding-left:20px}code{word-break:break-all}.check{display:fle
       // An account can be created with the server's setup code, or by the one person holding a valid invitation to a list.
       const invited = body.inviteCode != null ? await pendingInvite(body.inviteCode) : null;
       if (body.inviteCode != null && !invited) { await strike(`signup-ip:${ip}`, 3600); throw new HttpError(403, 'That invitation is not valid any more. Ask for a new one.'); }
-      if (!invited && !setupCode) throw new HttpError(403, 'New accounts are switched off on this server.');
-      if (!invited && !(await same(String(body.setupCode ?? ''), setupCode))) { await strike(`signup-ip:${ip}`, 3600); throw new HttpError(403, 'That setup code is not right.'); }
+      const open = !invited && openSignup;
+      if (open) {
+        // Anyone may make an account, so each address gets a few an hour and the whole server a daily allowance.
+        if (await blocked(`signup-made:${ip}`, OPEN_SIGNUPS_PER_HOUR)) throw new HttpError(429, 'That is plenty of new accounts from this connection for now. Try again in an hour.');
+        if (await blocked('signup-day', signupDailyCap)) throw new HttpError(429, 'Quiet List has welcomed as many new accounts as it can today. Please try again tomorrow; your lists keep working on this device in the meantime.');
+      } else {
+        if (!invited && !setupCode) throw new HttpError(403, 'New accounts are switched off on this server.');
+        if (!invited && !(await same(String(body.setupCode ?? ''), setupCode))) { await strike(`signup-ip:${ip}`, 3600); throw new HttpError(403, 'That setup code is not right.'); }
+      }
       const username = cleanUsername(body.username);
-      const password = String(body.password ?? '');
-      if (password.length < 12 || password.length > 200) throw new HttpError(400, 'Use a password of at least 12 characters.');
-      if (await db.get('SELECT 1 AS x FROM users WHERE username = ?', username)) throw new HttpError(409, 'That username is taken.');
+      const password = cleanPassword(body.password);
+      if (await db.get('SELECT 1 AS x FROM users WHERE username = ?', username)) {
+        if (open) await strike(`signup-ip:${ip}`, 3600);                       // with no code in the way, guessing which names exist is rationed too
+        throw new HttpError(409, 'That username is taken.');
+      }
       const id = crypto.randomUUID();
-      const salt = toHex(crypto.getRandomValues(new Uint8Array(16)));
+      const salt = newSalt();
       await db.run('INSERT INTO users (id, username, pw_hash, pw_salt, pw_iter, created) VALUES (?, ?, ?, ?, ?, ?)', id, username, await passwordHash(password, salt, iterations), salt, iterations, now());
       await db.run('INSERT INTO docs (user_id, version, json, seen) VALUES (?, 1, ?, ?)', id, JSON.stringify(starter()), '[]');
       let joined = null;
@@ -486,7 +597,8 @@ ul{margin:6px 0 0;padding-left:20px}code{word-break:break-all}.check{display:fle
           throw error;
         }
       }
-      return json({ user: { username }, joined }, 201, { 'set-cookie': await startSession(id, secure) });
+      if (open) { await strike(`signup-made:${ip}`, 3600); await strike('signup-day', 86400); }
+      return json({ user: { username }, joined, recoveryCode: await issueRecoveryCode(id) }, 201, { 'set-cookie': await startSession(id, secure) });
     }
     if (route === 'POST /api/login') {
       const body = await readJson(request);
@@ -497,7 +609,42 @@ ul{margin:6px 0 0;padding-left:20px}code{word-break:break-all}.check{display:fle
     if (route === 'POST /api/logout') {
       const user = await sessionOf(request, secure);
       if (user) await db.run('DELETE FROM sessions WHERE token_hash = ?', await sha256Hex(user.token));
-      return json({ ok: true }, 200, { 'set-cookie': `${cookieName(secure)}=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0${secure ? '; Secure' : ''}` });
+      return json({ ok: true }, 200, { 'set-cookie': clearedCookie(secure) });
+    }
+    if (route === 'POST /api/recover') {
+      // A forgotten password: the recovery code stands in for it, once. Throttled like sign-in, and an unknown
+      // username, an account without a code and a wrong code all get the same answer after the same work.
+      const body = await readJson(request);
+      const username = cleanUsername(body.username);
+      const password = cleanPassword(body.newPassword);
+      const keys = [`recover:${username}`, `recover-ip:${ip}`];
+      if (await blocked(keys[0], 8) || await blocked(keys[1], 30)) throw new HttpError(429, 'Too many attempts. Try again in 15 minutes.');
+      const row = await db.get('SELECT u.id AS id, r.code_hash AS code_hash, r.salt AS salt FROM users u LEFT JOIN recovery r ON r.user_id = u.id WHERE u.username = ?', username);
+      // The slow hashing happens first and for every attempt: timing then says nothing about the name or the code,
+      // and nothing slow is left to do once the code has been claimed.
+      const pwSalt = newSalt(), pwHash = await passwordHash(password, pwSalt, iterations);
+      const matches = await same(await recoveryHash(body.code, row?.salt ?? '00'.repeat(16)), row?.code_hash ?? '');
+      const refuse = async () => {
+        for (const key of keys) await strike(key, 900);
+        throw new HttpError(401, 'That username and recovery code do not match.');
+      };
+      if (!row?.code_hash || !matches) await refuse();
+      // Claiming the code (it is replaced in the same statement, so it can never be used twice) and setting the
+      // password go together: where the host has transactions both happen or neither does, so a failure half-way
+      // cannot leave someone with a spent code and the old password.
+      const fresh = newRecoveryCode(), salt = newSalt(), freshHash = await recoveryHash(fresh, salt);
+      const together = [
+        ['UPDATE recovery SET code_hash = ?, salt = ?, created = ? WHERE user_id = ? AND code_hash = ?', freshHash, salt, now(), row.id, row.code_hash],
+        ['UPDATE users SET pw_hash = ?, pw_salt = ?, pw_iter = ? WHERE id = ? AND EXISTS (SELECT 1 FROM recovery WHERE user_id = ? AND code_hash = ?)', pwHash, pwSalt, iterations, row.id, row.id, freshHash],
+      ];
+      if (db.batch) await db.batch(together);
+      else for (const [sql, ...params] of together) await db.run(sql, ...params);
+      const done = await db.get('SELECT 1 AS x FROM users u JOIN recovery r ON r.user_id = u.id WHERE u.id = ? AND u.pw_salt = ? AND r.code_hash = ?', row.id, pwSalt, freshHash);
+      if (!done) await refuse();                                               // the same code arrived twice at once; the other request won
+      await db.run('DELETE FROM sessions WHERE user_id = ?', row.id);          // whoever was signed in with the old password is not any more
+      await db.run('DELETE FROM push_subs WHERE user_id = ?', row.id);         // and their devices stop getting this account's reminders
+      await db.run('DELETE FROM throttle WHERE key IN (?, ?)', `login:${username}`, keys[0]);
+      return json({ user: { username }, recoveryCode: fresh }, 200, { 'set-cookie': await startSession(row.id, secure) });
     }
 
     if (route === 'GET /api/push/key') return json({ key: vapid?.publicKey ?? null });
@@ -525,6 +672,35 @@ ul{margin:6px 0 0;padding-left:20px}code{word-break:break-all}.check{display:fle
       if (await blocked(`push-test:${user.id}`, 10)) throw new HttpError(429, 'That is plenty of tests for now. Try again later.');
       await strike(`push-test:${user.id}`, 3600);
       return json({ sent: await pushTo(user.id, { title: 'Quiet List', body: 'Reminders are on. They will look like this.' }) });
+    }
+    if (route === 'POST /api/account/password') {
+      const body = await readJson(request);
+      const next = cleanPassword(body.next);                                   // checked first, so a slip in the new one does not cost an attempt
+      const checked = await checkPassword(user.username, body.current, ip);
+      if (!checked || checked.id !== user.id) throw new HttpError(401, 'That is not your current password.');
+      await setPassword(user.id, next);
+      // Every other device is signed out and stops getting reminders; this one stays in and re-registers itself.
+      await db.run('DELETE FROM sessions WHERE user_id = ? AND token_hash <> ?', user.id, await sha256Hex(user.token));
+      await db.run('DELETE FROM push_subs WHERE user_id = ?', user.id);
+      return json({ ok: true });
+    }
+    if (route === 'POST /api/account/signout-all') {                           // every device, this one included
+      await db.run('DELETE FROM sessions WHERE user_id = ?', user.id);
+      await db.run('DELETE FROM push_subs WHERE user_id = ?', user.id);
+      return json({ ok: true }, 200, { 'set-cookie': clearedCookie(secure) });
+    }
+    if (route === 'POST /api/account/recovery') {                              // a new recovery code; the old one stops working
+      const body = await readJson(request);
+      const checked = await checkPassword(user.username, body.password, ip);
+      if (!checked || checked.id !== user.id) throw new HttpError(401, 'That is not your password.');
+      return json({ recoveryCode: await issueRecoveryCode(user.id) });
+    }
+    if (route === 'POST /api/account/delete') {
+      const body = await readJson(request);
+      const checked = await checkPassword(user.username, body.password, ip);   // a wrong password changes nothing and counts toward the lockout
+      if (!checked || checked.id !== user.id) throw new HttpError(401, 'That is not your password, so nothing was deleted.');
+      await deleteAccount(user.id, user.username);
+      return json({ ok: true }, 200, { 'set-cookie': clearedCookie(secure) });
     }
     if (route === 'GET /api/state') {
       const { version, doc } = await viewOf(user.id);
@@ -1103,6 +1279,10 @@ ${wantsWrite ? '<label class="check"><input type="checkbox" name="allow_write" v
       else if (path.startsWith('/api/')) response = await api(request, url, ctx);
       else if (path === '/mcp') response = await mcp(request, url, ctx);
       else if (isOauth) response = await oauth(request, url, ctx);
+      else if (path === '/.well-known/assetlinks.json' && (request.method === 'GET' || request.method === 'HEAD')) {
+        // Ties an Android app to this address. Absent until the owner supplies it.
+        response = assetLinks ? new Response(assetLinks, { headers: { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'public, max-age=3600' } }) : json({ error: 'Not found.' }, 404);
+      }
       else if (request.method === 'GET' || request.method === 'HEAD') {
         response = await assets(request);
         response = new Response(response.body, response);

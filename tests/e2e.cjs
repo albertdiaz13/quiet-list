@@ -52,14 +52,14 @@ async function finger(page, points, { hold = 0, steps = 10 } = {}) {
 async function run(name, contextOptions, body, url = '/') {
   if (process.env.ONLY && !new RegExp(process.env.ONLY, 'i').test(name)) return;      // ONLY=theme node tests/e2e.cjs
   const browser = await chromium.launch();
-  const { theme, fixture, ...deviceOptions } = contextOptions;
+  const { theme, fixture, expected, ...deviceOptions } = contextOptions;       // `expected`: console messages the scenario causes on purpose
   const context = await browser.newContext(deviceOptions);
   if (fixture) await context.addInitScript(doc => { if (!localStorage.getItem('quiet-list-v1')) localStorage.setItem('quiet-list-v1', doc); }, JSON.stringify(fixture));
   if (contextOptions.theme) await context.addInitScript(theme => { if (!localStorage.getItem('quiet-list-ui')) localStorage.setItem('quiet-list-ui', JSON.stringify({ theme })); }, contextOptions.theme);
   await context.addInitScript(CUE_RECORDER);
   const page = await context.newPage();
   const problems = [];
-  page.on('console', m => { if (['error', 'warning'].includes(m.type())) problems.push(m.text()); });
+  page.on('console', m => { if (['error', 'warning'].includes(m.type()) && !expected?.test(m.text())) problems.push(m.text()); });
   page.on('pageerror', e => problems.push('pageerror: ' + e.message));
   try {
     await page.goto(url === '/preview' ? previewBase : base + url);
@@ -385,6 +385,15 @@ const waitFor = async (check, label, ms = 15000) => {
   for (;;) { if (await check()) return; if (Date.now() > end) throw Error('timed out: ' + label); await new Promise(r => setTimeout(r, 250)); }
 };
 const titles = page => page.$$eval('#lists .tile-name', nodes => nodes.map(n => n.textContent));
+// A new account is shown its recovery code once; note it and confirm, as a person would.
+async function saveRecoveryCode(page) {
+  await page.waitForSelector('#account-dialog[open] #acct-code:not([hidden])');
+  const code = (await page.$$eval('#acct-code span', spans => spans.map(s => s.textContent))).join('-');
+  assert.match(code, /^[A-HJKMNP-TV-Z2-9]{5}(-[A-HJKMNP-TV-Z2-9]{5}){3}$/);
+  await page.evaluate(() => document.getElementById('acct-submit').click());      // not a mouse click: a pointer left resting there would later sit over the toast
+  await page.waitForSelector('#account-dialog:not([open])', { state: 'attached' });
+  return code;
+}
 async function signIn(page, { create = false } = {}) {
   await page.evaluate(() => document.getElementById('open-settings').click());
   await page.waitForSelector('#login-form:not([hidden])');
@@ -394,6 +403,7 @@ async function signIn(page, { create = false } = {}) {
   if (create) await page.fill('#login-setup', SETUP);
   await page.click('#login-submit');
   await page.waitForSelector('#account-in:not([hidden])');
+  if (create) await saveRecoveryCode(page);
 }
 const closeSettings = page => page.evaluate(() => document.getElementById('settings-dialog').close());
 const addThought = async (page, text) => { await page.fill('#thought', text); await page.keyboard.press('Enter'); await page.waitForTimeout(350); };
@@ -679,6 +689,7 @@ async function accountFlows() {
       await G.click('#join-submit');
       await waitFor(async () => await title(G) === 'Someday', 'the guest lands in the shared list');
       assert.equal(await isOpen(G, 'join-dialog'), false);
+      await saveRecoveryCode(G);                                              // an account made from an invitation gets its code too
       assert.match(await G.textContent('#count'), /Shared by sample-owner|sample-owner/);
       await toHome(G);
       assert.deepEqual(await titles(G), ['Brain dump', 'Someday'], 'their own starter list plus the shared one; none of the owner\'s other lists');
@@ -990,7 +1001,7 @@ const settingsSheet = keyboardOpen => async page => {
   await page.evaluate(() => { const b = document.getElementById('settings-body'); b.scrollTop = b.scrollHeight; });
   assert.ok(await inView(page, '#settings-close'));
   assert.deepEqual(await page.locator('#settings-close').boundingBox(), done);
-  if (!keyboardOpen) { assert.ok(await inView(page, '#reset'), 'bottom of the content can be scrolled into view'); }
+  if (!keyboardOpen) { assert.ok(await inView(page, '#about-support'), 'bottom of the content can be scrolled into view'); }
   // the page behind does not scroll sideways or grow
   assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
   // Done really dismisses
@@ -2596,7 +2607,7 @@ const remindersFlow = async page => {
   // signed in: turn reminders on for this device
   await page.click('#signup-toggle');
   await page.fill('#login-name', 'reminder-sample'); await page.fill('#login-password', 'correct horse battery staple'); await page.fill('#login-setup', SETUP);
-  await page.click('#login-submit'); await page.waitForSelector('#account-in:not([hidden])'); await page.waitForTimeout(600);
+  await page.click('#login-submit'); await page.waitForSelector('#account-in:not([hidden])'); await saveRecoveryCode(page); await page.waitForTimeout(600);
   await page.evaluate(() => document.getElementById('reminders').scrollIntoView({ block: 'center' }));
   assert.match(await page.textContent('#reminders-status'), /Off for this device/);
   await page.tap('#reminders-on'); await page.waitForTimeout(800);
@@ -2629,6 +2640,338 @@ const remindersFlow = async page => {
   await page.tap('#open-settings'); await page.waitForTimeout(400);
   await page.click('#logout'); await page.waitForTimeout(800);
   assert.equal(await e2e.db.get("SELECT 1 AS x FROM push_subs WHERE endpoint = 'https://push.example.net/e2e-device'"), null);
+};
+
+/* ---------- accounts and store readiness: recovery code, password, sign out everywhere, deletion, the public pages ---------- */
+const storeAccount = async page => {
+  const name = 'store-sample', first = 'correct horse battery staple', second = 'a second sample passphrase', third = 'third time is the charm';
+  const cookieFor = async password => {            // another device signing in, straight at the server
+    const res = await fetch(base + '/api/login', { method: 'POST', headers: { 'content-type': 'application/json', 'x-quiet': '1' }, body: JSON.stringify({ username: name, password }) });
+    return res.status === 200 ? res.headers.getSetCookie()[0].split(';')[0] : null;
+  };
+  const stateWith = async cookie => (await fetch(base + '/api/state', { headers: { cookie } })).status;
+  const openJob = async id => { await page.evaluate(i => document.getElementById(i).scrollIntoView({ block: 'center' }), id); await page.tap('#' + id); await page.waitForSelector('#account-dialog[open]'); await page.waitForTimeout(450); };
+  const jobError = () => page.textContent('#acct-error');
+  const rows = table => e2e.db.all(`SELECT * FROM ${table}`);
+
+  // local lists first, with something to recognise them by
+  await addThought(page, 'Kept through it all');
+  await page.tap('#back'); await page.waitForTimeout(400);
+  await page.tap('#open-settings'); await page.waitForTimeout(450);
+  // About sits at the very end: version, Privacy, Support; "Delete account" only once signed in
+  await page.evaluate(() => { const b = document.getElementById('settings-body'); b.scrollTop = b.scrollHeight; });
+  assert.ok(await inView(page, '#about-support'));
+  assert.match(await page.textContent('#about-version'), /^\d+\.\d+\.\d+$/);
+  assert.deepEqual(await page.$$eval('#about-links a', links => links.filter(a => !a.hidden).map(a => [a.textContent, a.getAttribute('href')])), [['Privacy', 'privacy.html?from=settings'], ['Support', 'support.html?from=settings']]);
+  assert.equal(await page.evaluate(() => document.querySelector('#settings-body > :last-child').id), 'about', 'About is the last thing in Settings');
+
+  // when the server says sign-up is open to everyone, the form asks for no setup code (the server's answer is stood in for here)
+  await closeSettings(page);
+  await page.route('**/api/session', async route => { const real = await route.fetch(); await route.fulfill({ response: real, json: { ...(await real.json()), signupOpen: true, signup: 'open' } }); });
+  await page.tap('#open-settings'); await page.waitForTimeout(600);
+  await page.evaluate(() => document.getElementById('account').scrollIntoView());
+  await page.click('#signup-toggle');
+  assert.equal(await page.isVisible('#login-setup'), false, 'no setup code field');
+  assert.match(await page.textContent('#signup-hint'), /at least 12 characters\. No email needed/);
+  assert.equal(await page.isVisible('#signup-hint'), true);
+  assert.equal(await page.textContent('#signup-toggle'), 'Sign in instead');
+  const actions = await page.$$eval('#login-form .dialog-actions button', buttons => buttons.map(b => Math.round(b.getBoundingClientRect().height)));
+  assert.ok(actions.every(h => h <= 56), `the two buttons each stay on one line (${actions})`);
+  await page.click('#signup-toggle');
+  await page.unroute('**/api/session');
+  await closeSettings(page);
+  await page.tap('#open-settings'); await page.waitForTimeout(600);
+
+  // create the account: no "Forgot password?" while signing up, and the recovery code is shown once
+  await page.evaluate(() => document.getElementById('account').scrollIntoView());
+  assert.equal(await page.isVisible('#forgot-open'), true);
+  await page.click('#signup-toggle');
+  assert.equal(await page.isVisible('#forgot-open'), false);
+  assert.equal(await page.isVisible('#login-setup'), true, 'this server asks for its setup code');
+  await page.fill('#login-name', name); await page.fill('#login-password', first); await page.fill('#login-setup', SETUP);
+  await page.click('#login-submit');
+  await page.waitForSelector('#account-dialog[open] #acct-code:not([hidden])'); await page.waitForTimeout(500);
+  assert.equal(await page.textContent('#acct-title'), 'Your recovery code');
+  const code1 = (await page.$$eval('#acct-code span', spans => spans.map(s => s.textContent))).join('-');
+  assert.match(code1, /^[A-HJKMNP-TV-Z2-9]{5}(-[A-HJKMNP-TV-Z2-9]{5}){3}$/);
+  assert.equal(await page.isVisible('#acct-cancel'), false);
+  assert.equal(await page.isVisible('#acct-close'), false);
+  await page.touchscreen.tap(30, 30); await page.waitForTimeout(350);
+  assert.equal(await isOpen(page, 'account-dialog'), true, 'a stray tap outside does not lose the code');
+  const sheet = await page.locator('#account-dialog').boundingBox();
+  assert.ok(sheet.y >= 0 && sheet.y + sheet.height <= 844 + 1, 'the sheet fits the screen');
+  for (const id of ['acct-copy', 'acct-submit']) { const box = await page.locator('#' + id).boundingBox(); assert.ok(box.height >= 44 && box.width >= 44, `${id} is a full-size target`); }
+  await page.tap('#acct-copy'); await page.waitForTimeout(200);
+  assert.equal(await page.evaluate(() => navigator.clipboard.readText()), code1, 'Copy puts the whole code on the clipboard');
+  assert.equal(await page.textContent('#acct-copy'), 'Copied');
+  await page.tap('#acct-submit'); await page.waitForTimeout(450);
+  assert.equal(await isOpen(page, 'account-dialog'), false);
+  assert.equal(await page.evaluate(code => document.documentElement.innerHTML.includes(code.slice(0, 5)), code1), false, 'and it is not left in the page afterwards');
+  // this browser's own lists are offered, copied, and so belong to the account too
+  await page.waitForSelector('#migrate:not([hidden])');
+  await page.click('#migrate-yes'); await page.waitForTimeout(500);
+  assert.deepEqual(await titles(page), ['Brain dump', 'Brain dump', 'Weekend', 'Someday', 'Gift ideas']);
+
+  // signed in: one tidy group, and About gains "Delete account"
+  assert.deepEqual(await page.$$eval('#account-in .manage button', buttons => buttons.map(b => b.textContent)), ['Change password', 'Recovery code', 'Sign out on this device', 'Sign out everywhere', 'Delete account…']);
+  for (const box of await page.$$eval('#account-in .manage button', buttons => buttons.map(b => b.getBoundingClientRect().height))) assert.ok(box >= 44);
+  assert.equal(await page.isVisible('#about-delete'), true);
+  assert.equal(await page.getAttribute('#about-delete', 'href'), 'delete-account.html?from=settings');
+
+  // change password: mistakes are explained in the sheet; success signs other devices out and keeps this one
+  const tablet = await cookieFor(first);
+  assert.equal(await stateWith(tablet), 200);
+  await openJob('account-password');
+  assert.equal(await page.evaluate(() => document.activeElement.id), 'acct-current', 'ready to type');
+  await page.fill('#acct-current', 'not the password'); await page.fill('#acct-next', second);
+  await page.tap('#acct-submit'); await page.waitForTimeout(400);
+  assert.match(await jobError(), /not your current password/);
+  await page.fill('#acct-current', first); await page.fill('#acct-next', 'too short');
+  await page.tap('#acct-submit'); await page.waitForTimeout(200);
+  assert.match(await jobError(), /at least 12 characters/);
+  assert.equal(await stateWith(tablet), 200, 'nothing has changed yet');
+  await page.fill('#acct-next', second);
+  await page.tap('#acct-submit');
+  await waitFor(async () => !(await isOpen(page, 'account-dialog')), 'the sheet closes when the password is changed');
+  assert.match(await page.textContent('#settings-status'), /Password changed/);
+  assert.equal(await stateWith(tablet), 401, 'the other device is signed out');
+  assert.equal(await cookieFor(first), null, 'the old password no longer signs in');
+  assert.equal(await page.isVisible('#account-in'), true, 'this device stays signed in');
+
+  // every word added for accounts keeps its contrast: six themes, solid and fully frosted, measured from the pixels
+  const lowest = { ratio: 99, where: '' };
+  const measure = async (label, selector, atLeast) => {
+    const found = await renderedContrast(page, selector);
+    assert.ok(found.length >= atLeast, `${label}: measured ${found.length} of at least ${atLeast} pieces of text`);
+    for (const t of found) if (t.worst < lowest.ratio) Object.assign(lowest, { ratio: t.worst, where: `${label} ${t.name}` });
+    return found.filter(t => t.worst < 4.5).map(t => `${label} ${t.name} ${t.worst.toFixed(2)}`);
+  };
+  const faint = [];
+  for (const theme of ['jewel', 'noir', 'neon', 'aurora', 'sunset', 'light']) {
+    for (const [surface, glass] of [['solid', 0], ['glass', 100]]) {
+      await setSurface(page, surface, glass, theme); await page.waitForTimeout(150);
+      const at = `${theme} ${surface}`;
+      await page.evaluate(() => document.getElementById('manage-title').scrollIntoView({ block: 'start' })); await page.waitForTimeout(80);
+      faint.push(...await measure(`${at} manage`, '#manage-title, #account-in .manage button', 6));
+      await page.evaluate(() => { const b = document.getElementById('settings-body'); b.scrollTop = b.scrollHeight; }); await page.waitForTimeout(80);
+      faint.push(...await measure(`${at} about`, '#about-title, #about-links a, .about-version', 5));
+      await openJob('account-password');
+      await page.tap('#acct-submit'); await page.waitForTimeout(150);            // nothing typed: explained in the sheet, no request made
+      assert.match(await jobError(), /Type your current password/);
+      faint.push(...await measure(`${at} password sheet`, '#acct-title, #acct-lead, #acct-form label, #acct-next-hint, #acct-error, #acct-cancel, #acct-submit', 7));
+      await page.evaluate(() => document.getElementById('account-dialog').close()); await page.waitForTimeout(260);
+      await openJob('account-delete');
+      await page.fill('#acct-current', 'x'); await page.evaluate(() => document.activeElement.blur()); await page.waitForTimeout(260);     // the button finishes waking up
+      faint.push(...await measure(`${at} delete sheet`, '#acct-title, #acct-lead, #acct-erased li, #acct-kept, #acct-form label, #acct-cancel, #acct-submit', 11));
+      await page.evaluate(() => document.getElementById('account-dialog').close()); await page.waitForTimeout(260);
+      await openJob('account-recovery');
+      await page.fill('#acct-current', second); await page.tap('#acct-submit');
+      await page.waitForSelector('#acct-code:not([hidden])'); await page.waitForTimeout(200);
+      faint.push(...await measure(`${at} code sheet`, '#acct-title, #acct-lead, #acct-code span, #acct-copy, #acct-submit', 8));
+      await page.tap('#acct-submit'); await page.waitForTimeout(260);
+    }
+  }
+  assert.deepEqual(faint, [], 'text contrast of at least 4.5:1 everywhere');
+  results.push(['  ', `account screens, lowest text contrast: ${lowest.where} ${lowest.ratio.toFixed(2)}`]);
+  await setSurface(page, 'solid', 0, 'jewel'); await page.waitForTimeout(150);
+
+  // a new recovery code replaces the first
+  await openJob('account-recovery');
+  await page.fill('#acct-current', second);
+  await page.tap('#acct-submit');
+  await page.waitForSelector('#acct-code:not([hidden])'); await page.waitForTimeout(300);
+  const code2 = (await page.$$eval('#acct-code span', spans => spans.map(s => s.textContent))).join('-');
+  assert.notEqual(code2, code1);
+  await page.tap('#acct-submit'); await page.waitForTimeout(400);
+
+  // sign out everywhere: says it includes this device, then does it
+  const laptop = await cookieFor(second);
+  await openJob('account-signout-all');
+  assert.match(await page.textContent('#acct-lead'), /including this one/);
+  await page.tap('#acct-submit');
+  await page.waitForSelector('#login-form:not([hidden])');
+  assert.equal(await stateWith(laptop), 401);
+  assert.equal((await e2e.db.all('SELECT 1 FROM sessions s JOIN users u ON u.id = s.user_id WHERE u.username = ?', name)).length, 0, 'no session is left on the server');
+  assert.equal(await page.evaluate(() => localStorage.getItem('quiet-list-account')), null);
+  assert.deepEqual(await titles(page), ['Brain dump', 'Weekend', 'Someday', 'Gift ideas'], 'this browser\'s own lists are back, as after any sign-out');
+
+  // forgot password: the first code is dead, the current one sets a new password and signs in
+  await page.evaluate(() => document.getElementById('account').scrollIntoView());
+  await page.fill('#login-name', name);
+  await page.tap('#forgot-open'); await page.waitForSelector('#account-dialog[open]'); await page.waitForTimeout(450);
+  assert.equal(await page.inputValue('#acct-user'), name, 'the username typed in the sign-in form is carried over');
+  assert.equal(await page.evaluate(() => document.activeElement.id), 'acct-code-in');
+  await page.fill('#acct-code-in', code1); await page.fill('#acct-next', third);
+  await page.tap('#acct-submit'); await page.waitForTimeout(400);
+  assert.match(await jobError(), /do not match/);
+  await page.fill('#acct-code-in', code2.toLowerCase().replaceAll('-', ' '));
+  await page.tap('#acct-submit');
+  await page.waitForSelector('#acct-code:not([hidden])'); await page.waitForTimeout(300);
+  assert.match(await page.textContent('#acct-lead'), /signed in with your new password/);
+  const code3 = (await page.$$eval('#acct-code span', spans => spans.map(s => s.textContent))).join('-');
+  assert.ok(code3 !== code2 && /^[A-HJKMNP-TV-Z2-9-]{23}$/.test(code3), 'a fresh code replaces the used one');
+  await page.tap('#acct-submit'); await page.waitForTimeout(400);
+  await page.waitForSelector('#account-in:not([hidden])');
+  assert.equal(await cookieFor(second), null);
+  assert.notEqual(await cookieFor(third), null);
+  await closeSettings(page);
+  await waitFor(async () => (await titles(page)).length === 5, 'the account\'s lists are back');
+
+  // something made while signed in, so the kept copy can be told from the old local lists
+  await page.tap('#lists .tile-row:nth-child(1) .tile-open'); await page.waitForTimeout(450);
+  await addThought(page, 'Added while signed in');
+  await page.tap('#back'); await page.waitForTimeout(400);
+  await waitFor(async () => /Synced to your account/.test(await page.textContent('#sync-line')), 'synced');
+  const userId = (await e2e.db.get('SELECT id FROM users WHERE username = ?', name)).id;
+  assert.ok((await rows('docs')).some(r => r.user_id === userId && r.json.includes('Added while signed in')));
+
+  // delete the account: plain words, a disabled button until the password is typed, a wrong password changes nothing
+  await page.tap('#open-settings'); await page.waitForTimeout(450);
+  await openJob('account-delete');
+  const words = await page.textContent('#acct-body');
+  for (const said of [/for good/, /cannot be undone/, /username, password and recovery code/, /synced lists/, /Sharing/, /Reminders/, /Assistant connections/, /stay on this device as a local copy/]) assert.match(words, said);
+  assert.equal(await page.isDisabled('#acct-submit'), true, 'nothing to press until a password is typed');
+  assert.match(await page.getAttribute('#acct-submit', 'class'), /danger/);
+  await page.fill('#acct-current', 'not the password');
+  assert.equal(await page.isDisabled('#acct-submit'), false);
+  await page.tap('#acct-submit'); await page.waitForTimeout(450);
+  assert.match(await jobError(), /nothing was deleted/);
+  assert.ok(await inView(page, '#acct-error'), 'the reason is on screen');
+  assert.equal((await rows('users')).filter(r => r.id === userId).length, 1);
+  await page.fill('#acct-current', third);
+  await page.tap('#acct-submit');
+  await waitFor(async () => !(await isOpen(page, 'settings-dialog')), 'both sheets close');
+  assert.match(await page.textContent('#toast-text'), /Your account is deleted\. Your lists are still here, on this device only\./);
+  assert.equal(await page.isVisible('#toast-undo'), false);
+  // the lists are still on the device, as its own
+  assert.deepEqual(await titles(page), ['Brain dump', 'Brain dump', 'Weekend', 'Someday', 'Gift ideas']);
+  const kept = await page.evaluate(() => localStorage.getItem('quiet-list-v1'));
+  assert.ok(kept.includes('Added while signed in') && kept.includes('Kept through it all'));
+  assert.equal(await page.evaluate(() => localStorage.getItem('quiet-list-account')), null);
+  assert.match(await page.textContent('#sync-line'), /this browser only/);
+  assert.equal((await page.context().cookies()).length, 0, 'the sign-in cookie is gone');
+  // and the server has no row for that account anywhere
+  for (const table of ['users', 'sessions', 'docs', 'oauth_codes', 'oauth_grants', 'oauth_tokens', 'shares', 'push_subs', 'reminders', 'recovery', 'throttle']) {
+    assert.equal((await rows(table)).filter(r => JSON.stringify(r).includes(userId) || JSON.stringify(r).includes(name)).length, 0, `${table} holds nothing of the deleted account`);
+  }
+  assert.equal(await cookieFor(third), null);
+  // a reload shows the same lists: they really are stored here
+  await page.reload(); await page.waitForSelector('#lists .tile-row'); await page.waitForTimeout(500);
+  assert.deepEqual(await titles(page), ['Brain dump', 'Brain dump', 'Weekend', 'Someday', 'Gift ideas']);
+  await page.tap('#lists .tile-row:nth-child(1) .tile-open'); await page.waitForTimeout(450);
+  assert.equal((await openTexts(page))[0], 'Added while signed in');
+  // signed out again, the sign-in form is back and About no longer offers "Delete account"
+  await page.tap('#back'); await page.waitForTimeout(400);
+  await page.tap('#open-settings'); await page.waitForTimeout(450);
+  assert.equal(await page.isVisible('#login-form'), true);
+  assert.equal(await page.isVisible('#about-delete'), false);
+  await layoutChecks(page);
+};
+
+const storePages = async page => {
+  const overflow = () => page.evaluate(() => document.documentElement.scrollWidth - innerWidth);
+  // the install manifest has what a store listing and an Android wrapper read, and its colours are the default theme's own ground
+  const installed = await page.evaluate(async () => {
+    const probe = document.createElement('canvas').getContext('2d');
+    probe.fillStyle = getComputedStyle(document.documentElement).getPropertyValue('--bg').trim(); probe.fillRect(0, 0, 1, 1);
+    const ground = '#' + [...probe.getImageData(0, 0, 1, 1).data].slice(0, 3).map(v => v.toString(16).padStart(2, '0')).join('');
+    return { ground, theme: document.documentElement.dataset.theme, meta: document.querySelector('meta[name=theme-color]').content, manifest: await (await fetch(document.querySelector('link[rel=manifest]').href)).json() };
+  });
+  assert.equal(installed.theme, 'jewel');
+  const { manifest } = installed;
+  assert.equal(manifest.theme_color, installed.ground, 'theme colour is the default theme\'s ground');
+  assert.equal(manifest.background_color, installed.ground, 'so the splash screen and the first frame are one colour');
+  assert.equal(installed.meta, installed.ground);
+  assert.deepEqual([manifest.id, manifest.start_url, manifest.scope, manifest.display, manifest.orientation], ['./', './', './', 'standalone', 'portrait']);
+  assert.ok(manifest.name === 'Quiet List' && manifest.short_name.length <= 12 && manifest.description.length >= 20 && manifest.description.length <= 132);
+  assert.ok(manifest.icons.some(i => i.purpose === 'maskable' && i.sizes === '512x512') && manifest.icons.some(i => !i.purpose && i.sizes === '512x512') && manifest.icons.some(i => i.sizes === '192x192'));
+  assert.ok(manifest.shortcuts.length >= 1 && manifest.shortcuts.every(s => s.name && s.url && s.icons?.length));
+  // from Settings › About, in the same window, with a visible way back that returns to About
+  await page.tap('#back'); await page.waitForTimeout(400);
+  await page.tap('#open-settings'); await page.waitForTimeout(450);
+  await page.evaluate(() => { const b = document.getElementById('settings-body'); b.scrollTop = b.scrollHeight; });
+  await page.tap('#about-privacy');
+  await page.waitForSelector('h1'); await page.waitForTimeout(400);
+  assert.match(page.url(), /privacy(\.html)?\?from=settings$/);
+  assert.equal(await page.textContent('h1'), 'Privacy');
+  assert.equal(await overflow(), 0);
+  const back = await page.locator('.back').boundingBox();
+  assert.ok(back.height >= 44 && back.y >= 0 && back.y + back.height <= 100, 'the way back is at the top, full size');
+  await page.evaluate(() => scrollTo(0, document.documentElement.scrollHeight)); await page.waitForTimeout(150);
+  assert.ok((await page.locator('.back').boundingBox()).y >= 0, 'and stays on screen while reading');
+  assert.equal(await page.textContent('[data-contact]'), 'Contact details will be added before the public launch.');
+  await page.tap('.back');
+  await page.waitForSelector('#settings-dialog[open]'); await page.waitForTimeout(500);
+  assert.ok(await inView(page, '#about-privacy'), 'back in Settings, at About');
+  assert.equal(await page.evaluate(() => location.search), '', 'the marker is dropped from the address');
+
+  for (const width of [390, 320]) {
+    await page.setViewportSize({ width, height: width === 390 ? 844 : 568 });
+    for (const [file, heading] of [['privacy.html', 'Privacy'], ['support.html', 'Support'], ['delete-account.html', 'Delete your account']]) {
+      await page.goto(`${base}/${file}`); await page.waitForSelector('h1'); await page.waitForTimeout(250);
+      assert.equal(await page.textContent('h1'), heading);
+      assert.equal(await overflow(), 0, `${file} at ${width}px has no sideways scroll`);
+      assert.equal(await page.getAttribute('.back', 'href'), './', 'opened on its own, the way back is the app');
+      const small = await page.$$eval('a', links => links.filter(a => a.closest('.top, .foot, .card')).map(a => a.getBoundingClientRect().height).filter(h => h < 44));
+      assert.deepEqual(small, [], 'links that stand alone are full-size targets');
+      assert.equal(await page.evaluate(() => getComputedStyle(document.querySelector('h1')).fontFamily.includes('Bricolage')), true, 'the app\'s own typeface');
+      assert.deepEqual(await page.$$eval('.foot nav a', links => links.map(a => a.textContent)), ['Privacy', 'Support', 'Delete account']);
+    }
+  }
+  // every line of every page keeps its contrast, in the dark look and the light one (measured from the pixels, screen by screen)
+  await page.setViewportSize({ width: 390, height: 844 });
+  const lowest = { ratio: 99, where: '' }, faint = [];
+  for (const theme of ['jewel', 'light']) {
+    await page.evaluate(theme => localStorage.setItem('quiet-list-ui', JSON.stringify({ ...JSON.parse(localStorage.getItem('quiet-list-ui') || '{}'), theme })), theme);
+    for (const file of ['privacy.html', 'support.html', 'delete-account.html']) {
+      await page.goto(`${base}/${file}`); await page.waitForSelector('h1'); await page.waitForTimeout(250);
+      assert.equal(await page.getAttribute('html', 'data-theme'), theme === 'light' ? 'light' : null);
+      const height = await page.evaluate(() => document.documentElement.scrollHeight);
+      let measured = 0;
+      for (let y = 0; y < height; y += 640) {
+        await page.evaluate(y => scrollTo(0, y), y); await page.waitForTimeout(60);
+        const found = await renderedContrast(page, '.back, h1, .lede, h2, main p, main li, main a, .foot a, .foot p');
+        measured += found.length;
+        for (const t of found) {
+          if (t.worst < lowest.ratio) Object.assign(lowest, { ratio: t.worst, where: `${file} ${theme} ${t.name}` });
+          if (t.worst < 4.5) faint.push(`${file} ${theme} ${t.name} ${t.worst.toFixed(2)}`);
+        }
+      }
+      assert.ok(measured >= 12, `${file}: measured ${measured} pieces of text`);
+    }
+  }
+  assert.deepEqual(faint, [], 'text contrast of at least 4.5:1 on the pages');
+  results.push(['  ', `account pages, lowest text contrast: ${lowest.where} ${lowest.ratio.toFixed(2)}`]);
+  await page.evaluate(() => localStorage.setItem('quiet-list-ui', JSON.stringify({ ...JSON.parse(localStorage.getItem('quiet-list-ui') || '{}'), theme: 'jewel' })));
+  // the support page says so while sign-up is not open to everyone (this server asks for a setup code)
+  await page.goto(`${base}/support.html`); await page.waitForSelector('h1'); await page.waitForTimeout(300);
+  assert.equal(await page.isVisible('[data-closed-signup]'), true);
+  // the delete page opens the app at Settings › Account
+  await page.goto(`${base}/delete-account.html`); await page.waitForSelector('.go');
+  assert.equal(await page.$$eval('.steps li', items => items.length), 3, 'three steps');
+  await page.tap('.go');
+  await page.waitForSelector('#settings-dialog[open]'); await page.waitForTimeout(500);
+  assert.ok(await inView(page, '#account-title'), 'Settings opens at Account');
+  assert.equal(await page.evaluate(() => location.search), '');
+  // a light theme chosen in the app carries over to the pages
+  await page.check('#theme-light', { force: true });
+  await page.goto(`${base}/privacy.html`); await page.waitForSelector('h1');
+  assert.equal(await page.getAttribute('html', 'data-theme'), 'light');
+  // offline, the pages still open from the app's saved files
+  await page.goto(base + '/'); await page.waitForSelector('#lists .tile-row', { state: 'attached' });
+  await page.evaluate(() => navigator.serviceWorker.ready); await page.waitForTimeout(800);
+  await page.context().setOffline(true);
+  for (const [file, heading] of [['support.html', 'Support'], ['privacy.html', 'Privacy'], ['delete-account.html', 'Delete your account']]) {
+    await page.goto(`${base}/${file}`); await page.waitForSelector('h1');
+    assert.equal(await page.textContent('h1'), heading, `${file} opens offline`);
+    assert.equal(await page.evaluate(() => getComputedStyle(document.body).backgroundColor !== 'rgba(0, 0, 0, 0)'), true, 'with its stylesheet');
+  }
+  await page.context().setOffline(false);
+  // when the server cannot be asked for the contact address, the page says so instead of guessing
+  await page.route('**/api/meta', route => route.abort());
+  await page.goto(`${base}/support.html`); await page.waitForSelector('h1'); await page.waitForTimeout(400);
+  assert.match(await page.textContent('[data-contact]'), /could not be loaded just now/);
+  await page.unroute('**/api/meta');
 };
 
 (async () => {
@@ -2698,6 +3041,9 @@ const remindersFlow = async page => {
   await run('Edge strips page lists over tasks; the middle keeps task swipes', devices['iPhone 13'], edgePaging);
   await run('Pull further to go back to all lists; back up to add', devices['iPhone 13'], pullHome);
   await run('Reminders: signed-out note, turn on, test, due reminder sent, sign-out forgets the device', devices['Pixel 7'], remindersFlow);
+  await run('Account care: recovery code once, change password, sign out everywhere, recover, delete; lists stay on the device', { ...devices['iPhone 13'], viewport: { width: 390, height: 844 }, permissions: ['clipboard-read', 'clipboard-write'],
+    expected: /Failed to load resource: the server responded with a status of 401/ }, storeAccount);        // wrong passwords, on purpose
+  await run('Account pages: privacy, support and delete account at 390 and 320 px, back to the app, offline', { ...devices['iPhone 13'], viewport: { width: 390, height: 844 }, expected: /ERR_INTERNET_DISCONNECTED|ERR_FAILED/ }, storePages);
   await run('Existing data: 21 lists, 205 tasks, old shape (phone)', { ...devices['iPhone 13'], fixture: existingData() }, existingDataFlow);
   await run('Existing data: 21 lists, 205 tasks, old shape (desktop)', { ...desktop, fixture: existingData() }, existingDataFlow);
   if (!process.env.ONLY || /account|sync/i.test(process.env.ONLY)) await accountFlows();

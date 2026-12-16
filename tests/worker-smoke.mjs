@@ -103,6 +103,57 @@ await new Promise(r => setTimeout(r, 2000));
 res = await fetch(base + '/__scheduled?cron=*+*+*+*+*');
 console.log(`reminder key configured: ${!!key}; scheduled handler answered ${res.status}`);
 
+// round 8: the public pages and routes, a recovery code, password change, recovery, and deleting an account
+// (the deletion is one D1 batch here, which only this runtime exercises)
+for (const page of ['/privacy.html', '/support.html', '/delete-account.html', '/privacy']) {
+  res = await fetch(base + page);                                 // the asset store may answer page.html by redirecting to /page
+  assert.equal(res.status, 200, page);
+  assert.match(res.headers.get('content-security-policy') || '', /default-src 'none'/, page);
+  assert.match(await res.text(), /data-back/, page);
+}
+for (const file of ['/account.js', '/pages.css', '/pages.js']) assert.equal((await fetch(base + file)).status, 200, file);
+res = await fetch(base + '/api/meta');
+assert.deepEqual(Object.keys(await res.json()).sort(), ['contact', 'signup']);
+assert.match(res.headers.get('cache-control') || '', /max-age=300/);
+const links = await fetch(base + '/.well-known/assetlinks.json');
+if (links.status === 200) assert.ok(Array.isArray(await links.json())); else assert.equal(links.status, 404);
+const session = await (await fetch(base + '/api/session')).json();
+assert.ok(['open', 'code', 'invite'].includes(session.signup) && session.signupOpen === (session.signup !== 'invite'));
+
+const leaver = 'smoke-leaver-' + randomBytes(4).toString('hex');
+res = await fetch(base + '/api/signup', { method: 'POST', headers: json, body: JSON.stringify({ username: leaver, password, setupCode }) });
+assert.equal(res.status, 201);
+let leaving = cookieOf(res);
+const firstCode = (await res.json()).recoveryCode;
+assert.match(firstCode, /^[A-Z2-9]{5}(-[A-Z2-9]{5}){3}$/);
+const leaverList = (await state(leaving)).doc.lists[0];
+await ops(leaving, { type: 'add_item', listId: leaverList.id, id: randomUUID(), text: 'Soon to be deleted' });
+const leaverShare = randomUUID();
+await ops(leaving, { type: 'add_list', id: leaverShare, name: 'Leaver shares this', color: 'sky' });
+const leaverInvite = await (await post(leaving, '/api/shares', { listId: leaverShare })).json();
+assert.equal((await post(phone, '/api/shares/accept', { code: leaverInvite.code })).status, 200);
+assert.equal((await state(phone)).doc.lists.some(l => l.id === leaverShare), true);
+res = await post(leaving, '/api/account/password', { current: password, next: 'a second smoke passphrase' });
+assert.equal(res.status, 200);
+assert.equal((await fetch(base + '/api/login', { method: 'POST', headers: json, body: JSON.stringify({ username: leaver, password }) })).status, 401, 'the old password is dead');
+res = await fetch(base + '/api/recover', { method: 'POST', headers: json, body: JSON.stringify({ username: leaver, code: firstCode, newPassword: 'a third smoke passphrase' }) });
+assert.equal(res.status, 200);
+assert.equal((await fetch(base + '/api/state', { headers: { cookie: leaving } })).status, 401, 'recovery ends the earlier session');
+leaving = cookieOf(res);
+assert.notEqual((await res.json()).recoveryCode, firstCode);
+assert.equal((await fetch(base + '/api/recover', { method: 'POST', headers: json, body: JSON.stringify({ username: leaver, code: firstCode, newPassword: 'trying a spent code' }) })).status, 401);
+assert.equal((await post(leaving, '/api/account/delete', { password: 'not the password' })).status, 401);
+assert.equal((await fetch(base + '/api/state', { headers: { cookie: leaving } })).status, 200, 'a wrong password deletes nothing');
+res = await post(leaving, '/api/account/delete', { password: 'a third smoke passphrase' });
+assert.equal(res.status, 200);
+assert.deepEqual(await res.json(), { ok: true });
+assert.equal((await fetch(base + '/api/state', { headers: { cookie: leaving } })).status, 401);
+assert.equal((await fetch(base + '/api/login', { method: 'POST', headers: json, body: JSON.stringify({ username: leaver, password: 'a third smoke passphrase' }) })).status, 401, 'the account is gone');
+doc = (await state(phone)).doc;
+assert.equal(doc.lists.some(l => l.id === leaverShare), false, 'the list it shared is gone from the other account');
+assert.ok(doc.lists.some(l => l.id === privateId) && doc.lists.some(l => l.id === list.id), 'and that account\'s own lists are all still there');
+assert.equal((await fetch(base + '/api/state', { headers: { cookie: tablet } })).status, 200);
+
 const t0 = Date.now();
 await fetch(base + '/api/login', { method: 'POST', headers: json, body: JSON.stringify({ username: name, password }) });
 console.log(`smoke ok against ${base} (sign-in took ${Date.now() - t0} ms)`);

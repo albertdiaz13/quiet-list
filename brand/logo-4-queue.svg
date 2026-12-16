@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 640 640" role="img" aria-label="Quiet List mark: Queue">
+  <title>Quiet List mark: Queue</title>
+  <circle cx="214" cy="250" r="138" fill="none" stroke="#1b0e45" stroke-width="72"/>
+  <g fill="none" stroke-width="72" stroke-linecap="round">
+    <path stroke="#f0468f" d="M292 388h272"/>
+    <path stroke="#7446e8" d="M76 528h388"/>
+  </g>
+</svg>

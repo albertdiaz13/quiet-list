@@ -1,0 +1,25 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" role="img" aria-label="Quiet List app icon: Luna">
+  <title>Quiet List app icon: Luna</title>
+  <defs>
+    <radialGradient id="ground" cx="50%" cy="0%" r="110%">
+      <stop offset="0" stop-color="#33208a"/>
+      <stop offset=".55" stop-color="#1a0e52"/>
+      <stop offset="1" stop-color="#150b45"/>
+    </radialGradient>
+    <linearGradient id="rim" x1="0" y1="0" x2="0" y2="1">
+      <stop offset=".66" stop-color="#7d68ff" stop-opacity="0"/>
+      <stop offset="1" stop-color="#7d68ff" stop-opacity=".22"/>
+    </linearGradient>
+    <linearGradient id="moonlight" gradientUnits="userSpaceOnUse" x1="60" y1="40" x2="560" y2="590">
+      <stop offset="0" stop-color="#fff6e0"/>
+      <stop offset=".5" stop-color="#ffd27a"/>
+      <stop offset="1" stop-color="#ffab6b"/>
+    </linearGradient>
+  </defs>
+  <rect width="1024" height="1024" fill="url(#ground)"/>
+  <rect width="1024" height="1024" fill="url(#rim)"/>
+  <g transform="translate(203 179) scale(1.04)">
+    <path fill="url(#moonlight)" d="M282 26a256 256 0 1 0 0 512 256 256 0 1 0 0-512Zm45 55a156 156 0 1 1 0 312 156 156 0 1 1 0-312Z"/>
+    <circle cx="531" cy="531" r="66" fill="#ff6fae"/>
+  </g>
+</svg>

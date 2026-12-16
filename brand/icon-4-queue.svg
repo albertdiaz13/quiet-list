@@ -1,0 +1,18 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" role="img" aria-label="Quiet List app icon: Queue">
+  <title>Quiet List app icon: Queue</title>
+  <defs>
+    <radialGradient id="ground" cx="26%" cy="10%" r="115%">
+      <stop offset="0" stop-color="#d9fff2"/>
+      <stop offset=".5" stop-color="#a0f2d5"/>
+      <stop offset="1" stop-color="#58d6b4"/>
+    </radialGradient>
+  </defs>
+  <rect width="1024" height="1024" fill="url(#ground)"/>
+  <g transform="translate(193 149) scale(1.08)">
+    <circle cx="214" cy="250" r="138" fill="none" stroke="#1b0e45" stroke-width="72"/>
+    <g fill="none" stroke-width="72" stroke-linecap="round">
+      <path stroke="#f0468f" d="M292 388h272"/>
+      <path stroke="#7446e8" d="M76 528h388"/>
+    </g>
+  </g>
+</svg>

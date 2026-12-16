@@ -105,7 +105,7 @@
 :root[data-theme="light"][data-surface="glass"] { --glow-strength: 0.9; }
 :root[data-theme="light"], :root[data-theme="sunset"] { --glint: oklch(1 0 0 / 0.75); }      /* light passing over a pale card is white, never grey */
 @property --lit { syntax: "<number>"; inherits: true; initial-value: 0; }
-@property --far { syntax: "<number>"; inherits: true; initial-value: 0; }
+@property --far { syntax: "<number>"; inherits: false; initial-value: 0; }      /* not inherited: see .pane */
 
 /* ----- more themes. Each keeps a hue per list; only the room, surfaces and finish change. ----- */
 :root[data-theme="noir"] {            /* Velvet Noir: clean, cool near-black with gold marks */
@@ -234,9 +234,14 @@ kbd { font: 600 0.8em var(--font-body); padding: 1px 6px; border-radius: 6px; ba
 #app[data-view="home"] #list { transform: scale(0.94); opacity: 0; visibility: hidden; }
 .pane { overflow: hidden; overflow: clip; }      /* clip: a pane must never become scrollable itself */
 .pane > * { position: relative; z-index: 1; }
-.pane.nav-drag, .pane.nav-settle { border-radius: 30px; box-shadow: 0 24px 70px oklch(0 0 0 / 0.5); }
+/* A travelling pane rounds its corners as it leaves the front and squares them as it arrives, so a pane at
+   rest is exactly a pane: nothing is left to snap when the stand-in hands over to the real list. */
+.pane.nav-drag, .pane.nav-settle { border-radius: min(30px, calc(var(--far) * 240px)); box-shadow: 0 24px 70px oklch(0 0 0 / 0.5); }
 /* While two lists travel together, the one further away dims and its title lags a little: depth, not just a slide. */
+/* --far changes on every frame of a drag. It is handed down only to the three boxes that read it (the shade,
+   the header, its title), so the rows and everything else in the pane are not restyled each frame. */
 .pane { --far: 0; --side: 1; }
+.pane::after, .pane > .bar, .pane > .bar > .bar-title { --far: inherit; }
 .pane::after { content: ""; position: absolute; inset: 0; z-index: 2; pointer-events: none; background: oklch(0.05 0.02 var(--h)); opacity: calc(var(--far) * 0.42); }
 .pane.nav-drag .bar-title, .pane.nav-settle .bar-title { transform: translateX(calc(var(--far) * var(--side) * 48px)); }
 .pane.closing-to-tile { transform: none !important; visibility: visible !important; z-index: 2; transition: none !important; }   /* opacity is left to the fold animation */
@@ -250,7 +255,7 @@ kbd { font: 600 0.8em var(--font-body); padding: 1px 6px; border-radius: 6px; ba
 /* Over the rows themselves two fingers belong to the spread-to-insert gesture, so pinch-zoom is off
    there only. It stays available on the title area and everywhere else. */
 #open, #done, #lists { touch-action: pan-y; }
-.pane.ghost { z-index: 1; pointer-events: none; }
+.pane.ghost { z-index: 1; pointer-events: none; color: var(--ink); }      /* its own ink: on the light themes ink leans toward the list's hue */
 .pane.nav-drag { transition: none !important; }
 .pane.nav-settle { transition: transform 0.32s var(--ease-out), --far 0.32s var(--ease-out) !important; }
 .bar {
@@ -337,8 +342,6 @@ kbd { font: 600 0.8em var(--font-body); padding: 1px 6px; border-radius: 6px; ba
 .mark { width: 32px; height: 32px; }
 .tiles { display: grid; gap: 8px; }
 .tile-row { position: relative; border-radius: var(--r-tile); }
-.tile-row[data-swipe="complete"] { background: var(--accent); color: var(--on-accent); }
-.tile-row[data-swipe="delete"] { background: var(--danger); color: var(--on-danger); }
 .tile {
   --lx: 50%; --ly: 50%; --lit: 0;
   position: relative; display: flex; align-items: stretch; min-height: 68px; border-radius: var(--r-tile); overflow: hidden; isolation: isolate;
@@ -431,7 +434,8 @@ kbd { font: 600 0.8em var(--font-body); padding: 1px 6px; border-radius: 6px; ba
   background: var(--jewel); box-shadow: inset 0 1px 0 oklch(1 0 0 / 0.35), 0 3px 8px -2px var(--jewel-glow);
 }
 .title.has-icon { padding-left: 1.45em; }
-.title.has-icon::before { content: attr(data-icon); width: auto; height: auto; top: 0; margin: 0; background: none; box-shadow: none; font-size: 0.92em; line-height: 1.2; animation: icon-pop 0.5s var(--spring); }
+.title.has-icon::before { content: attr(data-icon); width: auto; height: auto; top: 0; margin: 0; background: none; box-shadow: none; font-size: 0.92em; line-height: 1.2; }
+.title.has-icon.pop::before { animation: icon-pop 0.5s var(--spring); }        /* only when the icon was just chosen, never when a list merely comes into view */
 @keyframes icon-pop { from { transform: scale(0.3) rotate(-25deg); } }
 .count { display: flex; align-items: center; gap: 6px; padding-left: 22px; font-size: 0.875rem; font-weight: 500; color: var(--muted); margin-top: 3px; font-variant-numeric: tabular-nums; }
 .count svg { width: 16px; height: 16px; }
@@ -466,15 +470,14 @@ kbd { font: 600 0.8em var(--font-body); padding: 1px 6px; border-radius: 6px; ba
 .capture:focus-within { border-color: var(--accent); background: var(--sunk); box-shadow: 0 0 0 4px oklch(var(--accent-lc) var(--accent-h, var(--h)) / 0.18); }
 .capture-plus { color: var(--muted); transition: color 0.2s, transform 0.3s var(--spring); }
 .capture:focus-within .capture-plus { color: var(--accent); transform: rotate(90deg); }
-.capture input, .capture .mock { flex: 1; min-width: 0; height: 52px; border: 0; background: none; outline: none; padding: 0 8px; }
-.capture .mock { display: flex; align-items: center; color: var(--muted); }
+.capture input { flex: 1; min-width: 0; height: 52px; border: 0; background: none; outline: none; padding: 0 8px; }
 .capture input::placeholder { color: var(--muted); opacity: 1; }
-#add-btn {
+.add-btn {
   min-height: 42px; padding: 0 18px; border-radius: 12px; background: var(--jewel); color: var(--on-tile);
   font-weight: 700; transform: scale(0.6); opacity: 0; visibility: hidden; box-shadow: inset 0 1px 0 oklch(1 0 0 / 0.3);
   transition: transform 0.22s var(--spring), opacity 0.15s, visibility 0s linear 0.22s;
 }
-.capture.has-text #add-btn { transform: none; opacity: 1; visibility: visible; transition-delay: 0s; }
+.capture.has-text .add-btn { transform: none; opacity: 1; visibility: visible; transition-delay: 0s; }
 
 /* ---------- rows: the words are the loudest thing on the screen ---------- */
 .rows { display: grid; gap: 8px; }
@@ -610,15 +613,20 @@ kbd { font: 600 0.8em var(--font-body); padding: 1px 6px; border-radius: 6px; ba
 
 /* ---------- done section + empty ---------- */
 .done-head { display: flex; align-items: center; justify-content: space-between; margin-top: 18px; min-height: 48px; }
-#done-toggle, #clear-done, .done-mock { min-height: 44px; padding: 0 12px; border-radius: 12px; font-size: 0.9375rem; font-weight: 600; color: var(--muted); }
-#done-toggle, .done-mock { display: flex; align-items: center; gap: 6px; margin-left: -4px; }
-#done-toggle::before, .done-mock::before {
+.done-toggle, .sweep-btn { display: flex; align-items: center; gap: 6px; min-height: 44px; padding: 0 12px; border-radius: 12px; font-size: 0.9375rem; font-weight: 600; color: var(--muted); }
+.done-toggle { margin-left: -4px; }
+.done-toggle::before {
   content: ""; width: 7px; height: 7px; border: solid currentColor; border-width: 0 2.4px 2.4px 0;
   transform: rotate(-45deg); transition: transform 0.2s var(--ease);
 }
-#done-toggle[aria-expanded="true"]::before { transform: rotate(45deg) translate(-2px, -2px); }
-@media (hover: hover) { #done-toggle:hover, #clear-done:hover { background: oklch(var(--ink-lc) var(--h) / 0.1); color: var(--ink); } }
-#done { margin-top: 4px; }
+.done-toggle[aria-expanded="true"]::before { transform: rotate(45deg) translate(-2px, -2px); }
+/* Sweep: the button twin of pulling up past the end of the list. Always there when something is done. */
+.sweep-btn { margin-right: -4px; transition: background-color 0.2s, color 0.2s, transform 0.16s var(--ease-out); }
+.sweep-btn svg { width: 20px; height: 20px; transition: transform 0.3s var(--spring); }
+.sweep-btn:active { transform: scale(0.96); }
+.sweep-btn:active svg { transform: rotate(-14deg) scale(1.12); }
+@media (hover: hover) { .done-toggle:hover, .sweep-btn:hover { background: oklch(var(--ink-lc) var(--h) / 0.1); color: var(--ink); } }
+.done-rows { margin-top: 4px; }
 .empty { display: grid; justify-items: center; gap: 6px; padding: 44px 12px 16px; text-align: center; position: relative; }
 .empty-art { display: grid; place-items: center; margin-bottom: 6px; transform: rotate(-6deg); }
 .empty-art svg { width: 64px; height: 64px; }
@@ -1059,7 +1067,7 @@ dialog.stage::backdrop { background: var(--bg); }
   background: var(--card-bg); color: var(--ink); border-color: var(--card-rim); box-shadow: var(--card-glow);
 }
 :root:not([data-cards="list"]) :is(#list, .pane.ghost) .row[data-done] .card { background: var(--card-bg); box-shadow: none; filter: saturate(0.45); }
-:root[data-cards="ocean"] #list .card { -webkit-backdrop-filter: blur(8px); backdrop-filter: blur(8px); }
+:root[data-cards="ocean"] :is(#list, .pane.ghost) .card { -webkit-backdrop-filter: blur(8px); backdrop-filter: blur(8px); }
 :root[data-cards="neon"] #list .row.completing .card { animation: neon-flash 0.5s ease-out; }
 @keyframes neon-flash { 30% { box-shadow: 0 0 0 2px oklch(0.85 0.17 195), 0 0 30px oklch(0.8 0.2 195 / 0.9); } }
 /* the picker: a little card in each style */
@@ -1128,7 +1136,10 @@ dialog.stage::backdrop { background: var(--bg); }
 @media (hover: hover) { #list > .bar .dock-btn:hover { background: color-mix(in oklch, var(--on-tile) 14%, transparent); } #list > .bar .dock-btn.primary:hover { background: var(--on-tile); } }
 #list > .bar :focus-visible { outline-color: var(--on-tile); }
 .progress { position: absolute; left: max(20px, calc(env(safe-area-inset-left, 0px) + 4px)); right: max(14px, calc(env(safe-area-inset-right, 0px) + 4px)); bottom: 6px; height: 4px; border-radius: 3px; background: color-mix(in oklch, var(--on-tile) 24%, transparent); overflow: hidden; }
-.progress i { display: block; height: 100%; width: calc(var(--p, 0) * 1%); border-radius: inherit; background: var(--on-tile); transition: width 0.7s var(--ease-out); }
+.progress i { display: block; height: 100%; border-radius: inherit; background: var(--on-tile); transform: translateX(calc(var(--p, 0) * 1% - 100%)); transition: transform 0.7s var(--ease-out); }
+/* Another list has taken the pane (script sets .swap for that one redraw): its bar, its colours on the buttons
+   and the field are simply there. Nothing cross-fades from the last list's. The pane's own entrance is untouched. */
+#list.swap *, #list.swap *::before, #list.swap *::after { transition: none !important; }
 .bar .count { opacity: 0.92; }
 
 /* Dates read from what is typed */
@@ -1141,7 +1152,8 @@ dialog.stage::backdrop { background: var(--bg); }
 .when-chip[hidden] { display: none; }
 .when-chip svg { width: 16px; height: 16px; color: var(--accent); }
 .when-chip .when-x { width: 14px; height: 14px; color: var(--muted); margin-left: 2px; }
-#thought-when { margin-left: 4px; }
+#thought-when, .ghost-content > .when-chip { margin-left: 4px; }
+.ghost-content > .when-chip { animation: none; }           /* a stand-in shows it as it stands, without the entrance */
 
 /* Repeat */
 .repeat-picks { clear: both; display: flex; flex-wrap: wrap; gap: 6px; padding-top: 4px; }
@@ -1222,15 +1234,79 @@ dialog.stage::backdrop { background: var(--bg); }
 .tail-hint svg { width: 15px; height: 15px; }
 @media (hover: hover) { .tail:hover .tail-hint { opacity: 1; } }
 .tail:active .tail-hint { opacity: 1; }
-#content { position: relative; }
-.push { top: 100%; bottom: auto; margin-top: 4px; }
-.push.armed svg { transform: rotate(-18deg) scale(1.3); }
+#content, .ghost-content { position: relative; }
+/* Pulling up past the end of a list: a pill rises from the bottom edge. Script moves it with the finger
+   (transform and opacity only); the stages below are what it looks like once there. */
+#push {
+  position: absolute; z-index: 6; left: 0; right: 0; bottom: calc(16px + var(--sab)); margin-inline: auto;
+  display: flex; justify-content: center; padding: 0 16px; pointer-events: none; opacity: 0;
+}
+#push.above-toast { bottom: calc(92px + var(--sab)); }                 /* an Undo offer keeps its place; the pill sits above it */
+#push.leaving { transition: opacity 0.22s ease-out, transform 0.32s var(--ease-out); }
+#push.leaving[data-stage="sweep"] { transition: opacity 0.12s ease-out, transform 0.3s var(--ease-out); }   /* it steps out smartly: the toast takes its place */
+@media (prefers-reduced-motion: reduce) { #push.leaving[data-stage="sweep"] { transition: none !important; } }   /* (with Reduce Motion the toast does not wait, so the pill does not linger) */
+.push-pill {
+  display: flex; align-items: center; gap: 10px; min-height: 48px; max-width: 100%; padding: 6px 20px 6px 6px; border-radius: 24px;
+  background: var(--chrome); color: var(--ink); border: 1px solid var(--edge); box-shadow: var(--lift);
+  -webkit-backdrop-filter: var(--frost); backdrop-filter: var(--frost);
+  font-size: 0.9375rem; font-weight: 700;
+  transition: background-color 0.16s, color 0.16s, border-color 0.16s, box-shadow 0.3s;
+}
+.push-icon { position: relative; width: 36px; height: 36px; flex: none; display: grid; place-items: center; border-radius: 50%; background: oklch(var(--ink-lc) var(--h) / 0.1); transition: background-color 0.16s, box-shadow 0.16s; }
+/* fills as the pull nears its stop */
+.push-fill { position: absolute; inset: 0; border-radius: 50%; background: oklch(var(--accent-lc) var(--accent-h, var(--h)) / 0.3); transform: scale(0); }
+.push-glyph { position: relative; width: 22px; height: 22px; }
+.push-words { display: grid; min-width: 0; line-height: 1.25; }         /* both lines share one cell, so the pill never changes size between them; on a narrow phone with large text they wrap */
+.push-words span { grid-area: 1 / 1; align-self: center; text-wrap: balance; transition: opacity 0.14s, transform 0.26s var(--ease-out); }
+#push-go { opacity: 0; transform: translateY(9px); }
+/* armed: one firm change of colour, words and weight, all at once */
+#push:is([data-stage="armed"], [data-stage="sweep"]) .push-pill {
+  background: var(--accent); color: var(--on-accent); border-color: transparent;
+  box-shadow: var(--lift), 0 0 0 5px oklch(var(--accent-lc) var(--accent-h, var(--h)) / 0.22);
+}
+#push[data-stage="armed"] .push-pill { animation: push-arm 0.38s var(--spring); }
+#push:is([data-stage="armed"], [data-stage="sweep"]) .push-icon { background: none; box-shadow: inset 0 0 0 1.5px oklch(var(--on-accent-lc) var(--h) / 0.4); }    /* a ring, so the mark keeps the pill's full contrast */
+#push:is([data-stage="armed"], [data-stage="sweep"]) .push-fill { opacity: 0; }
+#push:is([data-stage="armed"], [data-stage="sweep"]) #push-pull { opacity: 0; transform: translateY(-9px); }
+#push:is([data-stage="armed"], [data-stage="sweep"]) #push-go { opacity: 1; transform: none; }
+#push[data-stage="armed"] .push-glyph { animation: swish 0.5s var(--ease-out); }
+@keyframes push-arm { 0% { transform: scale(0.95); } 55% { transform: scale(1.05); } }
+.pushing .tail-hint { opacity: 0 !important; }
+#list.held > .scroll { overflow-y: hidden; scrollbar-gutter: stable; }     /* the browser's own scroll is off while a pull that began mid-scroll lasts (script) */
+/* Done rows leaving after a sweep: laid over the list where they were, clipped to it, never in the way of a touch. */
+.swept-away {
+  position: absolute; z-index: 1; overflow: hidden; pointer-events: none;
+  /* they thin out before the bottom edge, where the toast is arriving, rather than passing behind its words */
+  -webkit-mask-image: linear-gradient(#000 calc(100% - 150px - var(--sab)), transparent calc(100% - 84px - var(--sab)));
+  mask-image: linear-gradient(#000 calc(100% - 150px - var(--sab)), transparent calc(100% - 84px - var(--sab)));
+}
+.swept-ride { position: absolute; inset: 0; }
+.swept-ride > * { position: absolute; margin: 0; }
 
-.reveal .for-sweep { opacity: 0; }
+/* Swiping a list: the card follows the finger to a stop and is held there (script). The strip behind it stays
+   quiet on the way and, at a stop, takes that stop's colour, mark and words together: gold to sweep the done
+   tasks, red to delete the list, the accent to add a task. Letting go is never a guess. */
+[data-swipe] > .tile { transition: --lit 0.5s ease-out; }                      /* under the finger: no lag at all */
+[data-swipe] > .tile.snap { transition: transform 0.28s var(--spring), --lit 0.5s ease-out; }      /* caught by a stop, or let go of by one */
+[data-swipe] > .tile.spring, .tile.spring { transition: transform 0.42s cubic-bezier(0.32, 0.72, 0, 1), --lit 0.5s ease-out; }   /* home, without a bounce that would show the strip on the far side */
+.tile-row[data-swipe] { background: var(--sunk); color: var(--ink); transition: background-color 0.16s, color 0.16s; }
+.tile-row[data-swipe="complete"][data-armed] { background: var(--accent); color: var(--on-accent); }
+.tile-row[data-swipe="delete"][data-armed] { background: var(--danger); color: var(--on-danger); }
 .tile-row[data-swipe="delete"][data-zone="sweep"]:not([data-armed]) { background: oklch(0.84 0.15 85); color: oklch(0.26 0.06 70); }
-.tile-row[data-zone="sweep"]:not([data-armed]) > .reveal .for-sweep { opacity: 1; transform: scale(1.3) rotate(-12deg); }
-.tile-row[data-zone="sweep"]:not([data-armed]) > .reveal .for-delete { opacity: 0; }
-.tile-row[data-swipe="delete"][data-can-sweep]:not([data-zone]):not([data-armed]) > .reveal .for-delete { opacity: 0.45; }
+.tile-row > .reveal { width: 118px; }
+.act { grid-area: 1 / 1; display: grid; justify-items: center; gap: 2px; opacity: 0; transform: scale(0.84); pointer-events: none; transition: opacity 0.14s, transform 0.3s var(--spring); }
+.act svg, .tile-row[data-armed] > .reveal .act svg { width: 24px; height: 24px; transform: none; }
+.act b { font-size: 0.75rem; font-weight: 700; line-height: 1.2; white-space: nowrap; opacity: 0; transition: opacity 0.14s; }
+/* which mark is on show: the one the swipe is heading for, then the one it has reached */
+.tile-row:where([data-swipe="complete"]) .for-add,
+.tile-row:where([data-swipe="delete"][data-can-sweep]:not([data-armed]), [data-swipe="delete"][data-zone="sweep"]) .for-sweep,
+.tile-row:where([data-swipe="delete"]:not([data-can-sweep], [data-zone]), [data-swipe="delete"][data-armed]) .for-delete { opacity: 0.6; }
+/* at a stop: full size, full strength, and it says what letting go will do */
+.tile-row[data-armed] .act, .tile-row[data-zone="sweep"]:not([data-armed]) .for-sweep { transform: none; }
+.tile-row[data-swipe="complete"][data-armed] .for-add, .tile-row[data-zone="sweep"]:not([data-armed]) .for-sweep, .tile-row[data-swipe="delete"][data-armed] .for-delete { opacity: 1; }
+.tile-row[data-armed] .act b, .tile-row[data-zone="sweep"]:not([data-armed]) .for-sweep b { opacity: 1; }
+.tile-row[data-zone="sweep"]:not([data-armed]) .for-sweep svg { animation: swish 0.5s var(--ease-out); }
+@keyframes swish { 30% { transform: rotate(-20deg) translateX(-2px); } 65% { transform: rotate(12deg) translateX(2px); } }
 .tile.swept::before {
   content: ""; position: absolute; inset: 0; z-index: 1; pointer-events: none; border-radius: inherit;
   background: linear-gradient(100deg, transparent 30%, oklch(1 0 0 / 0.55) 46%, oklch(0.95 0.12 90 / 0.5) 52%, transparent 68%);

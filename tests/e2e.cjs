@@ -950,14 +950,17 @@ const soundRules = async page => {
   await page.tap('#title');
   await page.tap('#open .row:nth-child(1) .check'); await page.waitForTimeout(900);
   assert.ok((await cues(page)).includes('done'));
-  // switch off in Settings: clearly labelled, takes effect at once, survives a reload
+  // Quiet mode in Settings: clearly labelled, a switch that is on when sounds are off, takes effect at once, survives a reload
   await page.tap('#back'); await page.waitForTimeout(400);
   await page.tap('#open-settings'); await page.waitForTimeout(400);
-  assert.equal(await page.getAttribute('#sound-toggle', 'aria-checked'), 'true');
-  assert.match(await page.textContent('#sound-label'), /Sound effects/);
+  assert.equal(await page.getAttribute('#sound-toggle', 'role'), 'switch');
+  assert.equal(await page.getAttribute('#sound-toggle', 'aria-checked'), 'false', 'Quiet mode starts off: sounds play');
+  assert.equal(await page.textContent('#sound-label'), 'Quiet modeTurns off sound effects.');
   await page.tap('#sound-toggle');
-  assert.equal(await page.getAttribute('#sound-toggle', 'aria-checked'), 'false');
+  assert.equal(await page.getAttribute('#sound-toggle', 'aria-checked'), 'true');
+  assert.match(await page.textContent('#settings-status'), /^Quiet mode is on\. Sound effects are off\.$/);
   assert.equal(await page.getAttribute('html', 'data-audio'), 'off');
+  assert.equal(await page.evaluate(() => JSON.parse(localStorage.getItem('quiet-list-ui')).sound), false, 'kept under the same name as before, so an earlier choice carries over');
   await page.tap('#settings-close'); await page.waitForTimeout(300);
   await cues(page);
   await page.tap('#lists .tile-row:nth-child(1) .tile-open'); await page.waitForTimeout(400);
@@ -968,11 +971,14 @@ const soundRules = async page => {
   await page.tap('#fab'); await page.keyboard.type('Still quiet'); await page.keyboard.press('Enter'); await page.waitForTimeout(300);
   assert.ok((await cues(page)).every(c => c.endsWith(':skipped')), 'still off after reload');
   assert.equal(await page.getAttribute('html', 'data-audio'), 'off');
-  // back on: plays a sample
+  // Quiet mode off again: plays a sample
   await page.tap('#title'); await page.tap('#back'); await page.waitForTimeout(400);
   await page.tap('#open-settings'); await page.waitForTimeout(400);
+  assert.equal(await page.getAttribute('#sound-toggle', 'aria-checked'), 'true', 'still on after the reload');
   await page.tap('#sound-toggle');
-  assert.ok((await cues(page)).includes('done'), 'turning sound on plays a sample');
+  assert.equal(await page.getAttribute('#sound-toggle', 'aria-checked'), 'false');
+  assert.match(await page.textContent('#settings-status'), /^Quiet mode is off\. Sound effects are back\.$/);
+  assert.ok((await cues(page)).includes('done'), 'turning Quiet mode off plays a sample');
 };
 
 const settingsSheet = keyboardOpen => async page => {
@@ -2363,11 +2369,12 @@ const roundSeven = async page => {
   const box = await page.locator('#scroller').boundingBox();
   const from = { x: box.x + box.width / 2, y: box.y + box.height * 0.6 };      // clear of the toast at the bottom
   await page.evaluate(() => window.__finales.splice(0));
-  await finger(page, [from, { x: from.x, y: from.y - 260 }], { steps: 16 });
+  const pull = await hand(page);
+  await pull.down(from); await pull.to({ x: from.x, y: from.y - 260 }, 16); await page.waitForTimeout(200); await pull.up();
   list = await byName('Sample inbox');
   assert.equal(list.tasks.filter(t => t.done).length, 0, 'done tasks cleared');
   assert.equal(await tally(), before + 1, 'and it counts toward trophies');
-  assert.match(await page.textContent('#toast-text'), new RegExp(`Cleared ${doneBefore} done tasks`));
+  assert.match(await page.textContent('#toast-text'), new RegExp(`^Swept ${doneBefore} done tasks$`));
   assert.deepEqual(await page.evaluate(() => window.__finales.splice(0)), ['sweep']);
   assert.equal(await page.isVisible('#banner'), true);
   // Undo takes the count back too
@@ -2631,6 +2638,794 @@ const remindersFlow = async page => {
   assert.equal(await e2e.db.get("SELECT 1 AS x FROM push_subs WHERE endpoint = 'https://push.example.net/e2e-device'"), null);
 };
 
+/* ---------- round 8: the paging header, pulling up to sweep, list swipe stops ---------- */
+// Invented lists for the gesture scenarios: a long one and a short one with done tasks, and two with nothing done.
+function gestureData() {
+  let n = 0;
+  const gid = (kind, k) => `${kind}0000000-0000-4000-8000-${String(k).padStart(12, '0')}`;
+  const task = (text, done = false) => ({ id: gid('e', ++n), text, done, rev: 1 });
+  const many = (count, words, done) => Array.from({ length: count }, (_, i) => task(`${words} ${i + 1}`, done));
+  return { version: 2, lists: [
+    { id: gid('f', 1), name: 'Sample long', color: 'teal', rev: 1, tasks: [...many(16, 'Sample long task', false), ...many(6, 'Sample finished task', true)] },
+    { id: gid('f', 2), name: 'Sample short', color: 'gold', icon: '🌱', rev: 1, tasks: [...many(2, 'Sample short task', false), ...many(3, 'Sample short done', true)] },
+    { id: gid('f', 3), name: 'Sample nothing done, with a name long enough to wrap', color: 'rose', rev: 1, tasks: many(3, 'Sample open task', false) },
+    { id: gid('f', 4), name: 'Sample long nothing done', color: 'navy', rev: 1, tasks: many(18, 'Sample plain task', false) },
+  ] };
+}
+const savedLists = page => page.evaluate(() => JSON.parse(localStorage.getItem('quiet-list-v1')).lists);
+const doneCounts = async page => (await savedLists(page)).map(l => l.tasks.filter(t => t.done).length);
+// A finger that can stop anywhere, be taken away by the system, or be joined by a second one.
+async function hand(page) {
+  const cdp = await page.context().newCDPSession(page);
+  let at = null;
+  const send = (type, points) => cdp.send('Input.dispatchTouchEvent', { type, touchPoints: points });
+  return {
+    down: async p => { at = { ...p }; await send('touchStart', [at]); },
+    to: async (p, steps = 10) => { const from = at; for (let s = 1; s <= steps; s++) { at = { x: from.x + (p.x - from.x) * s / steps, y: from.y + (p.y - from.y) * s / steps }; await send('touchMove', [at]); await page.waitForTimeout(14); } await page.waitForTimeout(60); },
+    up: async (rest = 700) => { await page.waitForTimeout(40); await send('touchEnd', []); await cdp.detach(); await page.waitForTimeout(rest); },
+    cancel: async () => { await send('touchCancel', []); await cdp.detach(); await page.waitForTimeout(700); },
+    second: async p => { await send('touchStart', [at, p]); await page.waitForTimeout(80); },
+    lift: async () => { await send('touchEnd', []); await cdp.detach(); await page.waitForTimeout(700); },
+  };
+}
+
+// A finger at real speeds: its moves are sent on this side's own clock (about 120 a second unless `hz` says
+// otherwise), with no round trip in between. `path` is [[ms, y], ...]; a leg whose ends are level is a hold;
+// `slowing` makes each leg ease to a stop, as a finger that means to stop does.
+async function stroke(page, x, path, { slowing = false, hz = 120 } = {}) {
+  const cdp = await page.context().newCDPSession(page);
+  const send = (type, points) => cdp.send('Input.dispatchTouchEvent', { type, touchPoints: points }).catch(() => {});
+  const began = performance.now();
+  const until = async at => { const left = began + at - performance.now(); if (left > 0) await new Promise(resolve => setTimeout(resolve, left)); };
+  send('touchStart', [{ x, y: path[0][1] }]);
+  for (let i = 1; i < path.length; i++) {
+    const [t0, y0] = path[i - 1], [t1, y1] = path[i];
+    if (y0 === y1) continue;
+    const moves = Math.max(1, Math.round((t1 - t0) * hz / 1000));
+    for (let m = 1; m <= moves; m++) { const k = m / moves; await until(t0 + (t1 - t0) * k); send('touchMove', [{ x, y: y0 + (y1 - y0) * (slowing ? 1 - (1 - k) ** 2 : k) }]); }
+  }
+  await until(path.at(-1)[0]);
+  await send('touchEnd', []);
+  await cdp.detach();
+  await page.waitForTimeout(800);
+}
+
+// 1. While two lists travel together, the incoming one's header is the real header: same places, same sizes,
+//    its bar on the header's edge and never across the count; and nothing moves when the real list takes over.
+const pagingHeader = async page => {
+  const header = selector => page.evaluate(sel => {
+    const pane = document.querySelector(sel), bar = pane.querySelector('.bar'), frame = bar.getBoundingClientRect();
+    const scale = frame.width / bar.offsetWidth;                                             // a travelling pane is drawn a little smaller
+    const lag = new DOMMatrixReadOnly(getComputedStyle(pane.querySelector('.bar-title')).transform).m41;   // the title trails its pane while it travels
+    const rel = (node, dx = 0) => { const r = node.getBoundingClientRect(); return [(r.left - frame.left) / scale - dx, (r.top - frame.top) / scale, r.width / scale, r.height / scale].map(v => Math.round(v * 2) / 2); };
+    const part = name => pane.querySelector(name);
+    return { words: part('.title').textContent + ' / ' + part('.count').textContent, icon: getComputedStyle(part('.title'), '::before').content, size: [bar.offsetWidth, bar.offsetHeight],
+      title: rel(part('.title'), lag), count: rel(part('.count'), lag), progress: rel(part('.progress')), fill: rel(part('.progress i')), back: rel(part('.back-btn')), add: rel(part('.dock-btn.primary')),
+      barOverCount: part('.progress').getBoundingClientRect().top < part('.count').getBoundingClientRect().bottom - 0.5 };
+  }, selector);
+  const moving = () => page.evaluate(() => document.getElementById('list').getAnimations({ subtree: true })
+    .filter(a => a.playState === 'running' && a.effect.getTiming().iterations !== Infinity).map(a => a.animationName || a.transitionProperty));
+  const check = async label => {
+    for (let step = 0; step < 4; step++) {                         // on through the lists, turning round at the last one
+      const here = await page.evaluate(() => [...document.querySelectorAll('#pager button')].findIndex(dot => dot.getAttribute('aria-current')));
+      const direction = here < 3 && step < 3 ? 1 : -1;
+      const y = 150, from = direction > 0 ? 330 : 60;
+      const f = await hand(page);
+      await f.down({ x: from, y }); await f.to({ x: from - direction * 170, y }, 12);
+      const real = await header('#list'), ghost = await header('.pane.ghost');
+      assert.equal(real.barOverCount, false, `${label}: the open list's bar stays clear of its count while travelling`);
+      assert.equal(ghost.barOverCount, false, `${label}: the incoming list's bar never crosses its count (${ghost.words})`);
+      assert.ok(ghost.progress[1] > ghost.count[1] + ghost.count[3], 'the bar sits below the count line');
+      const clocks = await page.evaluate(() => [document.getElementById('fab'), document.querySelector('.pane.ghost .dock-btn.primary')].map(n => n.getAnimations({ subtree: true }).find(a => a.effect.pseudoElement)?.startTime));
+      assert.ok(clocks[0] != null && clocks[0] === clocks[1], 'the glint on + keeps one time across both headers');
+      await f.to({ x: from - direction * 250, y }, 6);
+      await f.up(0);
+      await page.waitForFunction(() => !document.querySelector('.pane.ghost'), null, { timeout: 2000 });
+      const landed = await header('#list');
+      assert.deepEqual(await moving(), [], `${label}: nothing fades, rises or fills when the real list takes over`);
+      assert.equal(await page.evaluate(() => document.getElementById('open').classList.contains('stagger')), false);
+      assert.deepEqual(landed, ghost, `${label}: the travelling header is the real header (${ghost.words})`);
+      await page.waitForTimeout(450);
+      assert.deepEqual(await header('#list'), landed, 'and it stays exactly there');
+    }
+  };
+  await check('default look');
+  // every text size, another theme, another card style, the Done section open
+  await page.evaluate(() => localStorage.setItem('quiet-list-ui', JSON.stringify({ theme: 'light', size: 'xl', cards: 'candy', doneOpen: true })));
+  await page.reload(); await page.waitForSelector('#open .row'); await page.waitForTimeout(400);
+  await check('light, largest text, Candy cards');
+  await page.evaluate(() => localStorage.setItem('quiet-list-ui', JSON.stringify({ theme: 'neon', size: 's', surface: 'glass', glass: 80 })));
+  await page.reload(); await page.waitForSelector('#open .row'); await page.waitForTimeout(400);
+  await withInsets(page);
+  await check('Neon, smallest text, glass, with the island and home indicator');
+  // the dots and the keyboard use the same hand-over
+  await page.tap('#pager button:nth-child(1)');
+  await page.waitForFunction(() => !document.querySelector('.pane.ghost') && document.getElementById('title').textContent === 'Sample long', null, { timeout: 2000 });
+  assert.deepEqual(await moving(), []);
+  // the icon pops when it is chosen, not when its list merely comes into view
+  assert.equal(await page.evaluate(() => document.getElementById('title').classList.contains('pop')), false);
+};
+
+// Paging keeps up with the hand: a flick made before the last slide has settled still counts, and after a
+// nudge that was let go the next touch does not wait for the glide back.
+const pagingKeepsUp = async page => {
+  const y = 150, clean = async () => {
+    assert.equal(await page.locator('.pane.ghost').count(), 0, 'no travelling copy is left behind');
+    assert.deepEqual(await page.evaluate(() => { const l = document.getElementById('list'); return [l.style.transform, l.classList.contains('nav-drag'), l.classList.contains('nav-settle')]; }), ['', false, false]);
+  };
+  let f = await hand(page);
+  await f.down({ x: 330, y }); await f.to({ x: 120, y }, 6); await f.up(0);
+  f = await hand(page);                                             // at once: the first slide is still on its way
+  await f.down({ x: 330, y });
+  assert.equal(await page.locator('.pane.ghost').count(), 1, 'the first slide is still settling when the second flick begins');
+  await f.to({ x: 120, y }, 6); await f.up(0);
+  await page.waitForTimeout(1200);
+  assert.match(await page.textContent('#title'), /^Sample nothing done/, 'two flicks, two lists on: neither was dropped');
+  await clean();
+  // a slow nudge, let go: the pane glides back, and a task can be swiped straight away
+  f = await hand(page);
+  await f.down({ x: 330, y }); await f.to({ x: 270, y }, 20); await f.up(0);
+  const row = await center(page, '#open .row:nth-child(1) .text');
+  f = await hand(page);
+  await f.down(row); await f.to({ x: row.x + 170, y: row.y }, 6); await f.up();
+  assert.match(await page.textContent('#title'), /^Sample nothing done/);
+  assert.deepEqual(await doneCounts(page), [6, 3, 1, 0], 'the swipe right after the nudge was not ignored');
+  await clean();
+  // a slow nudge, let go, and caught again while it glides back: the drag carries on and turns the page
+  f = await hand(page);
+  await f.down({ x: 300, y }); await f.to({ x: 200, y }, 30); await f.up(0);
+  f = await hand(page);
+  await f.down({ x: 300, y }); await f.to({ x: 285, y }, 2);
+  const caught = await page.evaluate(() => new DOMMatrixReadOnly(getComputedStyle(document.getElementById('list')).transform).m41);
+  assert.equal(await page.textContent('#title'), 'Sample nothing done, with a name long enough to wrap', 'the nudge itself turned no page');
+  assert.ok(caught < -15.5, `caught where it was, not snapped back to rest first (${Math.round(caught)}px for a 15px move)`);
+  await f.to({ x: 90, y }, 8); await f.up();
+  assert.equal(await page.textContent('#title'), 'Sample long nothing done');
+  await clean();
+};
+
+// 2. At the end of a list, keep pulling up: the done tasks are swept.
+const pullUpSweep = calmMode => async page => {
+  await page.evaluate(() => {
+    window.__push = []; window.__buzz = [];
+    document.addEventListener('quiet:push', e => window.__push.push(e.detail.stage));
+    navigator.vibrate = pattern => { window.__buzz.push(pattern); return true; };
+  });
+  const stages = () => page.evaluate(() => window.__push.splice(0));
+  const buzzes = () => page.evaluate(() => window.__buzz.splice(0));
+  const lifted = () => page.evaluate(() => Math.round(-new DOMMatrixReadOnly(getComputedStyle(document.getElementById('content')).transform).m42) + 0);
+  const pill = () => page.evaluate(() => { const p = document.getElementById('push'), seen = +getComputedStyle(p).opacity;
+    return { seen, stage: p.dataset.stage ?? '', words: [...p.querySelectorAll('.push-words span')].filter(s => +getComputedStyle(s).opacity > 0.5).map(s => s.textContent).join('|'), box: p.querySelector('.push-pill').getBoundingClientRect().toJSON() }; });
+  const toEnd = () => page.evaluate(() => { const s = document.getElementById('scroller'); s.scrollTop = s.scrollHeight; });
+  const atRest = async () => {
+    assert.equal(await lifted(), 0, 'the list is back at rest');
+    assert.equal((await pill()).seen, 0, 'the pill has gone');
+    assert.equal(await page.evaluate(() => document.getElementById('content').style.transform), '');
+    assert.equal(await page.evaluate(() => document.getElementById('list').classList.contains('pushing')), false);
+  };
+  const x = 195, vh = page.viewportSize().height, low = vh - 90;
+  const settle = () => page.waitForTimeout(160);                           // (it arms as the finger slows from a brisk pull, not while it is still travelling)
+  const held = () => page.evaluate(() => document.getElementById('list').classList.contains('held') && getComputedStyle(document.getElementById('scroller')).overflowY === 'hidden');
+  assert.deepEqual(await doneCounts(page), [6, 3, 0, 0]);
+
+  // a. an ordinary scroll in the middle of a long list is just a scroll
+  let f = await hand(page);
+  await f.down({ x, y: low }); await f.to({ x, y: low - 220 }, 14);
+  assert.deepEqual(await stages(), []);
+  assert.equal((await pill()).seen, 0);
+  await f.up();
+  assert.ok(await page.evaluate(() => document.getElementById('scroller').scrollTop) > 120, 'it scrolled');
+
+  // b. one continuous scroll that reaches the end and keeps going: the pill rises, arms, and letting go sweeps
+  await page.evaluate(() => { const s = document.getElementById('scroller'); s.scrollTop = s.scrollHeight - s.clientHeight - 110; });
+  await page.waitForTimeout(150);
+  f = await hand(page);
+  await f.down({ x, y: low });
+  await f.to({ x, y: low - 80 }, 10);
+  assert.deepEqual(await stages(), [], 'still scrolling: nothing yet');
+  await f.to({ x, y: low - 170 }, 12);                                     // the list ran out on the way; the finger is past it now
+  assert.deepEqual(await stages(), ['pull']);
+  let now = await pill();
+  assert.ok(now.seen > 0.5 && /^Pull up to sweep 6 done$/.test(now.words), 'the pill says what pulling will do: ' + JSON.stringify(now.words));
+  if (!calmMode) assert.ok(await lifted() > 12, 'the list follows the finger past its end');
+  await f.to({ x, y: low - 330 }, 14); await settle();
+  assert.deepEqual(await stages(), ['armed']);
+  now = await pill();
+  assert.equal(now.words, 'Release to sweep 6 done');
+  assert.ok(now.box.bottom <= vh && now.box.top > vh * 0.6 && now.box.left >= 8 && now.box.right <= 382, 'the pill sits at the bottom edge, fully on screen');
+  assert.deepEqual(await buzzes(), [10], 'one tick of the phone at the moment it arms');
+  await cues(page);
+  await f.up();
+  assert.deepEqual(await stages(), ['sweep']);
+  assert.deepEqual(await doneCounts(page), [0, 3, 0, 0], 'the done tasks are swept');
+  assert.match(await page.textContent('#toast-text'), /^Swept 6 done tasks$/);
+  assert.ok((await cues(page)).includes('sweep'));
+  await atRest();
+  await page.tap('#toast-undo'); await page.waitForTimeout(500);
+  assert.deepEqual(await doneCounts(page), [6, 3, 0, 0], 'Undo brings them back');
+  await page.evaluate(() => document.getElementById('toast').hidden = true);
+
+  // ...and coming back from past the end in that same touch, the list comes back with the finger (the browser
+  // is scrolling it back up underneath: it must not slip away); below where it ran out, it is a plain scroll again
+  await page.evaluate(() => { const s = document.getElementById('scroller'); s.scrollTop = s.scrollHeight - s.clientHeight - 110; });
+  await page.waitForTimeout(150);
+  await stages();
+  const doneTop = () => page.evaluate(() => Math.round(document.getElementById('done-wrap').getBoundingClientRect().top));
+  const fromEnd = () => page.evaluate(() => { const s = document.getElementById('scroller'); return Math.round(s.scrollHeight - s.clientHeight - s.scrollTop); });
+  f = await hand(page);
+  await f.down({ x, y: low }); await f.to({ x, y: low - 230 }, 34);                // (at a pulling pace: a scroll that arrives faster starts no pull until it slows)
+  const there = await doneTop();
+  assert.equal(await held(), true, 'the browser has this touch, so its own scroll is switched off for as long as the pull lasts');
+  await f.to({ x, y: low - 330 }, 12);
+  assert.ok(await doneTop() < there || calmMode, 'further up, further lifted');
+  // coming back: the browser may not scroll the list back up under the finger (it would, a frame ahead of anything drawn, and the list would shake)
+  for (const back of [310, 290, 270, 250, 230]) {
+    await f.to({ x, y: low - back }, 3);
+    assert.ok(await fromEnd() <= 1, `still at its end with the finger back at ${back} (${await fromEnd()}px short)`);
+  }
+  assert.ok(Math.abs(await doneTop() - there) <= 1, `back at the same height, the list is back at the same place (${await doneTop()} against ${there})`);
+  await f.to({ x, y: low - 60 }, 12);
+  assert.equal((await stages()).at(-1), 'back');
+  assert.equal(await lifted(), 0);
+  assert.equal(await held(), false);
+  assert.ok(await fromEnd() > 20, 'and from there the same touch scrolls the list as usual');
+  // ...and when that same touch goes up again, it pulls again
+  await f.to({ x, y: low - 330 }, 36); await settle();
+  assert.deepEqual(await stages(), ['pull', 'armed'], 'the same touch can pull again after coming back');
+  assert.equal(await held(), true);
+  await f.to({ x, y: low - 60 }, 20);
+  assert.equal((await stages()).at(-1), 'back');
+  await f.up();
+  await atRest();
+  assert.deepEqual(await doneCounts(page), [6, 3, 0, 0]);
+  assert.equal(await page.isVisible('#toast'), false);
+
+  // c. starting at the end: it follows at once, arms at a firm stop, and un-arms if the finger comes back
+  await toEnd(); await page.waitForTimeout(150);
+  await stages(); await buzzes(); await cues(page);
+  f = await hand(page);
+  await f.down({ x, y: low }); await f.to({ x, y: low - 40 }, 8);
+  assert.deepEqual(await stages(), ['pull']);
+  if (!calmMode) { const up = await lifted(); assert.ok(up >= 24 && up <= 34, `close to 1:1 at first (${up}px for 34px past the end)`); }
+  else assert.equal(await lifted(), 0, 'Reduce Motion: the list stays put');
+  await f.to({ x, y: low - 150 }, 12); await settle();
+  assert.deepEqual(await stages(), ['armed']);
+  if (!calmMode) { const up = await lifted(); assert.ok(up > 60 && up < 144, `and firmer the further it goes (${up}px for 144px)`); }
+  assert.deepEqual(await buzzes(), [10]);
+  assert.deepEqual((await cues(page)).filter(c => c.startsWith('tick')), ['tick'], 'and one soft tick');
+  await f.to({ x, y: low - 240 }, 8);
+  assert.deepEqual(await stages(), [], 'pulling further changes nothing');
+  await f.to({ x, y: low - 45 }, 12);
+  assert.deepEqual(await stages(), ['pull'], 'coming back un-arms');
+  assert.match((await pill()).words, /^Pull up to sweep/);
+  assert.deepEqual(await buzzes(), []);
+  await f.up();
+  assert.deepEqual(await stages(), ['back']);
+  assert.deepEqual(await doneCounts(page), [6, 3, 0, 0], 'let go early: nothing is swept');
+  await atRest();
+  assert.equal(await page.locator('#open > .row.draft').count(), 0, 'and the release is not taken for a tap on the space below');
+  assert.equal(await page.isVisible('#toast'), false);
+  // ...and a touch that comes back below where it began (a scroll again) can still pull, without lifting
+  f = await hand(page);
+  await f.down({ x, y: low - 80 }); await f.to({ x, y: low - 230 }, 14); await settle();
+  assert.deepEqual(await stages(), ['pull', 'armed']);
+  await f.to({ x, y: low - 20 }, 20);
+  assert.deepEqual(await stages(), ['pull', 'back']);
+  await f.to({ x, y: low - 250 }, 40); await settle();
+  assert.deepEqual(await stages(), ['pull', 'armed'], 'up again in the same touch: the pill is back and arms');
+  await f.cancel();
+  assert.deepEqual(await stages(), ['cancel']);
+  await atRest();
+  assert.deepEqual(await doneCounts(page), [6, 3, 0, 0]);
+  await toEnd(); await page.waitForTimeout(150);
+
+  // d. the system takes the touch away, or a second finger lands: everything is put back
+  f = await hand(page);
+  await f.down({ x, y: low }); await f.to({ x, y: low - 170 }, 12); await settle();
+  assert.deepEqual(await stages(), ['pull', 'armed']);
+  await f.cancel();
+  assert.deepEqual(await stages(), ['cancel']);
+  await atRest();
+  f = await hand(page);
+  await f.down({ x, y: low }); await f.to({ x, y: low - 170 }, 12); await settle();
+  await f.second({ x: x - 90, y: low - 200 });
+  assert.deepEqual(await stages(), ['pull', 'armed', 'cancel']);
+  await f.lift();
+  await atRest();
+  assert.deepEqual(await doneCounts(page), [6, 3, 0, 0]);
+  assert.equal(await page.getAttribute('#app', 'data-view'), 'list');
+
+  // e. never while a task is being edited, or the list is being renamed
+  await page.tap('#done-toggle'); await page.waitForTimeout(200);                // (opens the Done section: the end of the list is now its last done task)
+  await page.evaluate(() => { document.getElementById('scroller').scrollTop = 0; }); await page.waitForTimeout(100);
+  await page.tap('#open .row:nth-child(1) button.text'); await page.waitForTimeout(250);
+  await toEnd(); await page.waitForTimeout(150);
+  f = await hand(page);
+  await f.down({ x, y: low }); await f.to({ x, y: low - 180 }, 10); await f.up();
+  assert.deepEqual(await stages(), [], 'not while editing');
+  await page.keyboard.press('Escape'); await page.waitForTimeout(250);
+  await page.evaluate(() => document.activeElement?.blur?.());
+  const space = await page.locator('#tail').boundingBox();                       // a new task being typed under the last one
+  await page.touchscreen.tap(space.x + space.width / 2, space.y + 40); await page.waitForTimeout(400);
+  assert.equal(await page.locator('#open > .row.draft').count(), 1);
+  await toEnd(); await page.waitForTimeout(150);
+  f = await hand(page);
+  await f.down({ x, y: low }); await f.to({ x, y: low - 180 }, 10); await f.up();
+  assert.deepEqual(await stages(), [], 'not while drafting');
+  await page.keyboard.press('Escape'); await page.waitForTimeout(250);
+  await finger(page, [await center(page, '#title')], { hold: 700 });             // the list's name being typed
+  assert.equal(await page.locator('#title .rename-field').count(), 1);
+  await toEnd(); await page.waitForTimeout(150);
+  f = await hand(page);
+  await f.down({ x, y: low }); await f.to({ x, y: low - 180 }, 10); await f.up();
+  assert.deepEqual(await stages(), [], 'not while renaming');
+  await page.keyboard.press('Escape'); await page.waitForTimeout(250);
+  assert.equal(await page.textContent('#title'), 'Sample long');
+  await page.tap('#done-toggle'); await page.waitForTimeout(200);
+
+  // f. a short list (nothing to scroll): the same pull works from anywhere on it
+  await page.tap('#pager button:nth-child(2)'); await page.waitForTimeout(700);
+  assert.match(await page.textContent('#title'), /^Sample short/);
+  assert.ok(await page.evaluate(() => { const s = document.getElementById('scroller'); return s.scrollHeight <= s.clientHeight + 1; }), 'this list does not scroll');
+  await stages();
+  f = await hand(page);
+  await f.down({ x, y: vh * 0.62 }); await f.to({ x, y: vh * 0.62 - 60 }, 8);
+  assert.deepEqual(await stages(), ['pull']);
+  assert.match((await pill()).words, /^Pull up to sweep 3 done$/);
+  await f.to({ x, y: vh * 0.62 - 170 }, 10); await settle();
+  assert.deepEqual(await stages(), ['armed']);
+  await f.up();
+  assert.deepEqual(await stages(), ['sweep']);
+  assert.deepEqual(await doneCounts(page), [6, 0, 0, 0]);
+  await atRest();
+  // g. with nothing done there is nothing to sweep: no pill, the list does not move
+  f = await hand(page);
+  await f.down({ x, y: vh * 0.62 }); await f.to({ x, y: vh * 0.62 - 180 }, 10);
+  assert.deepEqual(await stages(), []);
+  assert.equal((await pill()).seen, 0);
+  assert.equal(await lifted(), 0);
+  await f.up();
+  await page.tap('#toast-undo'); await page.waitForTimeout(500);
+  assert.deepEqual(await doneCounts(page), [6, 3, 0, 0]);
+  await page.evaluate(() => document.getElementById('toast').hidden = true);
+
+  // h. its neighbours are untouched: pull down to add, a task's own swipe, paging, and the swipe to the top edge
+  let row = await center(page, '#open .row:nth-child(1) .text');
+  await finger(page, [row, { x: row.x, y: row.y + 190 }]);
+  assert.equal(await page.evaluate(() => document.activeElement.id), 'thought', 'pull down still adds');
+  await page.evaluate(() => document.activeElement.blur()); await page.waitForTimeout(200);
+  assert.deepEqual(await stages(), []);
+  row = await center(page, '#open .row:nth-child(2) .text');
+  await finger(page, [row, { x: row.x + 170, y: row.y - 5 }]);
+  assert.deepEqual(await doneCounts(page), [6, 4, 0, 0], 'a task still swipes right to done');
+  assert.deepEqual(await stages(), []);
+  // the top edge outranks it: carried all the way up, the pill steps aside for "Release to view all lists"
+  f = await hand(page);
+  await f.down({ x, y: vh * 0.7 }); await f.to({ x, y: vh * 0.7 - 160 }, 10); await settle();
+  assert.deepEqual(await stages(), ['pull', 'armed']);
+  await f.to({ x: x + 4, y: 20 }, 16);
+  assert.equal(await page.isVisible('#release-hint'), true);
+  assert.deepEqual(await stages(), ['yield']);
+  await page.waitForTimeout(320);                                                // (it fades out of the way)
+  assert.equal((await pill()).seen, 0, 'one offer at a time');
+  await f.to({ x, y: 200 }, 8);                                             // back down from the edge: the sweep is on offer again
+  assert.equal(await page.isVisible('#release-hint'), false);
+  assert.deepEqual(await stages(), ['armed']);
+  await f.to({ x: x + 4, y: 20 }, 10);
+  await page.waitForTimeout(120);
+  await f.up();
+  assert.equal(await page.getAttribute('#app', 'data-view'), 'home', 'released at the top edge: back to all lists');
+  assert.deepEqual(await doneCounts(page), [6, 4, 0, 0], 'and nothing was swept');
+  // paging from the end of a list still pages
+  await page.tap('#lists .tile-row:nth-child(2) .tile-open'); await page.waitForTimeout(600);
+  await stages();
+  await finger(page, [{ x: 330, y: vh * 0.7 }, { x: 80, y: vh * 0.7 - 8 }]);
+  assert.match(await page.textContent('#title'), /^Sample nothing done/);
+  assert.deepEqual(await stages(), []);
+  // a long list with nothing done: pulling past its end shows nothing
+  await page.tap('#pager button:nth-child(4)'); await page.waitForTimeout(700);
+  await toEnd(); await page.waitForTimeout(150);
+  f = await hand(page);
+  await f.down({ x, y: low }); await f.to({ x, y: low - 200 }, 10);
+  assert.deepEqual(await stages(), []);
+  assert.equal((await pill()).seen, 0);
+  await f.up();
+
+  // i. the button twin: always there when something is done, named for what it does
+  await page.tap('#pager button:nth-child(1)'); await page.waitForTimeout(700);
+  await toEnd(); await page.waitForTimeout(150);
+  assert.equal(await page.getAttribute('#done-toggle', 'aria-expanded'), 'false');
+  assert.ok(await inView(page, '#clear-done'), 'Sweep is on show even with the Done section closed');
+  assert.equal(await page.getAttribute('#clear-done', 'aria-label'), 'Sweep 6 done tasks');
+  const target = await page.locator('#clear-done').boundingBox();
+  assert.ok(target.height >= 44 && target.width >= 44, 'a full-size target');
+  await page.tap('#clear-done'); await page.waitForTimeout(500);
+  assert.deepEqual(await doneCounts(page), [0, 4, 0, 0]);
+  assert.match(await page.textContent('#toast-text'), /^Swept 6 done tasks$/);
+  assert.notEqual(await page.evaluate(() => document.activeElement.id), 'thought', 'sweeping does not pop the keyboard open');
+  await layoutChecks(page);
+};
+
+// 2b. A pull is told from a scroll by its pace. Flicks and fast scrolls that run past the end of a list never
+//     sweep it, never arm it and make no sound; a pull that settles still sweeps. Fingers move at real speeds here.
+const pullOrScroll = async page => {
+  await page.evaluate(() => { window.__push = []; document.addEventListener('quiet:push', e => window.__push.push(e.detail.stage)); });
+  const stages = () => page.evaluate(() => window.__push.splice(0));
+  const x = 195, vh = page.viewportSize().height, low = vh - 100;
+  const shortOfEnd = async px => { await page.evaluate(px => { const s = document.getElementById('scroller'); s.scrollTop = s.scrollHeight - s.clientHeight - px; }, px); await page.waitForTimeout(250); };
+  const up = (...legs) => legs.map(([at, by]) => [at, low - by]);
+  const untouched = async label => {
+    const seen = await stages();
+    assert.ok(!seen.includes('armed') && !seen.includes('sweep'), `${label}: neither armed nor swept (${seen.join(', ') || 'no pull at all'})`);
+    assert.deepEqual(await doneCounts(page), [6, 3, 0, 0], label);
+    assert.equal(await page.isVisible('#toast'), false, `${label}: no toast`);
+    assert.deepEqual((await cues(page)).filter(cue => /tick|sweep|trophy/.test(cue)), [], `${label}: no sound`);
+    assert.deepEqual(await page.evaluate(() => [document.getElementById('content').style.transform, document.getElementById('list').className, +getComputedStyle(document.getElementById('push')).opacity]), ['', 'pane', 0], `${label}: everything is back at rest`);
+  };
+  const swept = async (label, counts) => {
+    assert.deepEqual(await stages(), ['pull', 'armed', 'sweep'], label);
+    assert.deepEqual(await doneCounts(page), counts, label);
+    await page.tap('#toast-undo'); await page.waitForTimeout(500);
+    await page.evaluate(() => document.getElementById('toast').hidden = true);
+    await cues(page);
+  };
+  await cues(page);
+  // flicks from the end of the list: the way anyone checks whether there is more below
+  await shortOfEnd(0);
+  await stroke(page, x, up([0, 0], [90, 150]));  await untouched('a 150px flick at the end');
+  await stroke(page, x, up([0, 0], [60, 120]));  await untouched('a short, sharp flick at the end');
+  await stroke(page, x, up([0, 0], [130, 260])); await untouched('a long flick at the end');
+  await stroke(page, x, up([0, 0], [250, 200])); await untouched('a slower flick at the end');
+  // scroll flicks that reach the end on their way and overshoot it
+  await shortOfEnd(60);  await stroke(page, x, up([0, 0], [150, 300])); await untouched('a flick that reaches the end 60px in');
+  await shortOfEnd(150); await stroke(page, x, up([0, 0], [150, 300])); await untouched('a flick that reaches the end 150px in');
+  await shortOfEnd(60);  await stroke(page, x, up([0, 0], [250, 250])); await untouched('a slower one that reaches the end');
+  // a scroll that overshoots, slows to a stop and is held there: its momentum is no part of a pull
+  await shortOfEnd(60);  await stroke(page, x, up([0, 0], [250, 250], [550, 250]), { slowing: true }); await untouched('a scroll that runs past the end and stops');
+  await shortOfEnd(100); await stroke(page, x, up([0, 0], [220, 300], [520, 300])); await untouched('a fast scroll that stops dead past the end');
+  // the same flicks as a test rig sends them, 20 moves a second and lifted at once
+  for (const [before, travel, ms] of [[60, 250, 250], [0, 200, 220], [0, 120, 220], [150, 300, 290]]) {
+    await shortOfEnd(before);
+    await stroke(page, x, up([0, 0], [ms, travel]), { hz: 20 });
+    await untouched(`a coarse ${travel}px flick from ${before}px short of the end`);
+  }
+  // armed only as the finger lifts: "Release to sweep" was never really on show, so nothing is swept
+  const armAt = await page.evaluate(() => Math.max(72, Math.min(120, document.getElementById('scroller').clientHeight * 0.16)));
+  await shortOfEnd(0);
+  await stroke(page, x, up([0, 0], [(armAt + 10) * 5, armAt + 10]));                 // a slow, even pull that lifts 20ms past the stop
+  assert.equal((await stages()).at(-1), 'back', 'let go the instant it armed: it goes back');
+  assert.deepEqual(await doneCounts(page), [6, 3, 0, 0]);
+  assert.equal(await page.isVisible('#toast'), false);
+  await cues(page);
+  // pulls that settle do sweep: slowing to a stop and held a beat; brisk, stopped, held; and in one motion that slows as it goes
+  await stroke(page, x, up([0, 0], [350, 140], [500, 140]), { slowing: true }); await swept('a pull that slows to a stop and is held', [0, 3, 0, 0]);
+  await shortOfEnd(0);
+  await stroke(page, x, up([0, 0], [200, 160], [450, 160])); await swept('a brisk pull, stopped and held', [0, 3, 0, 0]);
+  await shortOfEnd(0);
+  await stroke(page, x, up([0, 0], [380, 180]), { slowing: true }); await swept('one motion that slows as it goes, lifted as it stops', [0, 3, 0, 0]);
+  // a slow scroll that arrives at the end and carries on into a pull, in one touch
+  await shortOfEnd(60);
+  await stroke(page, x, up([0, 0], [900, 260], [1050, 260])); await swept('a slow scroll that carries on into a pull', [0, 3, 0, 0]);
+  // a fast scroll that arrives, pauses, and then pulls on: the pull counts from where the finger slowed
+  await shortOfEnd(60);
+  await stroke(page, x, up([0, 0], [160, 200], [460, 200], [810, 330], [960, 330])); await swept('a fast arrival, a pause, then a pull', [0, 3, 0, 0]);
+  // a list too short to scroll: a flick anywhere on it, over a task too, is only a flick
+  await page.tap('#pager button:nth-child(2)'); await page.waitForTimeout(700);
+  await stages(); await cues(page);
+  const row = await center(page, '#open .row:nth-child(1) .text');
+  await stroke(page, row.x, [[0, row.y + 60], [80, row.y - 90]]); await untouched('short list: a flick over a task');
+  await stroke(page, x, [[0, vh * 0.7], [140, vh * 0.7 - 220]]); await untouched('short list: a long flick');
+  await stroke(page, x, [[0, vh * 0.7], [200, vh * 0.7 - 110]], { hz: 20 }); await untouched('short list: a coarse fidget');
+  await stroke(page, x, [[0, vh * 0.7], [350, vh * 0.7 - 140], [520, vh * 0.7 - 140]], { slowing: true }); await swept('short list: a pull that settles', [6, 0, 0, 0]);
+};
+
+// 2c. Letting go of an armed pull with the Done section open. The done rows leave in a wave while the list closes
+//     up as one piece; the screen is never bare; and the pill has stepped out before the toast comes in.
+const sweepLeaves = async page => {
+  const x = 195, vh = page.viewportSize().height, low = vh - 90;
+  const watch = () => page.evaluate(() => {
+    window.__frames = null;
+    document.addEventListener('quiet:push', function heard(e) {
+      if (e.detail.stage !== 'sweep') return;
+      document.removeEventListener('quiet:push', heard);
+      const frames = [], began = performance.now(), box = document.getElementById('scroller').getBoundingClientRect();
+      const tick = () => {
+        const onShow = node => { const at = node.getBoundingClientRect(); return at.bottom > box.top + 4 && at.top < box.bottom - 4 && at.left < box.right - 24 && +getComputedStyle(node).opacity > 0.12; };
+        const toast = document.getElementById('toast'), content = document.getElementById('content');
+        frames.push({ at: Math.round(performance.now() - began), top: content.getBoundingClientRect().top,
+          pill: +getComputedStyle(document.getElementById('push')).opacity, toast: toast.hidden ? 0 : +getComputedStyle(toast).opacity,
+          leaving: document.querySelectorAll('.swept-away .row').length, open: [...document.querySelectorAll('#open .row')].filter(onShow).length, rows: [...document.querySelectorAll('#open .row, .swept-away .row')].filter(onShow).length,
+          glides: content.getAnimations().length, rowMoves: [...document.querySelectorAll('#open .row')].filter(node => node.getAnimations().length).length, done: document.querySelectorAll('#done .row').length });
+        if (performance.now() - began < 700) requestAnimationFrame(tick); else window.__frames = frames;
+      };
+      tick();
+    });
+  });
+  await page.tap('#done-toggle'); await page.waitForTimeout(250);
+  await page.evaluate(() => { const s = document.getElementById('scroller'); s.scrollTop = s.scrollHeight; }); await page.waitForTimeout(200);
+  assert.equal(await page.locator('#open .row').evaluateAll((rows, box) => rows.filter(row => row.getBoundingClientRect().bottom > box.y + 8).length, await page.locator('#scroller').boundingBox()), 0, 'the done rows fill the screen: no open task is in view before the sweep');
+  await watch();
+  const f = await hand(page);
+  await f.down({ x, y: low }); await f.to({ x, y: low - 170 }, 14); await page.waitForTimeout(300);
+  await f.up(900);
+  const frames = await page.evaluate(() => window.__frames);
+  assert.ok(frames && frames.length > 20, 'the release was watched frame by frame');
+  const redrawn = frames.findIndex(frame => frame.done === 0);
+  assert.ok(redrawn >= 1 && frames[redrawn].at <= 120, `the pill answers first; the list is redrawn a couple of frames on (${frames[redrawn]?.at}ms)`);
+  const after = frames.slice(redrawn), busy = after.filter(frame => frame.at < 480);
+  assert.ok(after[0].leaving >= 3, `the done rows on show are still there, leaving (${after[0].leaving})`);
+  for (const frame of busy) assert.ok(frame.rows >= 1, `never a bare screen: ${JSON.stringify(frame)}`);
+  assert.ok(busy.some(frame => frame.open >= 1 && frame.leaving >= 1), 'the open tasks arrive while the done ones are still leaving');
+  assert.ok(after.every(frame => frame.rowMoves === 0), 'no task is moved on its own: the list closes up as one piece');
+  assert.ok(after[0].glides === 1, 'in one glide');
+  for (let i = 1; i < after.length; i++) assert.ok(after[i].top >= after[i - 1].top - 0.5, `and only ever downward (${after[i - 1].top} then ${after[i].top} at ${after[i].at}ms)`);
+  assert.ok(after.at(-1).top - after[0].top > 120, `a long way: ${Math.round(after.at(-1).top - after[0].top)}px`);
+  assert.equal(after.at(-1).leaving, 0, 'the leaving rows are gone at the end');
+  // the pill and the toast share a spot: never both on show at once
+  for (const frame of frames) assert.ok(frame.pill < 0.25 || frame.toast < 0.25, `the pill has stepped out before the toast comes in: ${JSON.stringify(frame)}`);
+  assert.ok(frames[0].pill > 0.5 && frames.at(-1).toast > 0.95);
+  assert.equal(await page.locator('.swept-away').count(), 0);
+  assert.deepEqual(await page.evaluate(() => [document.getElementById('content').style.transform, document.getElementById('content').getAnimations().length, document.getElementById('list').className]), ['', 0, 'pane']);
+  assert.deepEqual(await doneCounts(page), [0, 3, 0, 0]);
+  // the Sweep button does the same thing the same way
+  await page.tap('#toast-undo'); await page.waitForTimeout(500);
+  await page.evaluate(() => { const s = document.getElementById('scroller'); s.scrollTop = s.scrollHeight; }); await page.waitForTimeout(200);
+  await page.evaluate(() => {
+    const content = document.getElementById('content'), top = () => content.getBoundingClientRect().top;
+    document.addEventListener('click', () => { window.__button = { before: top() }; }, { capture: true, once: true });
+    document.addEventListener('quiet:sweep', () => Object.assign(window.__button, { begins: top(), leaving: document.querySelectorAll('.swept-away .row').length, glides: content.getAnimations().length, rowMoves: [...document.querySelectorAll('#open .row')].filter(node => node.getAnimations().length).length }), { once: true });
+  });
+  await page.tap('#clear-done');
+  await page.waitForTimeout(900);
+  const button = await page.evaluate(() => ({ ...window.__button, rests: document.getElementById('content').getBoundingClientRect().top }));
+  assert.deepEqual([button.leaving >= 3, button.glides, button.rowMoves], [true, 1, 0], `the button: the done rows leave the same way, and the list closes up as one piece (${JSON.stringify(button)})`);
+  assert.ok(Math.abs(button.begins - button.before) <= 1 && button.rests - button.before > 60, `starting from where it was and gliding to its new end (${JSON.stringify(button)})`);
+  assert.equal(await page.locator('.swept-away').count(), 0);
+  assert.deepEqual(await doneCounts(page), [0, 3, 0, 0]);
+  await layoutChecks(page);
+};
+
+// 2d. The third of a second in which a list is still arriving: a tap goes through to it, a swipe on one of its
+//     tasks is not a page turn, a nudge is not a flick; and words waiting in the field travel with the lists.
+const pagingSettle = async page => {
+  const y = 150, title = () => page.textContent('#title');
+  const flickOn = async () => { const f = await hand(page); await f.down({ x: 330, y }); await f.to({ x: 150, y }, 4); await f.up(0); };
+  const first = () => page.tap('#pager button:nth-child(1)').then(() => page.waitForTimeout(800));
+  const onItsWay = async () => assert.equal(await page.locator('.pane.ghost').count(), 1, 'the list is still arriving');
+  // a tap on + while the list is still gliding in: it lands, and the field is ready
+  await flickOn(); await page.waitForTimeout(110); await onItsWay();
+  await page.touchscreen.tap(355, 30); await page.waitForTimeout(60);
+  assert.deepEqual([await title(), await page.evaluate(() => document.activeElement.id), await page.locator('.pane.ghost').count()], ['Sample short', 'thought', 0], 'the tap on + went through to the list that was arriving');
+  await page.evaluate(() => document.activeElement.blur()); await page.waitForTimeout(500);
+  // a tap on Back
+  await first();
+  await flickOn(); await page.waitForTimeout(110); await onItsWay();
+  await page.touchscreen.tap(30, 30); await page.waitForTimeout(700);
+  assert.equal(await page.getAttribute('#app', 'data-view'), 'home', 'the tap on Back went through');
+  await page.tap('#lists .tile-row:nth-child(1) .tile-open'); await page.waitForTimeout(700);
+  // a tap on a task's circle, aimed where it is seen
+  await flickOn(); await page.waitForTimeout(140); await onItsWay();
+  const circle = await page.evaluate(() => { const g = document.querySelector('.pane.ghost .row .check').getBoundingClientRect(); return { x: g.left + g.width / 2, y: g.top + g.height / 2 }; });
+  await page.touchscreen.tap(circle.x, circle.y); await page.waitForTimeout(900);
+  assert.deepEqual([await title(), await doneCounts(page)], ['Sample short', [6, 4, 0, 0]], 'the tap on a task of the arriving list completed that task');
+  await page.tap('#toast-undo').catch(() => {}); await page.waitForTimeout(400);
+  // a swipe on one of the arriving list's tasks is not a page turn (it used to send the app back a list)
+  await first();
+  await flickOn(); await page.waitForTimeout(110); await onItsWay();
+  const row = await page.evaluate(() => { const g = document.querySelector('.pane.ghost .row').getBoundingClientRect(); return { x: 120, y: g.top + g.height / 2 }; });
+  let f = await hand(page);
+  await f.down(row); await f.to({ x: 300, y: row.y }, 6); await f.up(0);
+  await page.waitForTimeout(1000);
+  assert.equal(await title(), 'Sample short', 'still on the list that was arriving');
+  // off a task, a slow nudge during the slide is not a flick: nothing more is turned
+  await first();
+  await flickOn(); await page.waitForTimeout(40);
+  const cdp = await page.context().newCDPSession(page);
+  await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x: 300, y }] });
+  for (let i = 1; i <= 5; i++) { await cdp.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [{ x: 300 - i * 9, y }] }); await page.waitForTimeout(40); }
+  await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] }); await cdp.detach();
+  await page.waitForTimeout(1000);
+  assert.equal(await title(), 'Sample short', 'a 45px nudge while the list arrives turns no further page');
+  // ...while a real flick there still counts
+  await first();
+  await flickOn(); await flickOn();
+  await page.waitForTimeout(1200);
+  assert.match(await title(), /^Sample nothing done/);
+  assert.equal(await page.locator('.pane.ghost').count(), 0);
+  // words typed but not yet added stay in the field from list to list: the list travelling in shows them too, with Add and the date read from them
+  await first();
+  await page.fill('#thought', 'Sample call back friday 3pm'); await page.evaluate(() => document.activeElement.blur()); await page.waitForTimeout(400);
+  assert.equal(await page.isVisible('#thought-when'), true);
+  f = await hand(page);
+  await f.down({ x: 330, y: 110 }); await f.to({ x: 40, y: 110 }, 14); await page.waitForTimeout(250);
+  const part = pane => page.evaluate(sel => {
+    const root = document.querySelector(sel), frame = root.getBoundingClientRect(), scale = frame.width / root.offsetWidth;
+    const at = name => { const node = root.querySelector(name); if (!node || node.hidden) return null; const r = node.getBoundingClientRect(), look = getComputedStyle(node); return { left: Math.round((r.left - frame.left) / scale), top: Math.round((r.top - frame.top) / scale), width: Math.round(r.width / scale), seen: look.visibility === 'visible' && +look.opacity > 0.9 }; };
+    return { words: root.querySelector('.capture input').value, add: at('.add-btn'), chip: at('.when-chip'), date: root.querySelector('.when-chip:not([hidden]) .when-text')?.textContent ?? null, row: at('.row') };
+  }, pane);
+  const travelling = await part('.pane.ghost');
+  await f.up();
+  assert.equal(await title(), 'Sample short');
+  const landed = await part('#list');
+  assert.deepEqual([travelling.words, travelling.add.seen, travelling.date], ['Sample call back friday 3pm', true, landed.date], 'the travelling list carries the unsent words, the Add button and the date chip');
+  assert.ok(landed.date, 'the date chip is still there after landing');
+  for (const name of ['add', 'chip', 'row']) for (const side of ['left', 'top', 'width']) assert.ok(Math.abs(travelling[name][side] - landed[name][side]) <= 1, `${name} ${side}: ${travelling[name][side]} travelling, ${landed[name][side]} landed`);
+};
+
+// 3. Swiping a list on the Lists screen: two stops to the left (sweep, then delete), one to the right (add).
+const listSwipeStops = async page => {
+  await page.tap('#back'); await page.waitForTimeout(600);
+  await page.evaluate(() => { window.__buzz = []; navigator.vibrate = pattern => { window.__buzz.push(pattern); return true; }; });
+  const buzzes = () => page.evaluate(() => window.__buzz.splice(0));
+  const state = n => page.evaluate(n => {
+    const row = document.querySelector(`#lists .tile-row:nth-child(${n})`), card = row.querySelector('.tile');
+    const shown = [...row.querySelectorAll('.act')].filter(a => +getComputedStyle(a).opacity > 0.5);
+    return { swipe: row.dataset.swipe ?? '', zone: row.dataset.zone ?? '', armed: row.hasAttribute('data-armed'), x: Math.round(card.getBoundingClientRect().left - row.getBoundingClientRect().left),
+      mark: shown.map(a => a.className.replace('act for-', '')).join(','), words: shown.filter(a => +getComputedStyle(a.querySelector('b')).opacity > 0.5).map(a => a.textContent).join(','), paint: getComputedStyle(row).backgroundColor };
+  }, n);
+  const tile = async n => center(page, `#lists .tile-row:nth-child(${n}) .tile-open`);
+  const width = (await page.locator('#lists .tile-row:nth-child(1)').boundingBox()).width, near = Math.min(96, width * 0.3), far = Math.min(240, width * 0.62);
+  let t = await tile(1);
+  await cues(page);
+  // on the way: the card is under the finger, the strip is quiet, the mark says where this is heading
+  let f = await hand(page);
+  await f.down(t); await f.to({ x: t.x - 60, y: t.y }, 8); await page.waitForTimeout(250);
+  let s = await state(1);
+  assert.equal(s.x, -60, 'under the finger, 1:1');
+  assert.deepEqual([s.swipe, s.zone, s.armed, s.words], ['delete', '', false, '']);
+  const quiet = s.paint;
+  assert.deepEqual(await buzzes(), []);
+  // the first stop catches the card: gold, the sweep mark and what it will do; one tick
+  await f.to({ x: t.x - near - 14, y: t.y }, 8); await page.waitForTimeout(450);
+  s = await state(1);
+  assert.deepEqual([s.zone, s.armed, s.mark, s.words], ['sweep', false, 'sweep', 'Sweep 6 done']);
+  assert.ok(s.x <= -(near + 26), `the card is drawn on to the stop, ahead of the finger (${s.x})`);
+  assert.notEqual(s.paint, quiet, 'the strip takes the stop\'s colour');
+  assert.deepEqual(await buzzes(), [5]);
+  assert.deepEqual((await cues(page)).filter(c => c.startsWith('tick')), ['tick']);
+  const held = s.x;
+  await f.to({ x: t.x - near - 74, y: t.y }, 8); await page.waitForTimeout(450);
+  s = await state(1);
+  assert.equal(s.zone, 'sweep');
+  assert.ok(held - s.x > 8 && held - s.x < 30, `and holds there, giving only a little (${held - s.x}px for 60px of finger)`);
+  assert.deepEqual(await buzzes(), []);
+  // carried on: the far stop, red, the bin and its words; another tick
+  await f.to({ x: t.x - far - 20, y: t.y }, 10); await page.waitForTimeout(450);
+  s = await state(1);
+  assert.deepEqual([s.zone, s.armed, s.mark, s.words], ['', true, 'delete', 'Delete list']);
+  assert.ok(s.x <= -(far + 26), `the card jumps on to the far stop (${s.x})`);
+  assert.deepEqual(await buzzes(), [6]);
+  // and back to the first stop
+  await f.to({ x: t.x - far + 40, y: t.y }, 8); await page.waitForTimeout(450);
+  s = await state(1);
+  assert.deepEqual([s.zone, s.armed, s.words], ['sweep', false, 'Sweep 6 done']);
+  assert.deepEqual(await buzzes(), [5]);
+  // let go there: swept, no questions. The row is kept as it was let go: its card closes over the same gold strip
+  // and words, frame after frame (the screen is redrawn underneath, and none of that may show), then all is as it began
+  const gold = s.paint;
+  await page.evaluate(() => {
+    const row = document.querySelector('#lists .tile-row:nth-child(1)');
+    row.dataset.kept = '';
+    document.addEventListener('quiet:sweep', () => {
+      const frames = window.__frames = [], began = performance.now();
+      const tick = () => {
+        const now = document.querySelector('#lists .tile-row:nth-child(1)'), card = now.querySelector('.tile'), words = now.querySelector('.for-sweep');
+        frames.push({ x: card.getBoundingClientRect().left - now.getBoundingClientRect().left, kept: 'kept' in now.dataset, paint: getComputedStyle(now).backgroundColor, words: words.textContent, seen: +getComputedStyle(words).opacity, count: now.querySelector('.tile-count').textContent });
+        if (performance.now() - began < 420) requestAnimationFrame(tick);
+      };
+      tick();
+    }, { once: true });
+  });
+  await f.up(0);
+  await page.waitForTimeout(60);
+  s = await state(1);
+  assert.ok(s.x < -40, `the card is still closing from where it was let go (${s.x})`);
+  assert.deepEqual([s.zone, s.words, s.paint], ['sweep', 'Sweep 6 done', gold]);
+  await page.waitForTimeout(700);
+  const closing = (await page.evaluate(() => window.__frames)).filter(frame => frame.x < -3);
+  assert.ok(closing.length >= 6, `the close was watched (${closing.length} frames with the strip on show)`);
+  for (const frame of closing) assert.deepEqual([frame.kept, frame.paint, frame.words, frame.seen > 0.9], [true, gold, 'Sweep 6 done', true], `while the strip shows it is the same gold strip with the same words: ${JSON.stringify(frame)}`);
+  for (let i = 1; i < closing.length; i++) assert.ok(closing[i].x >= closing[i - 1].x - 0.5, 'the card only closes');
+  assert.ok(closing.every(frame => !/done/.test(frame.count)), `the card already shows the new count as it closes (${closing[0].count})`);
+  assert.deepEqual(await state(1), { swipe: '', zone: '', armed: false, x: 0, mark: '', words: '', paint: 'rgba(0, 0, 0, 0)' });
+  assert.equal(await page.isVisible('#confirm-dialog'), false);
+  assert.deepEqual(await doneCounts(page), [0, 3, 0, 0]);
+  assert.match(await page.textContent('#toast-text'), /^Swept 6 done tasks$/);
+  await page.tap('#toast-undo'); await page.waitForTimeout(500);
+  // a second finger landing while the card is held at a stop calls the swipe off: lifting then does nothing
+  t = await tile(1);
+  f = await hand(page);
+  await f.down(t); await f.to({ x: t.x - near - 30, y: t.y }, 8); await page.waitForTimeout(300);
+  assert.equal((await state(1)).zone, 'sweep');
+  await f.second({ x: t.x - 40, y: t.y + 260 });
+  assert.equal((await state(1)).zone, '', 'the stop lets go the moment the second finger lands');
+  await f.lift();
+  assert.deepEqual(await state(1), { swipe: '', zone: '', armed: false, x: 0, mark: '', words: '', paint: 'rgba(0, 0, 0, 0)' });
+  assert.deepEqual(await doneCounts(page), [6, 3, 0, 0], 'nothing was swept');
+  assert.equal(await page.isVisible('#toast'), false);
+  assert.equal(await page.isVisible('#confirm-dialog'), false);
+  // the touch is taken away at a stop: nothing happens, nothing is left behind
+  t = await tile(1);
+  f = await hand(page);
+  await f.down(t); await f.to({ x: t.x - near - 30, y: t.y }, 8);
+  assert.equal((await state(1)).zone, 'sweep');
+  await f.cancel();
+  assert.deepEqual(await state(1), { swipe: '', zone: '', armed: false, x: 0, mark: '', words: '', paint: 'rgba(0, 0, 0, 0)' });
+  assert.deepEqual(await doneCounts(page), [6, 3, 0, 0]);
+  // nothing done on a list: its only stop to the left is delete, which still asks
+  t = await tile(3);
+  f = await hand(page);
+  await f.down(t); await f.to({ x: t.x - 50, y: t.y }, 6); await page.waitForTimeout(250);
+  assert.equal((await state(3)).mark, 'delete');
+  await f.to({ x: t.x - near - 20, y: t.y }, 6); await page.waitForTimeout(400);
+  s = await state(3);
+  assert.deepEqual([s.armed, s.words], [true, 'Delete list']);
+  await f.up();
+  assert.equal(await page.isVisible('#confirm-dialog'), true);
+  await page.tap('#confirm-no'); await page.waitForTimeout(300);
+  // to the right: one stop, add a task
+  f = await hand(page);
+  await f.down(t); await f.to({ x: t.x + near + 20, y: t.y }, 8); await page.waitForTimeout(400);
+  s = await state(3);
+  assert.deepEqual([s.swipe, s.armed, s.mark, s.words], ['complete', true, 'add', 'Add a task']);
+  assert.ok(s.x >= near + 26);
+  await f.up();
+  assert.equal(await page.isVisible('#quick-dialog'), true);
+  await page.tap('#quick-done'); await page.waitForTimeout(300);
+  await layoutChecks(page);
+};
+// 4. Everything sweeping draws keeps its contrast: the pill (idle and armed), the Sweep button, and the three swipe stops.
+const sweepContrast = async page => {
+  const low = page.viewportSize().height - 90, x = 195, worst = [];
+  const note = (where, list) => { assert.ok(list.length, `${where}: something was measured`); for (const t of list) worst.push({ where: `${where} ${t.name}`, ratio: t.worst }); };
+  await page.evaluate(() => { document.getElementById('push').style.pointerEvents = 'auto'; });      // (so the measuring can tell nothing is drawn over it)
+  for (const theme of ['jewel', 'noir', 'neon', 'aurora', 'sunset', 'light']) {
+    for (const [surface, glass] of [['solid', 0], ['glass', 100]]) {
+      await setSurface(page, surface, glass, theme);
+      const tag = `${theme}/${surface}`;
+      await page.evaluate(() => { const s = document.getElementById('scroller'); s.scrollTop = s.scrollHeight; }); await page.waitForTimeout(200);
+      note(tag, await renderedContrast(page, '#clear-done'));
+      let f = await hand(page);
+      await f.down({ x, y: low }); await f.to({ x, y: low - 62 }, 8); await page.waitForTimeout(350);
+      note(tag + ' idle pill', await renderedContrast(page, '#push-pull, .push-icon'));
+      await f.to({ x, y: low - 190 }, 8); await page.waitForTimeout(450);
+      note(tag + ' armed pill', await renderedContrast(page, '#push-go, .push-icon'));
+      await f.cancel();
+      await page.tap('#back'); await page.waitForTimeout(600);
+      await settled(page);
+      const t = await center(page, '#lists .tile-row:nth-child(1) .tile-open');
+      f = await hand(page);
+      await f.down(t); await f.to({ x: t.x - 125, y: t.y }, 8); await page.waitForTimeout(450);
+      note(tag + ' sweep stop', await renderedContrast(page, '#lists .tile-row:nth-child(1) .for-sweep'));
+      await f.to({ x: t.x - 270, y: t.y }, 8); await page.waitForTimeout(450);
+      note(tag + ' delete stop', await renderedContrast(page, '#lists .tile-row:nth-child(1) .for-delete'));
+      await f.to({ x: t.x + 130, y: t.y }, 10); await page.waitForTimeout(450);
+      note(tag + ' add stop', await renderedContrast(page, '#lists .tile-row:nth-child(1) .for-add'));
+      await f.cancel();
+      await page.tap('#lists .tile-row:nth-child(1) .tile-open'); await page.waitForTimeout(600);
+    }
+  }
+  worst.sort((a, b) => a.ratio - b.ratio);
+  console.log(`   sweep surfaces, lowest contrast: ${worst[0].where} ${worst[0].ratio.toFixed(2)} (${worst.length} measured)`);
+  assert.deepEqual(worst.filter(w => w.ratio < 4.5).map(w => `${w.where} ${w.ratio.toFixed(2)}`), [], 'text and marks are at least 4.5:1 against the pixels really behind them');
+  assert.deepEqual(await doneCounts(page), [6, 3, 0, 0], 'measuring swept nothing');
+};
+// The keyboard twins on the Lists screen, and typing a new name there is only typing.
+const listKeys = async page => {
+  await page.focus('#lists .tile-row:nth-child(1) .tile-open');
+  await page.keyboard.press('s'); await page.waitForTimeout(300);
+  assert.deepEqual(await doneCounts(page), [0, 3, 0, 0], 'S sweeps the focused list');
+  assert.match(await page.textContent('#toast-text'), /^Swept 6 done tasks$/);
+  await page.click('#toast-undo'); await page.waitForTimeout(300);
+  await page.dblclick('#lists .tile-row:nth-child(2) .tile-name'); await page.waitForTimeout(200);
+  assert.equal(await page.locator('#lists .rename-field').count(), 1);
+  await page.keyboard.press('End'); await page.keyboard.press('Backspace'); await page.keyboard.type('s+'); await page.waitForTimeout(200);
+  assert.equal(await page.isVisible('#confirm-dialog') || await page.isVisible('#quick-dialog'), false, 'Backspace, S and + in the name field are only keys');
+  assert.deepEqual(await doneCounts(page), [6, 3, 0, 0]);
+  await page.keyboard.press('Enter'); await page.waitForTimeout(300);
+  assert.equal(await page.textContent('#lists .tile-row:nth-child(2) .tile-name'), 'Sample shors+');
+};
+
 (async () => {
   const { startServer } = await import('../server/node.js');
   const pair = await crypto.subtle.generateKey({ name: 'ECDSA', namedCurve: 'P-256' }, true, ['sign']);
@@ -2700,6 +3495,18 @@ const remindersFlow = async page => {
   await run('Reminders: signed-out note, turn on, test, due reminder sent, sign-out forgets the device', devices['Pixel 7'], remindersFlow);
   await run('Existing data: 21 lists, 205 tasks, old shape (phone)', { ...devices['iPhone 13'], fixture: existingData() }, existingDataFlow);
   await run('Existing data: 21 lists, 205 tasks, old shape (desktop)', { ...desktop, fixture: existingData() }, existingDataFlow);
+  await run('Paging: the incoming header is the real header, and the hand-over moves nothing', { ...devices['iPhone 13'], fixture: gestureData() }, pagingHeader);
+  await run('Paging keeps up: flicks in a row all count; after a nudge the next touch is free', { ...devices['iPhone 13'], fixture: gestureData() }, pagingKeepsUp);
+  await run('Pull up past the end of a list: sweep its done tasks (iPhone 13 size)', { ...devices['iPhone 13'], fixture: gestureData() }, pullUpSweep(false));
+  await run('Pull up to sweep (Pixel 7 size)', { ...devices['Pixel 7'], fixture: gestureData() }, pullUpSweep(false));
+  await run('Pull up to sweep with Reduce Motion', { ...devices['iPhone 13'], reducedMotion: 'reduce', fixture: gestureData() }, pullUpSweep(true));
+  await run('Pull or scroll: flicks and fast scrolls past the end never sweep or arm; a pull that settles does', { ...devices['iPhone 13'], fixture: gestureData() }, pullOrScroll);
+  await run('Pull or scroll (Pixel 7 size)', { ...devices['Pixel 7'], fixture: gestureData() }, pullOrScroll);
+  await run('Sweep with Done open: rows leave in a wave, the list closes as one piece, pill then toast', { ...devices['iPhone 13'], fixture: gestureData() }, sweepLeaves);
+  await run('Paging, while a list is arriving: taps go through, task swipes and nudges turn no page, unsent words travel', { ...devices['iPhone 13'], fixture: gestureData() }, pagingSettle);
+  await run('List swipe stops: sweep, then delete; add to the right', { ...devices['Pixel 7'], fixture: gestureData() }, listSwipeStops);
+  await run('Sweep surfaces keep contrast: pill, button and swipe stops, six themes, solid and glass', { ...devices['iPhone 13'], fixture: gestureData() }, sweepContrast);
+  await run('Lists screen keys: S sweeps, and typing a name is only typing (desktop)', { ...desktop, fixture: gestureData() }, listKeys);
   if (!process.env.ONLY || /account|sync/i.test(process.env.ONLY)) await accountFlows();
   running.server.close(); previewServer.close();
   for (const r of results) console.log(r.join('  '));

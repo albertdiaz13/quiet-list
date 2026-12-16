@@ -44,7 +44,7 @@ const resumed = sync.resume();
 if (resumed) { account = { username: resumed }; state = sync.current(); }
 let prefs = {};
 try { prefs = JSON.parse(storage.getItem(UI_KEY)) || {}; } catch { prefs = {}; }
-// Per-device preferences: sound is on unless switched off; dark is the default look.
+// Per-device preferences: sound is on unless Quiet mode switched it off (stored as `sound: false`); dark is the default look.
 const sound = createSound({ enabled: prefs.sound !== false });
 const phoneIsLight = matchMedia('(prefers-color-scheme: light)');
 const THEMES = [['jewel', 'Jewel'], ['noir', 'Velvet Noir'], ['neon', 'Neon Arcade'], ['aurora', 'Aurora'], ['sunset', 'Sunset Lacquer'], ['light', 'Light'], ['auto', 'Match phone']];
@@ -96,6 +96,8 @@ const openEl = $('open'), doneEl = $('done'), listsEl = $('lists'), thought = $(
 /* ---------- small helpers ---------- */
 const current = () => state.lists.find(l => l.id === activeId) || state.lists[0];
 const wait = ms => new Promise(resolve => setTimeout(resolve, ms));
+// Runs once what has just been changed is on the screen: for work that would otherwise hold back the frame that answers a touch.
+const afterPaint = run => requestAnimationFrame(() => requestAnimationFrame(run));
 const plural = (n, word) => `${n} ${word}${n === 1 ? '' : 's'}`;
 
 function el(tag, className, text) {
@@ -445,6 +447,9 @@ function commitDraft({ keepFocus = true } = {}) {
   render({ focus: keepFocus && text.trim() ? 't:' + enteringId : null });
 }
 
+// How much of a list is done, 0 to 100: the bar on its header.
+const progressOf = list => (list.tasks.length ? Math.round(100 * list.tasks.filter(t => t.done).length / list.tasks.length) : 0);
+let paintedListId = null;        // the list the header is showing
 function renderList() {
   const list = current();
   const openTasks = list.tasks.filter(t => !t.done);
@@ -452,11 +457,16 @@ function renderList() {
   if (editingId && !openTasks.some(t => t.id === editingId)) editingId = null;
   if (expandedId && !openTasks.some(t => t.id === expandedId)) expandedId = null;
 
-  if (renaming?.where !== 'title') $('title').textContent = list.name;
-  $('title').dataset.icon = list.icon ?? '';
-  $('title').classList.toggle('has-icon', !!list.icon);
+  const title = $('title'), bar = $('list-bar');
+  const swapped = paintedListId !== list.id;        // another list: it appears as it is, nothing animates across from the last one
+  paintedListId = list.id;
+  listPane.classList.toggle('swap', swapped);
+  if (renaming?.where !== 'title') title.textContent = list.name;
+  title.classList.toggle('pop', !swapped && !!list.icon && title.dataset.icon !== list.icon);   // the icon pops only when it was just chosen
+  title.dataset.icon = list.icon ?? '';
+  title.classList.toggle('has-icon', !!list.icon);
   fillMeta($('count'), list, countText(list));
-  $('list-bar').style.setProperty('--p', String(list.tasks.length ? Math.round(100 * (list.tasks.length - openTasks.length) / list.tasks.length) : 0));
+  bar.style.setProperty('--p', String(progressOf(list)));
   $('focus-open').toggleAttribute('data-on', !!focusSession());
   $('focus-open').setAttribute('aria-label', focusSession() ? 'Back to your three tasks' : 'Focus on three tasks');
   document.title = `${list.name} · Quiet List`;
@@ -482,7 +492,7 @@ function renderList() {
   $('done-toggle').textContent = `${doneTasks.length} done`;
   $('done-toggle').setAttribute('aria-expanded', String(doneOpen));
   doneEl.hidden = !doneOpen;
-  $('clear-done').hidden = !doneOpen;
+  $('clear-done').setAttribute('aria-label', `Sweep ${plural(doneTasks.length, 'done task')}`);
 
   const pager = $('pager');
   pager.replaceChildren();
@@ -495,6 +505,7 @@ function renderList() {
     }
   }
   for (const area of content.querySelectorAll('.edit-text')) autosize(area);
+  if (swapped) { void listPane.offsetWidth; listPane.classList.remove('swap'); }       // the new colours and the bar are in place before transitions are allowed again
 }
 
 // The mark beside a list's name: a ring that fills as its tasks get done, around its icon (or a small stone).
@@ -555,12 +566,13 @@ function renderHome() {
     tint(li, list?.color);
     li.style.setProperty('--i', String(state.lists.indexOf(list)));
     if (list.id === activeId) li.setAttribute('aria-current', 'true');
-    const left = el('span', 'reveal left'); left.append(icon('i-plus'));
+    const doneCount = list.tasks.filter(t => t.done).length;
+    const act = (kind, iconName, words) => { const a = el('span', 'act for-' + kind); a.append(icon(iconName), el('b', '', words)); return a; };
+    const left = el('span', 'reveal left'); left.append(act('add', 'i-plus', 'Add a task'));
     const right = el('span', 'reveal right');
-    const binIcon = icon('i-trash'); binIcon.classList.add('for-delete');
-    const sweepIcon = icon('i-sweep'); sweepIcon.classList.add('for-sweep');
-    right.append(sweepIcon, binIcon);
-    if (list.tasks.some(t => t.done)) li.setAttribute('data-can-sweep', '');
+    right.append(act('sweep', 'i-sweep', `Sweep ${doneCount} done`), act('delete', 'i-trash', 'Delete list'));
+    for (const side of [left, right]) side.setAttribute('aria-hidden', 'true');
+    if (doneCount) li.setAttribute('data-can-sweep', '');
     const tile = el('div', 'tile');
     const open = el('button', 'tile-open'); open.type = 'button'; open.dataset.fk = 'l:' + list.id;
     const meta = el('span', 'tile-count'); fillMeta(meta, list, summary(list));
@@ -950,8 +962,12 @@ function finishEdit({ save = true, refocus = true } = {}) {
 
 /* ---------- touch: swipe, hold-to-drag, drag by grip ---------- */
 function suppressClick(node) {
-  const stop = event => { event.stopPropagation(); event.preventDefault(); };
-  node.addEventListener('click', stop, { capture: true, once: true });
+  const stop = event => {
+    if (!event.isTrusted) return;                 // a click the app makes itself (a tap handed on to a list that has just landed) is not the stray one
+    event.stopPropagation(); event.preventDefault();
+    node.removeEventListener('click', stop, { capture: true });
+  };
+  node.addEventListener('click', stop, { capture: true });
   setTimeout(() => node.removeEventListener('click', stop, { capture: true }), 350);
 }
 
@@ -1060,10 +1076,17 @@ function watchItems(container, { scrollBox, itemSelector, onDrop, swipe, onSteps
     const card = li.querySelector(cardSelector);
     const x0 = event.clientX, y0 = event.clientY;
     let mode = null, dx = 0, armed = false, lastY = y0;
+    // A swipe has stops: `near` is the first (steps aside, it is the only one for a task), `far` the one beyond a
+    // list's sweep stop. Where the item stays put (lists), the stops are magnetic: the card follows the finger
+    // 1:1 until a stop catches it, holds there giving only a little, and takes a small move back to let go.
+    const magnetic = !fling;
+    let near = 96, far = 240, span = 0, stop = 0, snapTimer = 0;
+    const place = reach => (stop === 0 ? reach : stop === 1 ? near + 26 + (reach - near) * 0.28 : Math.max(far + 26, span * 0.72) + (reach - far) * 0.2);
 
     const detach = () => {
       clearTimeout(hold);
       removeEventListener('pointermove', move); removeEventListener('pointerup', up); removeEventListener('pointercancel', cancel);
+      removeEventListener('pointerdown', second, true);
     };
     // Press and hold with a finger or pen lifts the row for reordering (holding a list's name renames it instead).
     const hold = event.pointerType !== 'mouse' && !isDone && !(holdSkip && event.target.closest(holdSkip)) ? setTimeout(() => {
@@ -1083,18 +1106,26 @@ function watchItems(container, { scrollBox, itemSelector, onDrop, swipe, onSteps
           if (edges && event.pointerType === 'touch' && !wide.matches && inEdgeStrip(x0)) { detach(); return; }   // the list switcher takes it
           mode = 'swipe'; gesture = 'swipe';
           card.classList.remove('spring');
+          span = li.offsetWidth; near = Math.min(96, span * 0.3); far = Math.min(240, span * 0.62);
           try { card.setPointerCapture(event.pointerId); } catch { /* pointer already gone */ }
         } else { detach(); return; }
       }
       ev.preventDefault();
       li.dataset.swipe = dx > 0 ? 'complete' : 'delete';
-      card.style.transform = `translateX(${dx}px)`;
+      const reach = Math.abs(dx), slack = magnetic ? 10 : 0;
       const tiered = !!sweep && dx < 0 && li.hasAttribute('data-can-sweep');
-      const now = Math.abs(dx) > (tiered ? Math.min(240, li.offsetWidth * 0.62) : Math.min(96, li.offsetWidth * 0.3));
-      if (tiered || li.dataset.zone === 'sweep') {
-        const inSweep = tiered && dx <= -Math.min(96, li.offsetWidth * 0.3) && !now;
-        if (inSweep !== (li.dataset.zone === 'sweep')) { if (inSweep) { li.dataset.zone = 'sweep'; buzz(5); sound.play('tick'); } else delete li.dataset.zone; }
+      const level = tiered && reach > far - (stop === 2 ? slack : 0) ? 2 : reach > near - (stop >= 1 ? slack : 0) ? 1 : 0;
+      if (level !== stop) {
+        stop = level;
+        if (magnetic) {                    // the card is drawn to the stop (or back under the finger) rather than jumping there
+          card.classList.add('snap');
+          clearTimeout(snapTimer);
+          snapTimer = setTimeout(() => { if (!stop) card.classList.remove('snap'); }, 280);
+        }
       }
+      card.style.transform = `translateX(${Math.sign(dx) * (magnetic ? place(reach) : reach)}px)`;
+      const inSweep = tiered && level === 1, now = tiered ? level === 2 : level === 1;
+      if (inSweep !== (li.dataset.zone === 'sweep')) { if (inSweep) { li.dataset.zone = 'sweep'; buzz(5); sound.play('tick'); } else delete li.dataset.zone; }
       if (now !== armed) { armed = now; li.toggleAttribute('data-armed', armed); if (armed) { buzz(6); sound.play('tick'); } }
       if (canStep) {
         const inZone = dx <= -STEPS_AT && !armed;
@@ -1102,6 +1133,8 @@ function watchItems(container, { scrollBox, itemSelector, onDrop, swipe, onSteps
       }
     };
     const settle = () => {
+      clearTimeout(snapTimer);
+      card.classList.remove('snap');
       card.classList.add('spring');
       card.style.transform = '';
       li.removeAttribute('data-armed');
@@ -1117,8 +1150,9 @@ function watchItems(container, { scrollBox, itemSelector, onDrop, swipe, onSteps
       if (!armed) {
         const openSteps = canStep && dx <= -STEPS_AT && ev.type === 'pointerup';
         const sweepNow = li.dataset.zone === 'sweep' && ev.type === 'pointerup';
+        clearTimeout(snapTimer);
+        if (sweepNow && sweep(li)) return;          // swept: the screen was redrawn, and the list's new card closes from where this one was let go
         if (openSteps) { delete li.dataset.swipe; onSteps(li, dx); } else settle();
-        if (sweepNow) sweep(li);
         return;
       }
       const action = dx > 0 ? 'complete' : 'delete';
@@ -1130,9 +1164,12 @@ function watchItems(container, { scrollBox, itemSelector, onDrop, swipe, onSteps
       detach();
       if (mode === 'swipe') { gesture = null; settle(); }
     };
+    // A second finger landing calls a swipe off, wherever it is held: lifting then does nothing.
+    const second = ev => { if (ev.pointerId !== event.pointerId && mode === 'swipe') cancel(event); };
     addEventListener('pointermove', move, { passive: false });
     addEventListener('pointerup', up);
     addEventListener('pointercancel', cancel);
+    addEventListener('pointerdown', second, true);
   });
 }
 
@@ -1154,12 +1191,32 @@ watchItems(listsEl, {
   cardSelector: '.tile',
   fling: false,
   holdSkip: '.tile-name',
-  sweep: li => sweepDone(li.dataset.id, { tile: true }),
+  sweep: li => sweepDone(li.dataset.id, { tile: li }),
   onDrop: (listId, beforeId) => { act({ type: 'move_list', listId, beforeId }); render(); },
   // Right: add to this list without opening it. Left: delete the whole list, after asking.
   swipe: (li, action) => { if (action === 'delete') askDeleteList(li.dataset.id); else openQuickAdd(li.dataset.id); },
 });
 
+// Sweeping from the Lists screen redraws it, but the row that was swiped is kept just as it was let go: its card
+// takes the new count and ring, and closes over the gold it was showing. So the redraw is never seen: no strip
+// blinking out, no "Sweep 0 done". (From the keyboard there is no swipe to close: the card only catches the light.)
+function closeSwept(listId, swiped) {
+  const fresh = listsEl.querySelector(`.tile-row[data-id="${CSS.escape(listId)}"]`);
+  let card = fresh?.querySelector('.tile');
+  if (!card) return;
+  if (swiped instanceof Element && !calm.matches) {
+    const held = swiped.querySelector('.tile');
+    if (held !== card) { held.replaceChildren(...card.childNodes); fresh.replaceWith(swiped); }
+    card = held;
+    void card.offsetWidth;                                           // back on the page exactly as it was, before anything is asked to move
+    card.classList.remove('snap');
+    card.classList.add('spring');
+    card.style.transform = '';
+    setTimeout(() => { card.classList.remove('spring'); delete swiped.dataset.swipe; delete swiped.dataset.zone; swiped.removeAttribute('data-can-sweep'); }, 460);
+  }
+  card.classList.add('swept');
+  setTimeout(() => card.classList.remove('swept'), 1000);
+}
 // Once a gesture owns the touch, stop the page from scrolling underneath it.
 document.addEventListener('touchmove', event => { if (gesture && event.cancelable) event.preventDefault(); }, { passive: false });
 content.addEventListener('contextmenu', event => { if (event.target.closest('.card') && !event.target.closest('textarea')) event.preventDefault(); });
@@ -1178,7 +1235,10 @@ function watchPull({ box, moved, hint, label, idle, ready, allowed, onRelease, f
     if (event.touches.length !== 1) { if (pull.active) end({ type: 'touchcancel' }); else pull = null; return; }
     const dx = event.touches[0].clientX - pull.x, dy = event.touches[0].clientY - pull.y;
     if (!pull.active) {
-      if (dy > 10 && dy > Math.abs(dx) * 1.5 && box.scrollTop <= 0) { pull.active = true; gesture = 'pull'; moved.classList.remove('settle'); }
+      if (dy > 10 && dy > Math.abs(dx) * 1.5 && box.scrollTop <= 0) {
+        pull.active = true; gesture = 'pull'; moved.classList.remove('settle');
+        for (const glide of moved.getAnimations?.() ?? []) glide.cancel();        // still gliding home from a pull the other way: the finger has it now
+      }
       else if (dy < -4 || Math.abs(dx) > 12) { pull = null; return; }
       else return;
     }
@@ -1288,61 +1348,108 @@ document.addEventListener('gesturestart', event => { if (event.target.closest?.(
    - each touch commits to one axis in its first 10px, so a vertical drag can only scroll or pull-to-add;
    - touches that start within 24px of the screen edge are left to the phone's own back gesture. */
 let navBusy = false;
+let navRun = 0;                  // counts slides and nudges, so a late clean-up from one cannot undo the next
+let navLeft = null;              // the stand-in still gliding away after a nudge that was let go
+let navQueued = 0;               // a flick made while a slide was settling: its direction, played once the list has landed
+let navLanding = null;           // while a slide is settling: lands the list at once (a tap on it does not wait for the glide to finish)
 const DEPTH = 0.08;
 // How far a pane is from the front (0 to 1) drives its dimming and the lag of its title, in CSS.
 const setDepth = (pane, far, side) => { pane.style.setProperty('--far', String(far)); pane.style.setProperty('--side', String(side)); };
 
 // A stand-in for the neighbouring list, in its own colour, that travels in beside the open one.
+const GHOST_ROWS = 14;           // more than a screenful; the rest of a long list is below the fold until the real one takes over
 function ghostPane(list) {
   const pane = el('section', 'pane ghost hue nav-drag');
   tint(pane, list?.color);
   pane.setAttribute('aria-hidden', 'true');
   pane.inert = true;
-  const open = list.tasks.filter(t => !t.done), doneCount = list.tasks.length - open.length;
+  const open = list.tasks.filter(t => !t.done), done = list.tasks.filter(t => t.done);
+  // The header is built exactly like the real one (index.html, #list-bar), so the two can be swapped unseen.
   const bar = el('header', 'bar');
   const count = el('p', 'count'); fillMeta(count, list, countText(list));
   const row = el('div', 'bar-row'); const back = el('span', 'dock-btn back-btn'); back.append(icon('i-back'));
   const dock = el('nav', 'dock');
-  for (const name of ['i-dice', 'i-focus', 'i-more', 'i-plus']) { const b = el('span', 'dock-btn' + (name === 'i-plus' ? ' primary' : '')); b.append(icon(name)); dock.append(b); }
+  for (const name of ['i-dice', 'i-focus', 'i-more', 'i-plus']) {
+    const b = el('span', 'dock-btn' + (name === 'i-plus' ? ' primary' : '')); b.append(icon(name));
+    if (name === 'i-focus' && focusSession()) b.dataset.on = '';
+    dock.append(b);
+  }
   row.append(back, dock);
   const name = el('div', 'title' + (list.icon ? ' has-icon' : ''), list.name); name.dataset.icon = list.icon ?? '';
   const progress = el('div', 'progress'); progress.append(el('i'));
-  bar.style.setProperty('--p', String(list.tasks.length ? Math.round(100 * doneCount / list.tasks.length) : 0));
-  const titles = el('div', 'bar-title'); titles.append(name, count, progress);
-  bar.append(row, titles);
+  bar.style.setProperty('--p', String(progressOf(list)));
+  const titles = el('div', 'bar-title'); titles.append(name, count);
+  bar.append(row, titles, progress);
   const dots = el('nav', 'pager');
   if (state.lists.length > 1 && state.lists.length <= 8) {
     for (const other of state.lists) { const dot = el('span'); if (other.id === list.id) dot.setAttribute('aria-current', 'true'); dots.append(dot); }
   }
   const scroll = el('div', 'scroll');
-  const capture = el('div', 'capture'); const plus = icon('i-plus'); plus.classList.add('capture-plus');
-  capture.append(plus, el('span', 'mock', 'Add a thought'));
-  const rows = el('ol', 'rows'); rows.append(...open.slice(0, 14).map((task, i) => rowEl(task, i, open)));
-  scroll.append(capture, rows);
+  // A real field (the pane is inert, so it cannot be used): a browser sets the words in a field a hair differently from plain text.
+  // Words typed but not yet added stay in the field from list to list, so they are here too, with their Add button and date chip.
+  const capture = el('div', 'capture' + (thought.value.trim() ? ' has-text' : '')); const plus = icon('i-plus'); plus.classList.add('capture-plus');
+  const field = el('input'); field.type = 'text'; field.placeholder = thought.placeholder; field.value = thought.value; field.tabIndex = -1;
+  const add = el('button', 'add-btn', 'Add'); add.type = 'button'; add.tabIndex = -1;
+  capture.append(plus, field, add);
+  const rows = el('ol', 'rows'); rows.append(...open.slice(0, GHOST_ROWS).map((task, i) => rowEl(task, i, open)));
+  rows.hidden = !open.length;
+  const body = el('div', 'ghost-content');          // stands where #content stands, so everything inside is set on the same pixels
+  body.append(capture);
+  if (!$('thought-when').hidden) { const when = $('thought-when').cloneNode(true); when.removeAttribute('id'); when.tabIndex = -1; body.append(when); }
+  body.append(rows);
   if (!open.length) {
     const [title, text] = emptyWords(list);
     const empty = el('div', 'empty'); const art = el('div', 'empty-art'); art.append(icon('i-mark'));
     empty.append(art, el('h2', '', title), el('p', '', text));
-    scroll.append(empty);
+    body.append(empty);
   }
-  if (doneCount) { const head = el('div', 'done-head'); head.append(el('span', 'done-mock', `${doneCount} done`)); scroll.append(head); }
+  if (done.length) {
+    const wrap = el('section'), head = el('div', 'done-head');
+    const toggle = el('button', 'done-toggle', `${done.length} done`); toggle.setAttribute('aria-expanded', String(doneOpen));
+    const sweep = el('button', 'sweep-btn'); sweep.append(icon('i-sweep'), el('span', '', 'Sweep'));
+    for (const b of [toggle, sweep]) { b.type = 'button'; b.tabIndex = -1; }
+    head.append(toggle, sweep);
+    wrap.append(head);
+    if (doneOpen) { const doneRows = el('ol', 'rows done-rows'); doneRows.append(...done.slice(0, Math.max(0, GHOST_ROWS - open.length)).map(task => rowEl(task))); wrap.append(doneRows); }
+    body.append(wrap);
+  }
+  scroll.append(body);
   pane.append(bar, dots, scroll);
   return pane;
 }
-function landOnList(target, direction, ghost) {
+// The header's two endless lights (the glint crossing +, the beat of a running focus session) keep the real
+// header's time, so they are mid-stride in the same place when the real list takes over.
+function matchClocks(ghost) {
+  const light = node => node?.getAnimations?.({ subtree: true }).find(a => a.effect?.pseudoElement);
+  for (const [real, copy] of [[$('fab'), ghost.querySelector('.dock-btn.primary')], [$('focus-open'), ghost.querySelector('.dock-btn[data-on]')]]) {
+    const from = light(real), to = light(copy);
+    if (from && to && from.startTime != null) to.startTime = from.startTime;
+  }
+}
+// The real list takes the stand-in's place. They show the same thing in the same place, so nothing may move,
+// fade or replay here: no row animation, no bar filling up, no icon popping.
+function landOnList(target, direction, ghost, { atOnce = false } = {}) {
+  navLanding = null;
   openList(target.id, { replace: true });
   listPane.classList.remove('nav-settle');
   listPane.classList.add('nav-drag');
   listPane.style.transform = '';
   setDepth(listPane, 0, 1);
   void listPane.offsetWidth;
-  requestAnimationFrame(() => { listPane.classList.remove('nav-drag'); ghost?.remove(); navBusy = false; if (gesture === 'nav') gesture = null; });
-  stagger();
+  const takeOver = () => {
+    listPane.classList.remove('nav-drag'); ghost?.remove(); navBusy = false; if (gesture === 'nav') gesture = null;
+    const next = navQueued;
+    navQueued = 0;
+    if (next) stepList(next);
+  };
+  if (atOnce) takeOver(); else requestAnimationFrame(takeOver);
   announce(target.name);
 }
 // Finishes a switch: both panes glide the rest of the way, then the real list takes over.
 function settleNav(target, direction, ghost) {
   navBusy = true;
+  navRun++;
+  if (navLeft && navLeft !== ghost) { navLeft.remove(); navLeft = null; }
   gesture = 'nav';
   sound.play('nav', { index: state.lists.indexOf(target), direction });
   buzz(6);
@@ -1353,16 +1460,25 @@ function settleNav(target, direction, ghost) {
   listPane.style.transform = `translateX(${-direction * width}px) scale(${1 - DEPTH})`;
   ghost.style.transform = 'translateX(0px) scale(1)';
   setDepth(listPane, 1, direction); setDepth(ghost, 0, direction);
-  setTimeout(() => landOnList(target, direction, ghost), 330);
+  const timer = setTimeout(() => landOnList(target, direction, ghost), 330);
+  navLanding = () => { clearTimeout(timer); landOnList(target, direction, ghost, { atOnce: true }); };
 }
+// A nudge that was let go too soon: both panes glide back. The glide is only for show, so the next touch is free
+// at once: it can swipe a task, scroll, or catch the pane where it is and drag it again.
 function cancelNav(direction, ghost) {
-  const width = listPane.offsetWidth;
+  const run = ++navRun, width = listPane.offsetWidth;
   for (const pane of [listPane, ghost]) { pane?.classList.remove('nav-drag'); pane?.classList.add('nav-settle'); }
   void listPane.offsetWidth;
   listPane.style.transform = '';
   setDepth(listPane, 0, direction);
   if (ghost) { ghost.style.transform = `translateX(${direction * width}px) scale(${1 - DEPTH})`; setDepth(ghost, 1, direction); }
-  setTimeout(() => { ghost?.remove(); listPane.classList.remove('nav-settle'); if (gesture === 'nav') gesture = null; }, calm.matches ? 0 : 350);
+  navLeft = ghost;
+  if (gesture === 'nav') gesture = null;
+  setTimeout(() => {
+    ghost?.remove();
+    if (navLeft === ghost) navLeft = null;
+    if (run === navRun) listPane.classList.remove('nav-settle');
+  }, calm.matches ? 0 : 350);
 }
 // Used by the dots, the [ and ] keys, and anything else that is not a drag.
 function slideToList(target, direction) {
@@ -1377,14 +1493,19 @@ function slideToList(target, direction) {
   ghost.style.transform = `translateX(${direction * listPane.offsetWidth}px) scale(${1 - DEPTH})`;
   setDepth(ghost, 1, direction);
   app.append(ghost);
+  matchClocks(ghost);
   listPane.classList.add('nav-drag');
   void ghost.offsetWidth;
   settleNav(target, direction, ghost);
 }
 
-listPane.addEventListener('pointerdown', event => {
+// (Watched on the app frame: while the open list is displaced by a drag or a glide back, a touch beside it
+// lands on the frame itself, and must still be able to catch the list.)
+app.addEventListener('pointerdown', event => {
   if (event.button || event.pointerType === 'mouse' || wide.matches || view !== 'list' || gesture || navBusy) return;
-  const x0 = event.clientX, y0 = event.clientY, width = listPane.offsetWidth;
+  if (event.target !== app && !listPane.contains(event.target)) return;
+  let x0 = event.clientX;
+  const y0 = event.clientY, width = listPane.offsetWidth;
   if (x0 < 24 || x0 > width - 24) return;                                     // the phone's own edge gestures
   const fromEdge = event.pointerType === 'touch' && inEdgeStrip(x0, width);
   if (event.target.closest('.row') && (!fromEdge || event.target.closest('.editing, .steps, .draft'))) return;   // tasks keep their own swipes
@@ -1400,6 +1521,13 @@ listPane.addEventListener('pointerdown', event => {
       if (Math.hypot(dx, dy) < 10) return;
       if (gesture || Math.abs(dx) < Math.abs(dy) * 1.4) { detach(); return; }   // vertical: scrolling or pull-to-add owns it
       mode = 'nav'; gesture = 'nav';
+      navRun++;
+      navLeft?.remove(); navLeft = null;
+      if (listPane.classList.contains('nav-settle')) {                        // caught while gliding back from the last nudge: carry on from where it is
+        const carried = new DOMMatrixReadOnly(getComputedStyle(listPane).transform).m41;
+        x0 -= carried; dx += carried;
+        listPane.classList.remove('nav-settle');
+      }
       listPane.classList.add('nav-drag');
     }
     ev.preventDefault();
@@ -1409,13 +1537,13 @@ listPane.addEventListener('pointerdown', event => {
     if (direction !== ghostDirection) {
       ghost?.remove();
       ghost = target ? ghostPane(target) : null;
-      if (ghost) app.append(ghost);
+      if (ghost) { app.append(ghost); matchClocks(ghost); }
       ghostDirection = direction;
     }
     const shown = target ? dx : dx * 0.2;                                     // nothing that way: resist
     const far = Math.min(1, Math.abs(shown) / width);                          // the leaving list sinks back, the arriving one rises
     listPane.style.transform = `translateX(${shown}px) scale(${1 - far * DEPTH})`;
-    setDepth(listPane, target ? far : 0, direction);
+    setDepth(listPane, far, direction);
     if (ghost) { ghost.style.transform = `translateX(${shown + direction * width}px) scale(${1 - DEPTH + far * DEPTH})`; setDepth(ghost, 1 - far, direction); }
   };
   const up = ev => {
@@ -1433,6 +1561,54 @@ listPane.addEventListener('pointerdown', event => {
   addEventListener('pointerup', up);
   addEventListener('pointercancel', up);
 });
+
+// While a slide is settling, the list arriving is still a stand-in that takes no touches. So that third of a
+// second is watched here, and nothing asked of the arriving list is lost:
+// - a sideways flick is kept, and played the moment the list has landed (flicking through several lists never
+//   drops one). It has to be a real one, as for a drag: 30% of the width, or let go at speed. And as for a drag,
+//   a touch that starts on a task is that task's, not a page turn (the strips at the edges aside);
+// - a tap lands the list at once and goes to whatever it was aimed at.
+let flick = null;
+const onGhostTask = (x, y) => [...document.querySelectorAll('.pane.ghost .row')].some(row => { const at = row.getBoundingClientRect(); return x >= at.left && x <= at.right && y >= at.top && y <= at.bottom; });
+document.addEventListener('touchstart', event => {
+  const touch = event.touches[0], x = touch.clientX;
+  flick = navBusy && view === 'list' && !wide.matches && event.touches.length === 1 && x >= 24 && x <= innerWidth - 24
+    ? { x, y: touch.clientY, dx: 0, dy: 0, far: 0, began: event.timeStamp, lastX: x, lastTime: event.timeStamp, speed: 0, onTask: !inEdgeStrip(x) && onGhostTask(x, touch.clientY) } : null;
+}, { passive: true });
+document.addEventListener('touchmove', event => {
+  if (!flick) return;
+  if (event.touches.length !== 1) { flick = null; return; }
+  const x = event.touches[0].clientX;
+  flick.dx = x - flick.x; flick.dy = event.touches[0].clientY - flick.y;
+  flick.far = Math.max(flick.far, Math.hypot(flick.dx, flick.dy));
+  if (event.timeStamp > flick.lastTime) { flick.speed = (x - flick.lastX) / (event.timeStamp - flick.lastTime); flick.lastX = x; flick.lastTime = event.timeStamp; }
+}, { passive: true });
+document.addEventListener('touchend', event => {
+  const made = flick;
+  flick = null;
+  if (!made || view !== 'list' || document.querySelector('dialog[open]')) return;
+  if (made.far < 10) { if (event.timeStamp - made.began < 500) handOnTap(made, event); return; }
+  const flicked = Math.abs(made.speed) > 0.45 && Math.sign(made.speed) === Math.sign(made.dx);
+  if (made.onTask || Math.abs(made.dx) < Math.abs(made.dy) * 1.4 || !(Math.abs(made.dx) > listPane.offsetWidth * 0.3 || flicked)) return;
+  const direction = made.dx < 0 ? 1 : -1;
+  if (navBusy) navQueued = direction; else stepList(direction);
+});
+document.addEventListener('touchcancel', () => { flick = null; }, { passive: true });
+// A tap made on a list that was still arriving. The stand-in it fell on shows the same things in the same
+// places, a little short of home; so the list lands now, and the tap goes to what it was aimed at: a task
+// where it was seen, a button of the header where it always is (those sit in the same place on every list).
+function handOnTap(made, event) {
+  const ghost = document.querySelector('.pane.ghost');
+  const short = ghost ? new DOMMatrixReadOnly(getComputedStyle(ghost).transform).m41 : 0;
+  if (Math.abs(short) > 44) return;                       // still too far out for anything on it to have been aimed at
+  navLanding?.();
+  let aim = document.elementFromPoint(made.x - (made.y < scroller.getBoundingClientRect().top ? 0 : short), made.y);
+  while (aim && !(aim instanceof HTMLElement)) aim = aim.parentElement;
+  aim = aim?.closest('button, a, input, textarea, label') ?? aim;
+  if (!aim || !listPane.contains(aim)) return;
+  if (event.cancelable) event.preventDefault();           // (the browser's own click would go to whatever lay beneath the stand-in when the finger came down)
+  if (aim.matches('input:not([type="checkbox"]), textarea')) aim.focus({ preventScroll: true }); else aim.click();
+}
 
 /* ---------- dates typed into a new task ---------- */
 // While typing, a chip under the field shows the date it has read ("Fri 3:00 PM"). Tapping the chip keeps the
@@ -1607,78 +1783,264 @@ content.addEventListener('focusout', event => {
 });
 
 $('done-toggle').addEventListener('click', () => { doneOpen = !doneOpen; sound.play('tick'); savePrefs(); render({ flip: false }); });
-$('clear-done').addEventListener('click', () => { if (sweepDone(current().id)) thought.focus({ preventScroll: true }); });
+$('clear-done').addEventListener('click', () => { if (sweepDone(current().id)) $('title').focus({ preventScroll: true }); });
 
 // Clearing a list's done tasks away. On your own lists each sweep that removes something counts
 // toward Trophies, the same tally as finishing a whole list (a list already counted is not counted twice).
-function sweepDone(listId, { tile = null } = {}) {
+// `tile`: swept from the Lists screen (the row that was swiped, or true from the keyboard); `pill`: by pulling up.
+function sweepDone(listId, { tile = null, pill = false } = {}) {
   const list = state.lists.find(l => l.id === listId);
   const count = list?.tasks.filter(t => t.done).length ?? 0;
   if (!count) return false;
   const before = clearedOf(state);
   const ops = [{ type: 'clear_done', listId }];
   if (!isGuest(list)) ops.unshift({ type: 'award_sweep', listId });
-  if (!act(ops, { toast: `Cleared ${plural(count, 'done task')}`, undo: true })) return false;
+  const onShow = list === current() && (view === 'list' || wide.matches);          // its tasks are on screen
+  const was = onShow ? content.getBoundingClientRect().top : 0, leave = onShow ? doneLeaving() : null;
+  if (!act(ops, { toast: `Swept ${plural(count, 'done task')}`, undo: true })) return false;
+  // The toast lands where the pill was asking: it waits for the pill to step out rather than fading in through it.
+  if (pill && !calm.matches) for (const arriving of toast.getAnimations()) arriving.effect.updateTiming({ delay: 90, fill: 'backwards' });
   const total = clearedOf(state);
-  sound.play('sweep'); buzz([8, 50, 12]);
-  render({ flip: true });
-  if (tile) {
-    const fresh = listsEl.querySelector(`.tile-row[data-id="${CSS.escape(listId)}"] .tile`);
-    fresh?.classList.add('swept'); setTimeout(() => fresh?.classList.remove('swept'), 1000);
-  }
-  runFinale('sweep', hueOf(list));
+  if (!pill) sweepCue();                                             // (a pull has already answered, at the moment it was let go)
+  render({ flip: false });
+  if (onShow) leave?.(settleContent(was, CLOSE));
+  if (tile) closeSwept(listId, tile);
   document.dispatchEvent(new CustomEvent('quiet:sweep', { detail: { listId, count, counted: total > before, total } }));
-  if (total > before) announceReward(total, `Swept ${plural(count, 'done task')}`);
+  // The celebration starts a frame behind the list's own answer, so it cannot hold that up.
+  afterPaint(() => {
+    runFinale('sweep', hueOf(list));
+    if (total > before) announceReward(total, `Swept ${plural(count, 'done task')}`);
+  });
   return true;
 }
-
-/* ---------- touch: at the bottom of a list, pull up to clear its done tasks ---------- */
-const PUSH_AT = 64;
-function watchPush() {
-  let push = null;
-  const hint = $('push'), label = $('push-text');
-  const atBottom = () => scroller.scrollTop + scroller.clientHeight >= scroller.scrollHeight - 2;
-  const words = armed => { const n = current().tasks.filter(t => t.done).length; return `${armed ? 'Release' : 'Pull up'} to clear ${n} done`; };
-  scroller.addEventListener('touchstart', event => {
-    push = event.touches.length === 1 && atBottom() && !editingId && !draft && !renaming && !gesture && current().tasks.some(t => t.done)
-      ? { x: event.touches[0].clientX, y: event.touches[0].clientY, active: false, distance: 0, armed: false } : null;
-  }, { passive: true });
-  scroller.addEventListener('touchmove', event => {
-    if (!push || (gesture && gesture !== 'push')) return;
-    if (event.touches.length !== 1) { if (push.active) end({ type: 'touchcancel' }); else push = null; return; }
-    const dx = event.touches[0].clientX - push.x, dy = push.y - event.touches[0].clientY;
-    if (!push.active) {
-      if (dy > 10 && dy > Math.abs(dx) * 1.5 && atBottom()) { push.active = true; gesture = 'push'; content.classList.remove('settle'); label.textContent = words(false); }
-      else if (dy < -4 || Math.abs(dx) > 12) { push = null; return; }
-      else return;
-    }
-    if (event.cancelable) event.preventDefault();
-    const raw = Math.max(0, (dy - 10) * 0.55);
-    push.distance = raw <= PUSH_AT ? raw : PUSH_AT + (raw - PUSH_AT) * 0.25;      // firm past the stop
-    content.style.transform = `translateY(${-push.distance}px)`;
-    hint.style.opacity = String(Math.min(1, push.distance / PUSH_AT));
-    const armed = push.distance >= PUSH_AT && releaseHint.hidden;               // carried on to the top edge: that is "all lists" instead
-    if (armed !== push.armed) {
-      push.armed = armed;
-      hint.classList.toggle('armed', armed);
-      label.textContent = words(armed);
-      if (armed) { buzz(8); sound.play('tick'); announce(words(true) + '.'); }
-    }
-  }, { passive: false });
-  const end = event => {
-    if (!push?.active) { push = null; return; }
-    const go = event.type === 'touchend' && push.armed;
-    push = null; gesture = null;
-    content.classList.add('settle');
-    content.style.transform = '';
-    hint.style.opacity = '0';
-    hint.classList.remove('armed');
-    if (go) { suppressClick(scroller); sweepDone(current().id); }
-  };
-  scroller.addEventListener('touchend', end);
-  scroller.addEventListener('touchcancel', end);
+const sweepCue = () => { sound.play('sweep'); buzz([8, 50, 12]); };
+// The list glides, as one piece, from where it was on screen (`was`, its top edge) to where it rests now: home
+// after a pull is let go, and down to its new end when a sweep has shortened it. One transform, run off the
+// main thread, so the redraw of a sweep cannot stutter it. Returns how far it has to come.
+function settleContent(was, timing = GLIDE) {
+  pushHome?.cancel();
+  content.style.transform = '';
+  const by = content.getBoundingClientRect().top - was;
+  if (calm.matches || Math.abs(by) < 0.5) return 0;
+  const glide = content.animate([{ transform: `translateY(${-by}px)` }, { transform: 'none' }], timing);
+  const clear = () => { if (pushHome === glide) pushHome = null; };
+  pushHome = glide;
+  glide.finished.then(clear, clear);
+  return by;
 }
-watchPush();
+// The done rows on show leave in a quick wave instead of vanishing (which left the screen bare until the rest
+// of the list had come down). They are laid over the list where they were, so the list itself is at its new
+// length at once, and ride along with its glide. Call this before the redraw, and what it returns after it,
+// with how far the list has to come.
+function doneLeaving() {
+  if (calm.matches) return null;
+  const box = scroller.getBoundingClientRect(), frame = listPane.getBoundingClientRect();
+  const seen = node => { const at = node.getBoundingClientRect(); return at.bottom > box.top && at.top < box.bottom ? at : null; };
+  const head = $('done-wrap').querySelector('.done-head'), headAt = seen(head);
+  const rows = doneOpen ? [...doneEl.children].filter(seen) : [];
+  if (!headAt && !rows.length) return null;
+  const veil = el('div', 'swept-away'), ride = el('div', 'swept-ride');
+  const place = (node, at, within) => Object.assign(node.style, { left: `${at.left - within.left}px`, top: `${at.top - within.top}px`, width: `${at.width}px`, height: `${at.height}px` });
+  veil.inert = true; veil.setAttribute('aria-hidden', 'true');
+  place(veil, box, frame);
+  veil.append(ride);
+  let label = null, wave = null;
+  if (headAt) {
+    label = head.cloneNode(true);
+    for (const node of label.querySelectorAll('[id]')) node.removeAttribute('id');
+    place(label, headAt, box);
+    ride.append(label);
+  }
+  if (rows.length) {
+    wave = el('ol', 'rows done-rows');
+    const first = rows[0].getBoundingClientRect(), all = doneEl.getBoundingClientRect();
+    place(wave, { left: all.left, top: first.top, width: all.width, height: rows.at(-1).getBoundingClientRect().bottom - first.top }, box);
+    ride.append(wave);
+  }
+  return by => {
+    wave?.append(...rows);                           // the rows themselves: the redraw has made the list new ones
+    listPane.append(veil);
+    ride.animate([{ transform: 'none' }, { transform: `translateY(${by}px)` }], { ...CLOSE, fill: 'forwards' });
+    label?.animate([{ opacity: 1 }, { opacity: 0 }], { duration: 140, easing: 'ease-out', fill: 'forwards' });
+    const step = Math.min(26, 130 / rows.length);
+    rows.reverse().forEach((row, i) => row.animate([{ opacity: 1, transform: 'none' }, { opacity: 0, transform: 'translateX(96px)' }], { duration: 210, delay: i * step, easing: 'cubic-bezier(0.4, 0, 0.9, 0.7)', fill: 'both' }));   // from the bottom up: the nearest to the finger goes first
+    setTimeout(() => veil.remove(), CLOSE.duration + 40);
+  };
+}
+
+/* ---------- touch: at the end of a list, keep pulling up to sweep its done tasks ----------
+   The list follows the finger past its end (1:1 at first, then more and more firmly), a pill rises from the
+   bottom edge, and at a firm stop it arms: let go there and the done tasks are swept; let go sooner, or come
+   back, and everything glides home. It engages whenever the finger keeps going up once the list is at its end:
+   - from a touch that starts there: the browser's scroll is declined, so nothing else moves the list;
+   - from a scroll that arrives there mid-gesture: that touch can no longer be declined, so the browser still
+     has a hand on the list. Where it would scroll the list back up under a returning finger (Android), its
+     scroll is switched off for as long as the pull lasts; where it has carried the list past the end itself
+     (iPhone's rubber band), that is measured each frame and taken off what is drawn here.
+   A pull is slower than a scroll, and that is how the two are told apart: a scroll that arrives at the end at
+   speed starts no pull until the finger slows, a flick going by never arms it, and letting go sweeps only once
+   "Release to sweep" has really been on show. What arms it is how far the finger has gone past the end, never
+   what was drawn, so it is the same every time. */
+const PUSH_SLOP = 6;              // px past the end before the list follows: small, so the scroll is declined before the phone claims the touch
+const PUSH_BACK = 16;             // px the finger must come back before an armed pull lets go again
+const PUSH_PACE = 0.45;           // px per ms: faster than this the finger is scrolling or flicking, not pulling
+const PUSH_REST = 0.2;            // px per ms: at or under this as it lifts, the finger had settled
+const PUSH_SEEN = [60, 150];      // ms "Release to sweep" must have been on show for letting go to count: with the finger settled, and with it still on the move
+const GLIDE = { duration: 440, easing: 'cubic-bezier(0.32, 0.72, 0, 1)' };         // the list coming home after a pull: quick off the mark, soft landing
+const CLOSE = { duration: 500, easing: 'cubic-bezier(0.5, 0, 0.12, 1)' };          // the list closing up after a sweep: it gives the rows a moment to leave first
+const pushEl = $('push'), pushFill = pushEl.querySelector('.push-fill'), pushGlyph = pushEl.querySelector('.push-glyph');
+// Android stretches a list that is dragged past its end, on top of whatever is drawn here. Both ends of this list
+// have pulls of their own (down to add, up to sweep), so the system's effect is off for it. (iPhone's rubber band
+// stays: it shows in the scroll position, and is allowed for below.)
+if (/Android/.test(navigator.userAgent)) scroller.style.overscrollBehaviorY = 'none';
+let push = null;                  // the touch being watched: { x, y, edge, scrolled, track, active, base, travel, far, shown, end, limit, armAt, armed, since, frame, wait }
+let pushHome = null;              // the list gliding to rest after a pull or a sweep, so a new pull can catch it on the way
+const sweepable = () => current().tasks.filter(t => t.done).length;
+const inField = () => !!document.activeElement?.matches?.('input, textarea');
+const canPullUp = () => view === 'list' && !gesture && !navBusy && !editingId && !draft && !renaming && !inField() && sweepable() > 0;
+const scrollEnd = () => scroller.scrollHeight - scroller.clientHeight;
+const atEnd = () => scroller.scrollTop >= scrollEnd() - 1.5;
+// Follows the finger 1:1 at first, then more and more firmly; never passes `limit`. `unrubber` is its inverse.
+const rubber = (travel, limit) => limit * travel / (limit + travel);
+const unrubber = (shown, limit) => limit * shown / (limit - shown);
+// When something happened, on the page's own clock (a browser that stamps its events on another clock gets the time it was heard instead).
+const stamp = event => (Math.abs(performance.now() - event.timeStamp) < 2000 ? event.timeStamp : performance.now());
+// How fast the finger is travelling, px per ms over its last 80ms as of `now`: 0 once it has stopped, though no move says so.
+function pushPace(track, now) {
+  const from = track.findLast(([at]) => at <= now - 80) ?? track[0];
+  return Math.abs(track.at(-1)[1] - from[1]) / Math.max(80, now - from[0]);
+}
+// With no move to say so, the finger has stopped once it has been quiet for three of its usual gaps between moves (40ms at least).
+const pushQuiet = track => performance.now() - track.at(-1)[0] >= Math.max(40, 3 * (track.at(-1)[0] - track[0][0]) / (track.length - 1));
+// A touch to keep an eye on. `edge` is where the finger was when the list ran out (null while it still has more to show).
+const pushWatch = (touch, track, edge) => ({ x: touch.clientX, y: touch.clientY, edge, scrolled: edge == null, track, active: false, armed: false, since: 0, travel: 0, far: 0, shown: 0, frame: 0, wait: 0 });
+
+// Stages: pull (following, not far enough yet), armed, yield (the top-edge gesture has taken over), then one of
+// sweep, back (let go early, or came back down) or cancel. Each is announced as a quiet:push event.
+function pushStage(stage) {
+  const count = sweepable();
+  pushEl.dataset.stage = stage;
+  pushEl.classList.toggle('leaving', stage !== 'pull' && stage !== 'armed');      // under the finger it moves at once; stepping aside or leaving, it eases
+  $('push-pull').textContent = `Pull up to sweep ${count} done`;
+  $('push-go').textContent = `Release to sweep ${count} done`;
+  document.dispatchEvent(new CustomEvent('quiet:push', { detail: { stage, count } }));
+}
+// Armed or not: the finger far enough past the end, and no longer travelling like a scroll (a flick going by
+// does not arm it; the finger slowing to a pull does). `now` is when the move that led here was made; without
+// one this is only looking again. "Release to view all lists" at the top edge outranks it, while it is on offer.
+function pushArm(now = null) {
+  if (!push?.active) return;
+  clearTimeout(push.wait);
+  const far = push.travel >= push.armAt - (push.armed ? PUSH_BACK : 0);
+  const settled = now == null ? pushQuiet(push.track) : pushPace(push.track, now) <= PUSH_PACE;
+  push.armed = far && (push.armed || settled);
+  if (far && !push.armed) push.wait = setTimeout(pushArm, 20);       // the finger may simply stop, and no move would say so: look again shortly
+  const stage = !releaseHint.hidden ? 'yield' : push.armed ? 'armed' : 'pull';
+  if (stage === pushEl.dataset.stage) return;
+  push.since = now ?? performance.now();
+  pushStage(stage);
+  if (stage === 'armed') { buzz(10); sound.play('tick'); announce(`Release to sweep ${plural(sweepable(), 'done task')}.`); }
+  push.frame ||= requestAnimationFrame(paintPush);
+}
+function paintPush() {
+  if (!push?.active) return;
+  push.frame = 0;
+  const still = calm.matches;                                        // Reduce Motion: the pill fades in where it is; the list stays put
+  const p = Math.min(1, push.travel / push.armAt);
+  const over = Math.max(0, scroller.scrollTop - push.end);           // the browser's own overscroll has already moved the list this far
+  push.shown = still ? 0 : Math.max(0, rubber(push.travel, push.limit) - over);
+  content.style.transform = push.shown > 0.2 ? `translateY(${-push.shown.toFixed(1)}px)` : '';
+  pushEl.style.opacity = pushEl.dataset.stage === 'yield' ? '0' : Math.min(1, p * 2.4).toFixed(2);
+  if (still) { pushFill.style.opacity = p.toFixed(2); return; }
+  pushEl.style.transform = `translateY(${((1 - p) ** 2 * 30).toFixed(1)}px)`;
+  pushFill.style.transform = `scale(${p.toFixed(3)})`;
+  pushGlyph.style.transform = `rotate(${((1 - p) * 14).toFixed(1)}deg) scale(${(0.82 + p * 0.18).toFixed(3)})`;
+}
+function startPush() {
+  const height = scroller.clientHeight, limit = height * 0.42;
+  let carried = 0;
+  if (pushHome) {                                                    // caught mid-glide: carry on from where the list is
+    carried = Math.min(limit - 1, Math.max(0, -new DOMMatrixReadOnly(getComputedStyle(content).transform).m42));
+    pushHome.cancel(); pushHome = null;
+  }
+  // `base` is where the finger counts as level with the end of the list, so travel is measured the same however the touch arrived
+  // (`end`: where this list's scroll really stops, which on some screens is a fraction short of the arithmetic)
+  Object.assign(push, { active: true, end: Math.min(scrollEnd(), scroller.scrollTop), limit, armAt: Math.max(72, Math.min(120, height * 0.16)), base: push.edge - PUSH_SLOP + unrubber(carried, limit) });
+  gesture = 'push';
+  content.classList.remove('settle');
+  pushEl.classList.toggle('above-toast', !toast.hidden);
+  pushFill.style.opacity = ''; pushFill.style.transform = '';
+  listPane.classList.add('pushing');
+  // A list that has scrolled under this touch is still in the browser's hands: its scroll is switched off until
+  // the pull ends. (Not where it has taken the list past the end itself: that relaxes on its own.)
+  listPane.classList.toggle('held', push.scrolled && scroller.scrollTop <= scrollEnd() + 0.5);
+  pushStage('pull');
+}
+// how: 'release' (the finger lifted), 'back' (it came back and on down: a scroll again), 'cancel' (the touch was taken away, or a second finger landed)
+function endPush(how, now = performance.now()) {
+  const done = push;
+  push = null;
+  if (!done?.active) return;
+  cancelAnimationFrame(done.frame); clearTimeout(done.wait);
+  gesture = null;
+  listPane.classList.remove('pushing', 'held');
+  // Letting go sweeps only if "Release to sweep" has really been on show: a moment with the finger settled, longer if it was still on the move.
+  const seen = pushEl.dataset.stage === 'armed' ? now - done.since : 0;
+  const go = how === 'release' && seen >= PUSH_SEEN[pushPace(done.track, now) <= PUSH_REST ? 0 : 1];
+  if (done.far > 12) suppressClick(scroller);
+  pushStage(go ? 'sweep' : how === 'release' ? 'back' : how);
+  pushEl.style.opacity = '0';
+  if (!calm.matches) pushEl.style.transform = go ? 'translateY(-10px) scale(1.06)' : 'translateY(30px)';
+  const home = () => settleContent(content.getBoundingClientRect().top);
+  if (!go) { home(); return; }
+  // The pill has answered. The sweep itself redraws the list, so it waits until that answer is on the screen
+  // (two frames) and then runs underneath it: even a slow phone responds to the release at once. Nothing
+  // else may begin in between, and the list stays where the finger left it until then.
+  const listId = current().id;
+  gesture = 'push';
+  sweepCue();
+  afterPaint(() => {
+    if (gesture === 'push') gesture = null;
+    if (!sweepDone(listId, { pill: true })) home();
+  });
+}
+scroller.addEventListener('touchstart', event => {
+  if (push?.active) { if (event.touches.length > 1) endPush('cancel'); return; }
+  const touch = event.touches[0];
+  push = event.touches.length === 1 && canPullUp() ? pushWatch(touch, [[stamp(event), touch.clientY]], atEnd() ? touch.clientY : null) : null;
+}, { passive: true });
+scroller.addEventListener('touchmove', event => {
+  if (!push) return;
+  if (event.touches.length !== 1 || (gesture && gesture !== 'push')) { if (push.active) endPush('cancel'); else push = null; return; }
+  const touch = event.touches[0], y = touch.clientY, now = stamp(event), track = push.track;
+  track.push([now, y]);
+  while (track.length > 2 && track[1][0] <= now - 80) track.shift();
+  if (!push.active) {
+    const dx = Math.abs(touch.clientX - push.x);
+    if (dx > 12 && dx > Math.abs(push.y - y)) { push = null; return; }                 // sideways: paging, or a row's own swipe
+    if (!atEnd()) { push.edge = null; push.scrolled = true; return; }                  // the list still has more to show: plain scrolling
+    // Where the finger was when the list ran out. A scroll that gets here at speed is still a scroll, and its
+    // momentum is no part of a pull: the mark rides along with the finger until it has slowed to a pulling pace.
+    if (push.edge == null || y > push.edge || (push.scrolled && pushPace(track, now) > PUSH_PACE)) push.edge = y;
+    if (push.edge - y < PUSH_SLOP || !canPullUp()) return;
+    startPush();
+  }
+  if (event.cancelable) event.preventDefault();
+  const travel = push.base - y;
+  if (travel < -2 * PUSH_SLOP) {                                     // back below where it began: a scroll again, and the same touch can pull again later
+    endPush('back', now);
+    push = pushWatch(touch, track, null);
+    return;
+  }
+  push.travel = Math.max(0, travel);
+  push.far = Math.max(push.far, push.travel);
+  pushArm(now);
+  push.frame ||= requestAnimationFrame(paintPush);
+}, { passive: false });
+scroller.addEventListener('touchend', event => { if (!event.touches.length) endPush('release', stamp(event)); });
+scroller.addEventListener('touchcancel', () => endPush('cancel'));
+// The browser's own scroll can still move the list a moment after the finger's last move: draw again when it does.
+scroller.addEventListener('scroll', () => { if (push?.active) push.frame ||= requestAnimationFrame(paintPush); }, { passive: true });
 $('back').addEventListener('click', () => { if (document.activeElement?.matches?.('input, textarea')) document.activeElement.blur(); sound.play('back'); showHome({ fold: true }); });
 $('back').addEventListener('mousedown', event => event.preventDefault());   // keeps the keyboard from bouncing before the pane leaves
 $('pager').addEventListener('click', event => {
@@ -1691,6 +2053,9 @@ $('pager').addEventListener('click', event => {
 /* ---------- home events ---------- */
 listsEl.addEventListener('click', event => {
   const open = event.target.closest('.tile-open');
+  // A double click on a list's name renames it. The first click opened the list and redrew this screen, so the
+  // browser never sends a dblclick for the pair; the second click says it is the second.
+  if (open && event.detail === 2 && event.target.closest('.tile-name')) { startRename(open.closest('.tile-row').dataset.id, 'tile'); return; }
   if (open) {
     const from = open.closest('.tile-row').getBoundingClientRect(), frame = app.getBoundingClientRect();
     sound.play('open');
@@ -1710,12 +2075,17 @@ listsEl.addEventListener('click', event => {
 });
 listsEl.addEventListener('keydown', event => {
   const row = event.target.closest('.tile-row');
-  if (!row) return;
+  if (!row || event.target.matches('input, textarea')) return;      // typing a list's new name: Backspace and + are just keys
   const arrow = event.key === 'ArrowUp' ? -1 : event.key === 'ArrowDown' ? 1 : 0;
   if (event.target.closest('.handle') && arrow) { event.preventDefault(); shiftList(row.dataset.id, arrow); }
   // Keyboard equivalents of the two swipes.
   else if (event.key === 'Delete' || event.key === 'Backspace') { event.preventDefault(); askDeleteList(row.dataset.id); }
   else if (event.key === '+' || event.key === '=') { event.preventDefault(); openQuickAdd(row.dataset.id); }
+  // S sweeps the list's done tasks (keyboard twin of the swipe's first stop).
+  else if (event.key.toLowerCase() === 's' && !event.ctrlKey && !event.metaKey && !event.altKey && event.target.closest('.tile-open')) {
+    event.preventDefault();
+    if (!sweepDone(row.dataset.id, { tile: true })) announce('Nothing done to sweep on this list.');
+  }
 });
 
 // Light blooms under the finger while a list tile is pressed.
@@ -2112,7 +2482,7 @@ let pendingReplace = null;
 const settingsStatus = message => { $('settings-status').textContent = message; };
 $('open-settings').addEventListener('click', () => {
   $('settings-confirm').hidden = true;
-  $('sound-toggle').setAttribute('aria-checked', String(sound.enabled));
+  $('sound-toggle').setAttribute('aria-checked', String(!sound.enabled));       // the switch is Quiet mode: on means no sounds
   $('theme-' + themeChoice()).checked = true;
   $('cards-' + cardChoice()).checked = true;
   $('size-' + (SIZES.includes(prefs.size) ? prefs.size : 'm')).checked = true;
@@ -2129,14 +2499,15 @@ $('open-settings').addEventListener('click', () => {
 });
 $('settings-close').addEventListener('click', () => settingsDialog.close());
 $('settings-close-x').addEventListener('click', () => settingsDialog.close());
+// Quiet mode. The stored preference is still `sound` (true or absent: sounds play), so earlier choices carry over.
 $('sound-toggle').addEventListener('click', () => {
-  const next = !sound.enabled;
-  sound.setEnabled(next);
-  prefs.sound = next;
+  const quiet = sound.enabled;                  // sounds were on, so this press turns Quiet mode on
+  sound.setEnabled(!quiet);
+  prefs.sound = !quiet;
   savePrefs();
-  $('sound-toggle').setAttribute('aria-checked', String(next));
-  settingsStatus(next ? 'Sound effects are on.' : 'Sound effects are off.');
-  if (next) sound.play('done');                 // a taste of what was just switched on
+  $('sound-toggle').setAttribute('aria-checked', String(quiet));
+  settingsStatus(quiet ? 'Quiet mode is on. Sound effects are off.' : 'Quiet mode is off. Sound effects are back.');
+  if (!quiet) sound.play('done');               // a taste of what just came back
 });
 $('theme-choice').replaceChildren(...THEMES.map(([id, name]) => {
   const label = el('label');
@@ -2811,7 +3182,7 @@ function renderTrophies() {
   $('tally-text').textContent = total === 1 ? 'clear' : 'clears';
   const next = TROPHIES.find(([at]) => at > total);
   $('tally-next').textContent = next
-    ? `Finish a list, or clear its done tasks, to earn a clear. ${next[0] - total} more for ${next[1]}.`
+    ? `Finish a list, or sweep its done tasks, to earn a clear. ${next[0] - total} more for ${next[1]}.`
     : 'Every trophy earned. Still counting.';
   const lockTag = () => { const tag = el('span', 'lock-tag'); tag.append(icon('i-lock'), el('span', '', 'Locked')); return tag; };
   $('trophy-grid').replaceChildren(...TROPHIES.map(([at, name], i) => {
@@ -3209,6 +3580,7 @@ function armRise(armed) {
   rise.armed = armed; rise.since = performance.now();
   listPane.classList.toggle('release-armed', armed);
   releaseHint.hidden = !armed;
+  pushArm();                                   // a pull-up in progress steps aside while this is on offer, and comes back if it is withdrawn
   if (armed) { buzz(8); sound.play('tick'); announce('Release to view all lists.'); }
 }
 function dropRise() { if (rise) { armRise(false); rise = null; } }

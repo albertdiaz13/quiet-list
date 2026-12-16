@@ -3979,6 +3979,37 @@ const motionEditEdge = async page => {
   assert.equal(frames.at(-1).clip, 'none', 'once open, the card is whole and uncut');
   assert.equal(await leftovers(page), 0, 'and its lip is gone');
 };
+// Match phone, before the stylesheet has arrived (boot.js only): the page is already in the phone's look. A phone
+// that has turned light since last time is light at once, and from then on each look opens in its own room colour.
+const motionAutoBoot = async page => {
+  const context = page.context(), root = () => page.evaluate(() => ({ scheme: document.documentElement.style.colorScheme, bg: document.documentElement.style.backgroundColor, booting: document.documentElement.hasAttribute('data-boot') }));
+  const early = async scheme => {
+    const url = page.url();
+    await page.evaluate(async () => { for (const worker of await navigator.serviceWorker?.getRegistrations() ?? []) await worker.unregister(); });     // (so the stylesheet comes from the network, late)
+    await page.goto(new URL('model.js', url).href);     // (a plain page of the same site: the app is closed)
+    await page.emulateMedia({ colorScheme: scheme });     // (the phone turns while the app is closed)
+    await context.route(/style\.css/, async route => { await new Promise(r => setTimeout(r, 1500)); await route.continue().catch(() => {}); });
+    await page.goto(url, { waitUntil: 'commit' }); await page.waitForTimeout(400);
+    const seen = await root();
+    await context.unroute(/style\.css/);
+    await page.waitForSelector('#app:not([hidden])'); await page.waitForTimeout(1600);
+    return seen;
+  };
+  const rooms = () => page.evaluate(() => JSON.parse(localStorage.getItem('quiet-list-look')).rooms ?? {});
+  assert.equal(await page.getAttribute('html', 'data-theme'), 'jewel');
+  let seen = await early('light');
+  assert.equal(seen.booting, true, '(seen before the app has drawn anything)');
+  assert.equal(seen.scheme, 'light', 'a phone that has turned light: the page is light before the stylesheet arrives');
+  assert.equal(seen.bg, '', 'and not in the dark room colour it was last seen in');
+  const both = await rooms();
+  assert.ok(both.jewel && both.light && both.jewel !== both.light, `a room colour is kept for each look (${JSON.stringify(both)})`);
+  seen = await early('light');
+  assert.equal(seen.bg, await page.evaluate(hex => { const d = document.createElement('div'); d.style.color = hex; return d.style.color; }, both.light), 'the light look opens in its own room colour');
+  seen = await early('dark');
+  assert.equal(seen.scheme, 'dark');
+  assert.equal(seen.bg, await page.evaluate(hex => { const d = document.createElement('div'); d.style.color = hex; return d.style.color; }, both.jewel), 'and the dark look in its own');
+  assert.deepEqual(await root(), { scheme: '', bg: '', booting: false }, 'once the app has drawn, the stylesheet holds both');
+};
 
 (async () => {
   const { startServer } = await import('../server/node.js');
@@ -4076,6 +4107,7 @@ const motionEditEdge = async page => {
   await run('Frame times per everyday move, CPU slowed 4x (Motion)', devices['Pixel 7'], motionFrameBudget);
   await run('Motion: a sheet that changes height moves by transform and clip, its buttons held still (phone)', devices['Pixel 7'], motionSheetGrows);
   await run('Motion: a card opening for editing has a whole lower edge on every frame', devices['iPhone 13'], motionEditEdge);
+  await run('Motion: Match phone opens in the phone\'s look before the stylesheet arrives', { ...devices['iPhone 13'], colorScheme: 'dark', theme: 'auto' }, motionAutoBoot);
   if (!process.env.ONLY || /account|sync/i.test(process.env.ONLY)) await accountFlows();
   running.server.close(); previewServer.close();
   for (const r of results) console.log(r.join('  '));

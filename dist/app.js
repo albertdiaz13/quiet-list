@@ -75,7 +75,10 @@ function rememberLook(room) {
   try { look = JSON.parse(storage.getItem(LOOK_KEY)) || {}; } catch { look = {}; }
   Object.assign(look, { theme: root.dataset.theme, auto: themeChoice() === 'auto', size: root.dataset.size, cards: root.dataset.cards, surface: root.dataset.surface, glass: style.getPropertyValue('--glass') });
   if (style.getPropertyValue('--h')) look.tint = ['--cl', '--cc', '--h', '--h2'].map(name => style.getPropertyValue(name));
-  if (room) look.room = room;
+  if (room) {
+    look.room = room;
+    look.rooms = { ...(look.rooms && typeof look.rooms === 'object' ? look.rooms : {}), [root.dataset.theme]: room };     // (one for each look: Match phone moves between two)
+  }
   try { storage.setItem(LOOK_KEY, JSON.stringify(look)); } catch { /* cosmetic only */ }
 }
 applyTheme();
@@ -4796,7 +4799,8 @@ renderSyncLine();
 // No sound, and nothing scales: this is the app arriving, not an effect.
 function arrive() {
   const root = document.documentElement;
-  root.style.removeProperty('background-color');          // (boot.js held last time's colour there; the stylesheet has it from here)
+  root.style.removeProperty('background-color');          // (boot.js held last time's colour and scheme there; the stylesheet has them from here)
+  root.style.removeProperty('color-scheme');
   root.removeAttribute('data-boot');
   const boot = $('boot');
   if (boot) afterMotion(boot.animate([{ opacity: 0 }], { duration: 120, fill: 'forwards' }), () => boot.remove());       // (from however far in it had faded)

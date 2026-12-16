@@ -13,12 +13,18 @@
     if (look.surface) root.dataset.surface = look.surface;
     if (look.glass != null) root.style.setProperty('--glass', String(look.glass));
     if (look.tint && look.tint.length === 4) ['--cl', '--cc', '--h', '--h2'].forEach(function (name, i) { root.style.setProperty(name, String(look.tint[i])); });
-    // the room's colour as it was: on the page before the stylesheet has arrived, and on the phone's status bar
-    if (!look.auto && /^#[0-9a-f]{6}$/.test(look.room || '')) {
-      root.style.backgroundColor = look.room;
+    // the room's colour as it was: on the page before the stylesheet has arrived, and on the phone's status bar.
+    // One is kept for each look, so Match phone on a phone that has turned light since opens light; with none
+    // saved yet for the look it opens in, the page is at least light or dark to match it. (A look saved before
+    // there was one for each has a single colour, which belongs to its theme only when that theme is fixed.)
+    var rooms = look.rooms && typeof look.rooms === 'object' ? look.rooms : null;
+    var room = rooms ? rooms[theme] : look.auto ? null : look.room;
+    if (/^#[0-9a-f]{6}$/.test(room || '')) {
+      root.style.backgroundColor = room;
       var bar = document.querySelector('meta[name="theme-color"]');
-      if (bar) bar.content = look.room;
+      if (bar) bar.content = room;
     }
+    if (look.auto) root.style.colorScheme = theme === 'light' ? 'light' : 'dark';
   }
   root.setAttribute('data-boot', '');
   setTimeout(function () { root.removeAttribute('data-boot'); }, 5000);      // whatever goes wrong, the app is never left hidden

@@ -3897,6 +3897,58 @@ const motionSegmentThumb = async page => {
     await page.tap('.tile-row:first-child .tile-open'); await page.waitForTimeout(600);
   }
 };
+// The quick-add sheet as a date chip arrives, leaves, and is taken by Enter part-way through arriving: nothing is
+// laid out again frame by frame (no size or place animates), the top edge glides to its new place without a jump,
+// the footer and its buttons stay put, the body never draws over the footer, and nothing is left once it settles.
+const motionSheetGrows = async page => {
+  await page.tap('#back'); await page.waitForTimeout(600);
+  const t = await center(page, '#lists .tile-row:nth-child(2) .tile-open');
+  await finger(page, [t, { x: t.x + 170, y: t.y }]);
+  assert.equal(await page.isVisible('#quick-dialog'), true);
+  await page.keyboard.type('Call the plumber'); await page.waitForTimeout(300);
+  const top = () => page.evaluate(() => Math.round(document.getElementById('quick-dialog').getBoundingClientRect().top));
+  const watch = () => page.evaluate(() => new Promise(done => {
+    const sheet = document.getElementById('quick-dialog'), foot = sheet.querySelector('.sheet-foot'), body = sheet.querySelector('.sheet-body');
+    const frames = [], props = new Set(), t0 = performance.now();
+    const step = now => {
+      for (const a of sheet.getAnimations({ subtree: true })) for (const k of a.effect.getKeyframes()) for (const p of Object.keys(k)) props.add(p);
+      const cut = (/inset\(([^)]*)\)/.exec(getComputedStyle(body).clipPath)?.[1] ?? '').split(/\s+/).filter(Boolean).map(parseFloat);
+      frames.push({ at: now, top: sheet.getBoundingClientRect().top, foot: foot.getBoundingClientRect().top, bottom: body.getBoundingClientRect().bottom - (cut[cut.length >= 3 ? 2 : 0] || 0) });
+      if (performance.now() - t0 < 900) requestAnimationFrame(step);
+      else done({ frames, props: [...props], left: [sheet, foot, body].flatMap(n => n.getAnimations()).length, held: sheet.style.minHeight });
+    };
+    requestAnimationFrame(step);
+  }));
+  const check = (what, seen, from, to) => {
+    assert.deepEqual(seen.props.filter(p => /height|width|top|bottom|left|right|margin|padding|inset/i.test(p)), [], `${what}: no size or place in the layout animates (${seen.props})`);
+    const feet = seen.frames.map(f => Math.round(f.foot));
+    assert.ok(Math.max(...feet) - Math.min(...feet) <= 1, `${what}: the footer and its buttons stay where they are (${[...new Set(feet)]})`);
+    assert.ok(seen.frames.every(f => f.bottom <= f.foot + 1), `${what}: the body never draws over the footer`);
+    const tops = seen.frames.map(f => Math.round(f.top));
+    assert.ok(Math.abs(tops[0] - from) <= 1 && Math.abs(tops.at(-1) - to) <= 1, `${what}: the top edge goes from ${from} to ${to} (${tops[0]} to ${tops.at(-1)})`);
+    assert.ok(new Set(tops).size > 4, `${what}: it glides, over several frames (${[...new Set(tops)]})`);
+    // no faster than the drawer curve can carry it (a jump is a whole chip's height in one frame)
+    seen.frames.slice(1).forEach((f, i) => { const step = Math.abs(f.top - seen.frames[i].top), gap = f.at - seen.frames[i].at;
+      assert.ok(step <= 0.5 * gap + 4, `${what}: no jump on the way (${step.toFixed(1)}px in ${gap.toFixed(0)}ms)`); });
+    assert.equal(seen.left, 0, `${what}: nothing is still running on the sheet once it has settled`);
+    assert.equal(seen.held, '', `${what}: and it is not held at any height`);
+  };
+  const rest = await top();
+  let seen = watch(); await page.keyboard.type(' tomorrow');
+  seen = await seen;
+  assert.equal(await page.isVisible('#quick-when'), true, 'the date chip shows');
+  const grown = await top();
+  assert.ok(rest - grown > 20, `the sheet is taller with the chip (${rest} to ${grown})`);
+  check('chip arrives', seen, rest, grown);
+  seen = watch(); for (let i = 0; i < 9; i++) await page.keyboard.press('Backspace');
+  check('chip leaves', await seen, grown, rest);
+  // turned round: Enter takes the date while the sheet is still growing for it
+  seen = watch(); await page.keyboard.type(' tomorrow'); await page.waitForTimeout(80); await page.keyboard.press('Enter');
+  seen = await seen;
+  check('chip taken by Enter part-way', seen, rest, rest);
+  assert.equal(await page.isVisible('#quick-when'), false);
+  assert.match(await page.textContent('#quick-status'), /Added/);
+};
 
 (async () => {
   const { startServer } = await import('../server/node.js');
@@ -3992,6 +4044,7 @@ const motionSegmentThumb = async page => {
   await run('Motion: the segmented thumb sits on the chosen option, 320 wide, every text size', { ...devices['iPhone 13'], viewport: { width: 320, height: 568 } }, motionSegmentThumb);
   await run('Motion: a tap ticks the task the finger came down on, while the rows close up', devices['iPhone 13'], motionTickTarget);
   await run('Frame times per everyday move, CPU slowed 4x (Motion)', devices['Pixel 7'], motionFrameBudget);
+  await run('Motion: a sheet that changes height moves by transform and clip, its buttons held still (phone)', devices['Pixel 7'], motionSheetGrows);
   if (!process.env.ONLY || /account|sync/i.test(process.env.ONLY)) await accountFlows();
   running.server.close(); previewServer.close();
   for (const r of results) console.log(r.join('  '));

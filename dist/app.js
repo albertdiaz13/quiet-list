@@ -2098,9 +2098,15 @@ function smartDates(input, chip) {
   input.addEventListener('input', paint);
   chip.addEventListener('pointerdown', event => event.preventDefault());       // keep the keyboard up
   chip.addEventListener('click', () => { off = true; paint(); sound.play('tick'); input.focus({ preventScroll: true }); announce('Date ignored. The words stay in the task.'); });
+  // gone at once (the words it read have just been taken); in an open sheet the room it took closes as one move
+  const clear = () => {
+    leaving?.cancel(); leaving = null;
+    const sheet = chip.closest('dialog');
+    if (sheet && !chip.hidden) growSheet(sheet, () => { chip.hidden = true; }); else chip.hidden = true;
+  };
   return {
-    take() { const got = found; off = false; found = null; leaving?.cancel(); leaving = null; chip.hidden = true; return got; },
-    reset() { off = false; found = null; leaving?.cancel(); leaving = null; chip.hidden = true; },
+    take() { const got = found; off = false; found = null; clear(); return got; },
+    reset() { off = false; found = null; clear(); },
   };
 }
 function dueFromWords(found) {
@@ -2604,7 +2610,7 @@ function sheetArrive(dialog, from = null) {
   const frames = calm.matches ? [{ opacity: 0 }, { opacity: 1 }]
     : wide.matches ? [{ opacity: 0, transform: 'translateY(-14px) scale(0.97)' }, { opacity: 1, transform: 'none' }]
     : [{ transform: from ?? 'translateY(100%)' }, { transform: 'none' }];
-  const timing = calm.matches ? { duration: 120 } : wide.matches ? { duration: MOTION.move, easing: MOTION.out } : { duration: MOTION.enter, easing: MOTION.drawer };
+  const timing = calm.matches ? { duration: 120 } : wide.matches ? { duration: MOTION.move, easing: MOTION.out } : { duration: MOTION.enter, easing: MOTION.drawer, composite: 'add' };   // (on a phone, added to a change of height still sliding it: growSheet)
   const move = dialog.sheetMove = dialog.animate(frames, timing);
   afterMotion(move, () => { if (dialog.sheetMove === move) dialog.sheetMove = null; });
 }
@@ -2616,7 +2622,7 @@ function openSheet(dialog, { cue = 'sheet' } = {}) {
   if (dialog.open) return;
   syncViewport();
   // still leaving from a moment ago: it turns round from where it is
-  const from = dialog.classList.contains('leaving') && !wide.matches && !calm.matches ? `translateY(${shownY(dialog)}px)` : null;
+  const from = dialog.classList.contains('leaving') && !wide.matches && !calm.matches ? `translateY(${sheetY(dialog)}px)` : null;
   dialog.leave?.();
   dialog.classList.remove('dragging');
   dialog.style.transform = '';
@@ -2635,7 +2641,7 @@ function leaveSheet(dialog, { speed = 0 } = {}) {
   if (!dialog.quietClose) cueSoft('dismiss');
   dialog.quietClose = false;
   if (!dialog.open) return null;
-  const down = shownY(dialog), height = dialog.offsetHeight, dim = Number(dialog.style.getPropertyValue('--dim') || 1);
+  const down = sheetY(dialog), height = dialog.offsetHeight, dim = Number(dialog.style.getPropertyValue('--dim') || 1);
   dialog.sheetMove?.cancel();
   return () => {                                // run once the sheet has really closed
     dialog.classList.remove('dragging');
@@ -2647,10 +2653,10 @@ function leaveSheet(dialog, { speed = 0 } = {}) {
     dialog.before(scrim);
     const exit = calm.matches ? [{ opacity: 1 }, { opacity: 0 }]
       : wide.matches ? [{ transform: 'none', opacity: 1 }, { transform: 'translateY(-10px) scale(0.97)', opacity: 0 }]
-      : [{ transform: `translateY(${down}px)` }, { transform: 'translateY(104%)' }];
+      : [{ transform: `translateY(${down}px)` }, { transform: `translateY(${Math.ceil(height * 1.04)}px)` }];     // (in px: a change of height may still end on the way out)
     // about two thirds of the arrival; a thrown sheet keeps the speed it was thrown at
     const duration = calm.matches ? 120 : wide.matches ? MOTION.quick : speed > 0.3 ? Math.max(140, Math.min(260, (height - down) / Math.max(speed, 1.4))) : 240;
-    const move = dialog.animate(exit, { duration, easing: MOTION.drawer, fill: 'forwards' });
+    const move = dialog.animate(exit, { duration, easing: MOTION.drawer, fill: 'forwards', composite: calm.matches || wide.matches ? 'replace' : 'add' });
     const fade = scrim.animate([{ opacity: dim }, { opacity: 0 }], { duration: calm.matches ? 120 : Math.max(duration, 200), easing: MOTION.out, fill: 'forwards' });
     let over = false;
     dialog.leave = () => {
@@ -2663,26 +2669,68 @@ function leaveSheet(dialog, { speed = 0 } = {}) {
     fade.finished.catch(() => {});
   };
 }
-// A sheet whose content changes height (a confirm block, a date chip, an answer from the server) takes its new
-// height in one move: its top edge glides there and its buttons stay where the thumb is. A small sheet only (a
-// tall one keeps its height and scrolls), so following its height costs one small layout per frame.
+// A sheet whose content changes height (a date chip arriving or leaving) takes its new height in one move: its
+// top edge glides there and its buttons stay where the thumb is. A small sheet only (a tall one keeps its height
+// and scrolls).
+// On a phone nothing is laid out again while it moves, so typing (the keyboard is up) cannot hold it back: the
+// sheet takes the larger of its two heights at once (shrinking, it is held at the height it is drawn at until the
+// move is over) and is drawn at the other by sliding: its foot then hangs below the bottom edge, under the
+// keyboard, while its footer is held where it was drawn and its body is trimmed where the footer begins.
+// On a wide screen the sheet hangs from its top, and its round, shadowed bottom edge is on show: that edge follows
+// the height, one small layout a frame of a box of a dozen nodes.
+// (Mid-move, `sizing.lift()` is how far the slide has the sheet from its place: a drag or a close starts from there.)
 function growSheet(dialog, change) {
-  if (!dialog?.open || calm.matches || dialog.classList.contains('tall') || dialog.classList.contains('dragging')) { change(); return; }
-  const running = dialog.sizing;
-  const was = running ? dialog.getBoundingClientRect().height : dialog.offsetHeight;     // (turned round part-way: from the height on show)
-  running?.cancel();
+  const running = dialog?.sizing;
+  if (!dialog?.open || calm.matches || dialog.classList.contains('tall') || dialog.classList.contains('dragging')) { running?.end(); change(); return; }
+  const foot = dialog.querySelector(':scope > * > .sheet-foot'), body = dialog.querySelector(':scope > * > .sheet-body');
+  if (wide.matches || !foot || !body) {
+    const was = running ? dialog.getBoundingClientRect().height : dialog.offsetHeight;     // (turned round part-way: from the height on show)
+    running?.end();
+    change();
+    const now = dialog.offsetHeight;
+    if (Math.abs(now - was) < 2) return;
+    const size = dialog.animate([{ height: `${was}px` }, { height: `${now}px` }], { duration: MOTION.move, easing: MOTION.drawer });
+    const sizing = dialog.sizing = { lift: () => 0, end: () => size.cancel() };
+    afterMotion(size, () => { if (dialog.sizing === sizing) dialog.sizing = null; });
+    return;
+  }
+  const top = node => node.getBoundingClientRect().top;
+  const seen = { top: top(dialog), foot: top(foot) };         // where it is drawn now (turned round part-way: wherever the move has it)
+  running?.end();
   change();
-  const now = dialog.offsetHeight;
-  if (Math.abs(now - was) < 2) return;
-  const size = dialog.sizing = dialog.animate([{ height: `${was}px` }, { height: `${now}px` }], { duration: MOTION.move, easing: MOTION.drawer });
-  afterMotion(size, () => { if (dialog.sizing === size) dialog.sizing = null; });
+  const box = () => ({ top: top(dialog), foot: top(foot), gap: body.getBoundingClientRect().bottom - top(foot) });
+  const goal = box();
+  const short = (seen.foot - seen.top) - (goal.foot - goal.top);     // how much shorter than it is drawn it has become
+  if (Math.abs(short) < 2) return;
+  if (short > 0) dialog.style.minHeight = `${dialog.offsetHeight + short}px`;
+  const room = short > 0 ? box() : goal;                            // the box it is laid out in for the move
+  // drawn as `at`: the sheet slid by `lift`, its footer held `back` from its place, its body trimmed to meet it
+  const pose = at => { const lift = at.top - room.top; return { lift, back: at.foot - room.foot - lift }; };
+  const from = pose(seen), to = pose(goal);
+  const timing = { duration: MOTION.move, easing: MOTION.drawer, fill: 'forwards' };
+  const slide = dialog.animate([from, to].map(p => ({ transform: `translateY(${p.lift}px)` })), { ...timing, composite: 'add' });   // on top of an arrival or a finger
+  const moves = [slide,
+    foot.animate([from, to].map(p => ({ transform: `translateY(${p.back}px)` })), timing),
+    body.animate([from, to].map(p => ({ clipPath: `inset(0px 0px ${Math.max(0, room.gap - p.back)}px)` })), timing)];
+  const sizing = dialog.sizing = {
+    lift: () => from.lift + (to.lift - from.lift) * (slide.effect.getComputedTiming().progress ?? 1),
+    end() {
+      if (dialog.sizing !== sizing) return;
+      dialog.sizing = null;
+      dialog.style.minHeight = '';
+      for (const move of moves) move.cancel();
+    },
+  };
+  afterMotion(slide, sizing.end);
 }
+// Where a sheet is drawn, less a change of height that is still sliding it (that slide goes on, added on top).
+function sheetY(dialog) { return shownY(dialog) - (dialog.sizing?.lift() ?? 0); }
 // A sheet under a finger: it follows from wherever it is (caught mid-entrance, it carries on from there), gives
 // less and less upward, lifts its dimming as it comes down, and when let go either leaves at the finger's speed
 // or springs home. Where the speed would carry it decides, not only where it was let go.
 function sheetDrag(dialog) {
   const pace = speedometer();
-  const base = shownY(dialog), height = dialog.offsetHeight;
+  const base = sheetY(dialog), height = dialog.offsetHeight;
   let dy = base;
   dialog.sheetMove?.cancel();
   dialog.classList.add('dragging');
@@ -2701,7 +2749,7 @@ function sheetDrag(dialog) {
       dialog.style.transform = '';
       dialog.style.removeProperty('--dim');
       if (calm.matches || Math.abs(dy) < 0.5) return;
-      const home = dialog.sheetMove = dialog.animate([{ transform: `translateY(${dy}px)` }, { transform: 'none' }], { duration: MOTION.snapFor, easing: MOTION.snap });
+      const home = dialog.sheetMove = dialog.animate([{ transform: `translateY(${dy}px)` }, { transform: 'none' }], { duration: MOTION.snapFor, easing: MOTION.snap, composite: 'add' });
       afterMotion(home, () => { if (dialog.sheetMove === home) dialog.sheetMove = null; });
     },
   };

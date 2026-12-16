@@ -6,25 +6,37 @@ in grey boxes, with its length and the limit. Replace `YOUR-DOMAIN` with the add
 Written in US English ("colorful"), for the English-speaking stores. The app is English only, so do not add
 other languages yet.
 
-Two marks show sentences that are only true once other work is in the build you upload. If that work is not
-in, use the fallback beside the mark.
+## Read this before pasting anything
 
-- **[rewards]** needs the new reward ladder (themes, sound packs and finales unlocked by tasks swept).
-- **[reminders]** needs reminders working inside the iPhone app (they are local notifications there; see
-  `store/ios/README.md`, "Still to build").
+The boxes describe the app **once two branches are merged and deployed** (`store/README.md`, "What this kit
+assumes"). Three marks show what depends on more than that:
+
+- **[accounts]** needs the store-readiness branch: accounts anyone can open, deleting the account from inside
+  the app, the privacy, support and delete-account pages.
+- **[rewards]** needs the reward branch: one number, "tasks cleared", that unlocks themes, sound packs and
+  finales, the clean sweep, and the Rewards sheet.
+- **[try first]** is not in any box. These lines depend on the phone itself, on a second person or on a real
+  assistant app, and **none of them has been tried on a device**. They are listed under "Add after you have
+  seen it work"; add each one only once you have seen it work on your own iPhone. Some also need a change to
+  the app that is not built yet (`store/ios/README.md`, "Still to build").
+
+If you paste before a branch is in, use the fallback beside its mark, and come back when it is: the
+description can be changed with the next version, the promotional text at any time.
 
 ## App information
 
 | Field | Limit | Paste | Length |
 | --- | --- | --- | --- |
 | Name | 30 | `Quiet List: To-Do & Checklist` | 29 |
-| Subtitle **[reminders]** | 30 | `Calm task & reminder planner` | 28 |
-| Subtitle, fallback and later test | 30 | `Swipe to finish, sweep to calm` | 30 |
+| Subtitle | 30 | `Swipe to finish, sweep to calm` | 30 |
 | Primary category | | Productivity | |
 | Secondary category | | Lifestyle | |
 | Content rights | | Does not contain, show or access third-party content | |
 | Age rating | | Every question "None" or "No" (table below); the result should be 4+ | |
-| Privacy Policy URL | | `https://YOUR-DOMAIN/privacy` | |
+| Privacy Policy URL **[accounts]** | | `https://YOUR-DOMAIN/privacy` | |
+
+Later, once iPhone reminders are built and you have seen one arrive on your phone, the subtitle can become
+`Calm task & reminder planner` (28). Not before: the app does not offer reminders on iPhone yet.
 
 Check the name is free before anything else: in App Store Connect, **Apps → + → New App** tells you at once
 if the name is taken. Nobody has checked this yet.
@@ -34,17 +46,20 @@ if the name is taken. Nobody has checked this yet.
 Price: free (USD 0.00). No in-app purchases in 1.0. Availability: start with the United States, Canada, the
 United Kingdom, Ireland, Australia and New Zealand.
 
+Ireland is in the European Union, so it brings the EU trader question with it (under "Other declarations"
+below). If you would rather not answer it yet, leave Ireland out for now.
+
 ## Version 1.0
 
-### Promotional text (170)
+### Promotional text (170) **[rewards]**
 
-Can be changed at any time without a new review. **[rewards]**
+Can be changed at any time without a new review.
 
 ```
 A to-do list that gets quieter as you go. Swipe to finish, sweep the done pile away, and earn new themes and sounds as you clear. No account needed.
 ```
 
-Fallback without **[rewards]**:
+148 characters. Fallback without **[rewards]** (130):
 
 ```
 A to-do list that gets quieter as you go. Swipe a task to finish it, then sweep the done pile away in one pull. No account needed.
@@ -59,7 +74,7 @@ Write down what is on your mind. Swipe a task to finish it. When the done pile h
 
 FINISH WITH A SWIPE
 • Swipe right to finish a task, left to delete it. Every delete can be undone.
-• Pull down to add. Hold and drag to reorder. Spread two fingers to slip a task in between two others.
+• Pull down to add. Hold and drag to reorder.
 • Every gesture also has a plain button, so nothing is hidden.
 
 SWEEP IT CLEAN
@@ -76,7 +91,6 @@ TYPE IT, IT'S DATED
 • Type "dentist fri 3pm" and the task is set for Friday at 3:00.
 • Repeat daily, on weekdays, weekly or monthly.
 • A Today card gathers everything due or overdue, across all your lists.
-• Turn on reminders and a notification arrives at the time you set.
 
 MADE FOR REAL LISTS
 • Lists in thirty colors, each with its own emoji and a ring that fills as you finish.
@@ -89,45 +103,57 @@ MADE FOR REAL LISTS
 YOURS, AND PRIVATE
 • No account needed. Without one, your lists never leave your phone.
 • Make an account with a username and a password (no email address) to sync between your devices.
-• Share one list with one person: the groceries, the packing, the plan.
 • No ads. No analytics. No tracking.
 • Delete your account from inside the app whenever you like.
-• Works offline. Back up everything to a file that is yours.
-
-IF YOU USE AN AI ASSISTANT
-• With an account, an assistant that supports custom connectors (MCP) can add, tidy or tick off tasks for you. You approve the connection first, it only ever sees your own lists, and you can disconnect it at any time.
+• Copy a full backup of your lists whenever you like.
 
 No subscription.
 ```
 
-What to change if work is missing from the build:
+1,936 characters as written.
 
-- Without **[rewards]**: replace the three lines under EARN NEW LOOKS with
-  `• Clear lists to earn trophies and new finales: fireworks, petals, shooting stars and more.` and
-  `• Ten themes, from deep Jewel to Blossom and Black Gold, five sound packs, and a Quiet mode with no sound at all.`
-  and change the second line under SWEEP IT CLEAN to `• Finish every task on a list and a finale plays.`
-- Without **[reminders]**: delete the line `• Turn on reminders and a notification arrives at the time you set.`
-- If the iPhone build ships without accounts: delete the second, third and fifth lines under YOURS, AND PRIVATE
-  and the whole IF YOU USE AN AI ASSISTANT block.
-- If "Download a backup file" does not save a file in the iPhone build (`store/ios/README.md`, "Still to
-  build"): change the last line under YOURS, AND PRIVATE to
-  `• Works offline. Copy a full backup of your lists whenever you like.`
+**If a branch is not in yet:**
+
+| Mark | Change |
+| --- | --- |
+| **[rewards]** | Replace the first two lines under EARN NEW LOOKS with `• Clear lists to earn trophies and new finales: fireworks, petals, shooting stars and more.` (keep the third), and the second line under SWEEP IT CLEAN with `• Finish every task on a list and a finale plays.` |
+| **[accounts]** | Do not submit: Apple requires in-app account deletion from any app that lets people make an account. |
+| iPhone build signed out only (`store/ios/README.md`, step 4 of "Try these first") | Delete the second and fourth lines under YOURS, AND PRIVATE. |
+
+**Add after you have seen it work [try first]:** each line below, at the place given, once the condition is
+true on your own iPhone. Leave out any that did not work.
+
+| Add | Where | Only when |
+| --- | --- | --- |
+| `• Spread two fingers to slip a task in between two others.` | after "Pull down to add…" | the spread worked under your own fingers |
+| `• Turn on reminders and a notification arrives at the time you set.` | after "A Today card…" | iPhone reminders are built (`store/ios/README.md`) and one arrived on your phone |
+| `• Share one list with one person: the groceries, the packing, the plan.` | after "Make an account…" | invitation links are built for the iPhone app (`store/ios/README.md`) and you and a second person, each on a real phone, have shared a list |
+| `• Works with no connection at all.` | after "No account needed…" | the Airplane Mode test in `store/ios/README.md` passed |
+| `• Back up everything to a file that is yours.` in place of `• Copy a full backup of your lists whenever you like.` | the last line under YOURS, AND PRIVATE | "Download a backup file" is built for the iPhone app and saved a file on your phone |
+| the two lines of the block below, with an empty line before | before "No subscription." | you connected a real assistant app to a real account and it added a task (only the official client library has been tried) |
+
+```
+IF YOU USE AN AI ASSISTANT
+• With an account, an assistant that supports custom connectors (MCP) can add, tidy or tick off tasks for you. You approve the connection first, it only ever sees your own lists, and you can disconnect it at any time.
+```
+
+All of them together bring the description to about 2,350 characters, well inside the limit.
 
 ### Keywords (100)
 
-Commas, no spaces. None of these repeats a word from the name or subtitle, which Apple already indexes.
+Commas, no spaces. None of these repeats a word from the name or either subtitle, which Apple already indexes.
 
 ```
-todo,simple,minimal,daily,grocery,shopping,shared,notes,organizer,focus,habit,streak,swipe,theme
+todo,simple,minimal,daily,grocery,shopping,organizer,focus,streak,recurring,colorful,today,theme
 ```
 
-96 characters. Do not add "widget", "siri" or "watch": the app has none of them.
+96 characters. Do not add "widget", "siri", "watch" or "reminder": the app has none of them on iPhone yet.
 
 ### URLs, version, copyright
 
 | Field | Paste |
 | --- | --- |
-| Support URL | `https://YOUR-DOMAIN/support` |
+| Support URL **[accounts]** | `https://YOUR-DOMAIN/support` |
 | Marketing URL (optional) | `https://YOUR-DOMAIN/` |
 | Version | `1.0` |
 | Copyright | `2026 YOUR NAME` (the name on your developer account) |
@@ -152,15 +178,17 @@ Upload in this order. **App Store Connect → your app → 1.0 Prepare for Submi
 1. `01-finish-with-a-swipe.jpg` 2. `02-sweep-it-clean.jpg` 3. `03-earn-new-looks.jpg` **[rewards]**
 4. `04-type-it-its-dated.jpg` 5. `05-all-your-lists.jpg`
 
-The first three are what search results show. Frame 3 says "Earn new looks."; until **[rewards]** is in, the
-screen under it shows trophies, so retake the set (`node tools/store-shots.mjs`) before uploading. If Apple's
-upload screen asks for one size only, give it that one. Set the app to iPhone only in Xcode, or Apple will ask
-for iPad screenshots too.
+The first three are what search results show. Frame 3 ("Earn new looks.") is made only from a build that has
+the Rewards sheet: until the reward branch is in, the folder holds four pictures and you upload those four.
+Retake the whole set from the final build before uploading (`node tools/store-shots.mjs`, then look at every
+picture). If Apple's upload screen asks for one size only, give it the 6.9" set. Set the app to iPhone only in
+Xcode, or Apple will ask for iPad screenshots too.
 
 ### App icon
 
 The icon comes from the build, not from this page. `store/graphics/app-store-icon-1024.png` is the file to put
-in the Xcode project (`store/ios/README.md`).
+in the Xcode project (`store/ios/README.md`). It is drawn from the logo in `store/logo.txt`: choose the logo
+first (`store/README.md`, step 2).
 
 ## Age rating answers
 
@@ -195,5 +223,5 @@ Answers and where each one comes from: `privacy-answers.md`.
 | --- | --- |
 | Export compliance (encryption) | Uses only the encryption built into the system (HTTPS). Exempt. Setting `ITSAppUsesNonExemptEncryption` to `NO` in Xcode stops the question being asked on every upload. |
 | Advertising identifier (IDFA) | No |
-| EU trader status | Your own decision and details. This kit cannot answer it for you. |
+| EU trader status | Required because the list of countries includes Ireland, an EU country: the EU's Digital Services Act makes every app sold in the EU say whether its developer is a trader, and Apple does not show an app in the EU until this is answered. A trader's address, phone and email are shown on the EU listing. Which you are is your own decision (a business, or someone earning from the app, is usually a trader); this kit cannot make it for you. Google asks the same question in the Play Console. |
 | Content rights | No third-party content |

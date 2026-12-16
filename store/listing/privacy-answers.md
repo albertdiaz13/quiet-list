@@ -1,16 +1,25 @@
 # Privacy answers: App Store privacy label and Google Play Data safety
 
 Both stores ask what the app collects. These are the answers, each with the place in the code or the privacy
-page that proves it, so you can defend it if a reviewer asks. They describe the app once the store-readiness
-work (account deletion, recovery code, privacy pages) is merged. File names are from the repository root.
+page that proves it, so you can defend it if a reviewer asks. File names are from the repository root.
+
+**[accounts]** They describe the app once the store-readiness branch is merged and deployed (account deletion,
+recovery code, the privacy, support and delete-account pages, `/api/meta`). Without it, `dist/privacy.html`,
+`dist/delete-account.html`, the recovery table and the delete URL below do not exist, and neither store's
+form can be answered truthfully: do not fill them in before the first gate in `store/README.md` is passed.
 
 They are a reading of the code, not legal advice. If the code changes, the last section says what to revisit.
 
 ## 1. What the app really stores and sends
 
-Without an account nothing leaves the phone: lists are kept in the app's own storage (`dist/store.js`), and
-the only requests are for the app's own files and one question, "is anyone signed in?", that carries no data
-(`checkSession()` in `dist/app.js`).
+Without an account nothing leaves the phone: lists are kept in the app's own storage (`dist/store.js`). The
+only requests are for the app's own files and for three things that carry no list data:
+
+- "is anyone signed in?" when the app opens (`GET /api/session`, `checkSession()` in `dist/app.js`);
+- the support address and whether sign-up is open, when someone opens the Privacy, Support or Delete account
+  page (`GET /api/meta`, sent without cookies, in `dist/pages.js`);
+- the name of the list and of the person who shared it, when someone opens an invitation link (`GET
+  /api/invites/<code>`, `dist/app.js`, "joining a list someone shared").
 
 With an account, the server keeps the following. The table names are the ones created at the top of
 `server/app.js` (`SCHEMA` to `SCHEMA_4`).
@@ -39,8 +48,8 @@ Who else touches data:
 | The provider of an AI assistant | The lists and tasks the assistant reads | Only if the person connects one and approves it on the consent page | `/oauth/authorize` and `/mcp` in `server/app.js` |
 
 No third-party code runs in the app at all. The page's own security rule forbids it:
-`default-src 'none'; script-src 'self'; connect-src 'self'` (line 5 of `dist/index.html`, and sent again by
-the server as `APP_CSP`). The font is served by the app itself (`dist/fonts/`). The server logs only the kind
+`default-src 'none'; script-src 'self'; connect-src 'self'` (line 6 of `dist/index.html`, and sent again by
+the server as `APP_CSP` in `server/app.js`). The font is served by the app itself (`dist/fonts/`). The server logs only the kind
 of an error, never a request or a list (`console.error('server error:', …)`).
 
 ## 2. App Store: App Privacy

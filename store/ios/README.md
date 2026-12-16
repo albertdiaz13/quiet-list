@@ -69,7 +69,8 @@ Click **App** at the top of the left column, then the **App** target.
 4. **Signing & Capabilities.** Tick "Automatically manage signing" and choose your Team. No capability needs
    adding: local notifications and the badge need none.
 5. **App icon.** In the left column open `Assets` → `AppIcon` and drop
-   `store/graphics/app-store-icon-1024.png` on it.
+   `store/graphics/app-store-icon-1024.png` on it. It is drawn from the logo in `store/logo.txt`; if the logo
+   changes (`node tools/use-logo.mjs <name>`), drop the new file on it again.
 6. **Launch screen.** Open `LaunchScreen.storyboard`, delete the picture in it (Capacitor's own splash), and
    set the view's Background to the custom colour `#09081C`.
 7. **Info.** Add the row `ITSAppUsesNonExemptEncryption` = `NO` (the app uses only the system's HTTPS).
@@ -98,18 +99,24 @@ These are the parts most likely to need fixing, in the order to try them.
    there. (The second copy only matters when iOS empties the web view's storage, which cannot be made to
    happen by hand; the desktop check below covers that path.)
 6. **VoiceOver.** Turn it on and walk the Lists screen and one task.
+7. **No stray outlines.** Open a list, then tap the back arrow: the list's card on the Lists screen should not
+   wear an outline. If it does, that is the app's keyboard-focus ring showing after a touch (`.tile
+   :focus-visible` in `dist/style.css`, set by `showHome()` in `dist/app.js`), an app fault to fix there. The
+   screenshots clear it before each picture, so they cannot show it either way.
 
 ## Still to build (in `dist/`, so not part of this kit)
 
-The shell is ready for these, but the app does not ask for them yet. Each is small. Until they are done, do
-not claim them in the listing or the review notes.
+The shell is ready for these, but the app does not ask for them yet. Most are small; invitation links are the
+one with a decision in it. Until each is done and seen working on an iPhone, do not claim it: the listing and
+the review notes keep these lines out of their boxes, in tables of what to add.
 
 | What | Where in the app | What to do |
 | --- | --- | --- |
 | Named haptics | `buzz()` in `dist/app.js` | `window.QuietNative?.haptic(name)` does not exist in the app yet (checked in every working copy). Call it with `tick`, `sweep`, `success`, `warning`; keep `navigator.vibrate` for Android. Works today without it, through the vibrate stand-in. |
 | Reminders | `reminderBlock()`, `pushReady()`, `ensureReminders()` | Inside the shell these say "add Quiet List to your Home Screen", which is wrong there and reads as a wrapped website. When `window.QuietNative?.reminders` exists: ask with `reminders.allow()`, and after every change call `reminders.sync([{ id, title, body, at }])` with each open task that has a time and "Remind me". No account is needed for these. |
 | Badge | `updateBadge()` | Works as it is, but iPhone shows it only after notifications are allowed, which today only the reminders change above will ask for. |
-| Share sheet | "Copy" beside the invitation link; Backup | Offer `QuietNative.share({ title, text, url })` for the invitation link. |
+| Invitation links (**must be done, or sharing hidden, before submitting**) | `shareLink` in the list's Share sheet: ``url: `${location.origin}${location.pathname}#join-…` `` | Inside the shell the page's address is `capacitor://localhost`, so the link handed to "Copy" is dead for the person who receives it. Build it from `window.QuietNative.server` when that is set (`https://YOUR-DOMAIN/#join-…`). Then decide how an invitation opened on an iPhone reaches the app: a joining link opens Safari, never the app, unless the shell claims the domain (Associated Domains in Xcode, `applinks:YOUR-DOMAIN`, plus an `apple-app-site-association` file the server sends at `/.well-known/`), or the app offers a "Paste an invitation link" entry that starts the same join screen. Joining in Safari and then signing in to the app with the same account works today. |
+| Share sheet | "Copy" beside the invitation link; Backup | Offer `QuietNative.share({ title, text, url })` for the invitation link, once the link itself is right (row above). |
 | Backup file | "Download a backup file" | A download link does not save a file in an iPhone web view. In the shell, hand the backup to the share sheet instead. "Copy backup as text" already works. |
 | Web-only words | `dist/support.html` "Putting the app on my phone"; "Saved in this browser only."; "The lists already in this browser…" | The bridge marks the page with `data-native="ios"`. Hide the install section when it is set, and say "on this device" in place of "in this browser". |
 | Version | `APP_VERSION` in `dist/account.js` | Says 0.8.0; the store version is 1.0. |
@@ -152,6 +159,9 @@ inside the app, no forced sign-in, a privacy policy link in the app.
 - Every plugin name and method the bridge calls exists in the published 8.x packages (read from their type
   definitions), and `capacitor:copy:after` is the hook name the 8.7.1 command-line tool runs, in this folder,
   after a copy.
+- The bridge decides that a request is for `/api/…` on the page's own address by comparing scheme and host,
+  not `origin`: `capacitor:` is not a web scheme, so its origin is opaque ("null"), and WebKit has not always
+  agreed with that. The desktop check below runs on `http`, so this part is reasoned, not run.
 - `node tools/check-ios-bridge.mjs` copies `dist/` as Capacitor would, runs `add-bridge.mjs` over the copy,
   opens it in Chromium with a stand-in for the native layer, and confirms: the app starts with the bridge on
   the page; finishing a task asks for a light haptic tap; the badge, share sheet, reminders and status bar
@@ -159,4 +169,5 @@ inside the app, no forced sign-in, a privacy policy link in the app.
   when the app leaves the screen and brought back if the web view's storage is found empty.
 
 That proves the wiring. It says nothing about how it feels in the hand, whether Xcode builds it first time, or
-what Apple decides.
+what Apple decides. The sign-in cookie and the "nothing changed" (304) answer through native requests remain
+unseen until step 4 of "Try these first".

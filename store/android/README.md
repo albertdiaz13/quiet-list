@@ -8,9 +8,11 @@ site and the same storage.
 (its manifest class loads it and reports no problem, and what it derives from the web manifest matches), but
 no Android project was generated, no phone was involved, and Android Studio was never opened.
 
-What you need: a computer (Mac, Windows or Linux) with Node 22 or later, about 2 GB of disk for the Android
-tools Bubblewrap downloads, and the site already live on your own domain. Steps marked **(you)** need your
-accounts.
+What you need: a computer (Mac, Windows or Linux) with Node 22 or later, **Bubblewrap 1.28.1 or later**,
+about 2 GB of disk for the Android tools Bubblewrap downloads, and the site already live on your own domain.
+Bubblewrap 1.28.1's project targets Android 16 (API level 36), which Google Play has required of new apps and
+updates since 31 August 2026; an older Bubblewrap builds an app Google refuses. Steps marked **(you)** need
+your accounts.
 
 ## Before you start
 
@@ -18,13 +20,21 @@ accounts.
 - You have decided the **package name**. It is permanent once published. The default is your address
   backwards plus `twa` (`lists.example.com` gives `com.example.lists.twa`); pass `--package` below for
   another, such as `com.yourname.quietlist`.
-- The launcher icon is taken from the site (`dist/icons/`). If you have picked a new logo, those files must be
-  updated and deployed first, or the app's icon will not match its Play listing.
+- **The logo is chosen and switched** (`store/README.md`, step 2): `node tools/use-logo.mjs <name>`, committed and
+  deployed. Bubblewrap copies the launcher icon from the site (`https://YOUR-DOMAIN/icons/icon-512.png` and
+  `maskable-512.png`) into the Android project when it makes or updates it (`bubblewrap init`, `bubblewrap
+  update`), so an app made before the switch keeps the old icon until it is updated and built again, and would
+  not match its Play listing.
+- Optional, for a clean notification icon: the switch also writes `dist/icons/monochrome-512.png`. Add it to
+  `"icons"` in `dist/manifest.webmanifest`, deploy, then run `node tools/twa-manifest.mjs --write` so the
+  Android settings pick it up:
+  `{ "src": "icons/monochrome-512.png", "sizes": "512x512", "type": "image/png", "purpose": "monochrome" }`.
 
 ## 1. Install Bubblewrap (once)
 
 ```bash
 npm install -g @bubblewrap/cli
+npm ls -g @bubblewrap/cli          # must say 1.28.1 or later
 ```
 
 The first command you run will offer to download a Java kit (JDK 17) and the Android command-line tools.
@@ -52,6 +62,15 @@ It asks about twenty questions. Press Enter for every one (the answers come from
 
 Back up `android.keystore` and both passwords somewhere safe (not in this repository, not in a chat). With
 Play App Signing a lost upload key can be replaced by Google, but it takes days.
+
+Check the Android version it builds for; it must say 36:
+
+```bash
+grep targetSdkVersion ~/quiet-list-android/app/build.gradle
+```
+
+If it says less, update Bubblewrap (`npm install -g @bubblewrap/cli@latest`) and run `bubblewrap update` in
+that folder.
 
 ## 3. Use the prepared settings
 
@@ -105,7 +124,13 @@ malformed. It is not in the code before that merge.)
    ```
 
    Each run rewrites `assetlinks.json` in that folder.
-3. Put the contents of that file, **on one line**, into the server's `ASSET_LINKS` setting:
+3. Print that file on one line, in `~/quiet-list-android`:
+
+   ```bash
+   node -e "console.log(JSON.stringify(require('./assetlinks.json')))"
+   ```
+
+   and copy the whole line into the server's `ASSET_LINKS` setting:
    Cloudflare dashboard → Workers & Pages → `quiet-list` → Settings → Variables and Secrets → Add → type
    **Secret**, name `ASSET_LINKS`. It looks like this:
 
@@ -122,17 +147,24 @@ malformed. It is not in the code before that merge.)
    key's fingerprint must match exactly), then uninstall the app and install it again. Do not clear Chrome's
    data for the site to fix this: that deletes lists saved without an account.
 
-## 7. The closed test (you): start it on day 1
+## 7. The closed test (you): start it on day 1 or 2
 
 A new personal developer account cannot publish until **12 testers have been opted in for 14 days in a row**.
+Google starts a closed test only once the app's setup is complete, and that includes the store listing, which
+every testing track shares. So the listing goes in first.
 
-1. **Test and release → Testing → Closed testing → Create track** (or use the "Alpha" track that is there).
-2. Testers: make an email list with 15 to 20 Google addresses, so that 12 remain if a few drop out.
-3. Create a release from the same `.aab` (Promote release → Closed testing), finish the items under
-   **App content** (`store/listing/google-play.md`), and send it for review.
-4. When it is approved, send testers the opt-in link from the track's **Testers** tab, and the script in
+1. **Main store listing**: paste `store/listing/google-play.md` and upload the icon, the feature graphic and
+   the phone screenshots (`store/graphics/`, `store/screenshots/android-phone/`; at least two screenshots).
+   They can all be replaced during the test.
+2. **App content**: finish every item (`store/listing/google-play.md`, `store/listing/privacy-answers.md`).
+3. **Test and release → Testing → Closed testing → Create track** (or use the "Alpha" track that is there).
+4. **Countries / regions** (a tab of that track): add every country your testers live in. A tester in a
+   country the track does not include cannot install the test.
+5. Testers: make an email list with 15 to 20 Google addresses, so that 12 remain if a few drop out.
+6. Create a release from the same `.aab` (Promote release → Closed testing) and send it for review.
+7. When it is approved, send testers the opt-in link from the track's **Testers** tab, and the script in
    `store/listing/review-notes.md`. The 14 days count from the moment the twelfth tester has opted in.
-5. On day 15: **Dashboard → Apply for production**, with the answers you prepared. Google usually replies
+8. On day 15: **Dashboard → Apply for production**, with the answers you prepared. Google usually replies
    within a week.
 
 Google also asks a new personal account to prove it has a real Android phone (Android 10 or later) through
@@ -157,9 +189,15 @@ cd ~/quiet-list-android && bubblewrap update --skipVersionUpgrade && bubblewrap 
   white at launch.
 - Lists made in Chrome before installing are there in the app.
 - Reminders: Settings → Reminders asks for the notification permission (Android 13 and later), "Send a test"
-  arrives, and the notification's small icon is not a blank square. If it is, the site needs a one-colour
-  icon in its manifest (see the report that came with this kit).
+  arrives, and the notification's small icon is not a blank square. If it is, add the one-colour icon to the
+  web manifest ("Before you start", above) and build again.
 - Long-press the icon: "Add to Brain dump" and "Open pinned list" open the right screens.
+- Two fingers spread between two tasks open a gap for a new one.
+- Open a list, tap the back arrow: the list's card should not wear an outline (the app's keyboard-focus ring
+  showing after a touch, an app fault in `dist/style.css` `.tile :focus-visible`).
 - Offline: Airplane Mode, open the app, add a task, go back online, it syncs.
 - The back gesture leaves the app from the Lists screen instead of showing a blank page.
 - TalkBack reads the Lists screen and a task, and the swipe alternatives work.
+
+Each line in `store/listing/google-play.md` under "Add after you have seen it work" goes into the listing only
+once its test here has passed.

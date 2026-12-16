@@ -1402,7 +1402,7 @@ dialog.stage::backdrop { background: var(--bg); }
   position: absolute; z-index: 6; left: 0; right: 0; bottom: calc(16px + var(--sab)); margin-inline: auto;
   display: flex; justify-content: center; padding: 0 16px; pointer-events: none; opacity: 0;
 }
-#push.above-toast { bottom: calc(92px + var(--sab)); }                 /* an Undo offer keeps its place; the pill sits above it */
+#push.above-toast { bottom: calc(38px + var(--toast-h, 54px) + var(--sab)); }   /* an Undo offer keeps its place; the pill sits above all of it (--toast-h: script) */
 #push.leaving { transition: opacity 0.22s ease-out, transform 0.32s var(--ease-out); }
 #push.leaving[data-stage="sweep"] { transition: opacity 0.12s ease-out, transform 0.3s var(--ease-out); }   /* it steps out smartly: the toast takes its place */
 @media (prefers-reduced-motion: reduce) { #push.leaving[data-stage="sweep"] { transition: none !important; } }   /* (with Reduce Motion the toast does not wait, so the pill does not linger) */
@@ -1492,20 +1492,28 @@ dialog.stage::backdrop { background: var(--bg); }
 :root:is([data-theme="light"], [data-theme="sunset"], [data-theme="blossom"], [data-theme="moonstone"]), :root:is([data-theme="light"], [data-theme="sunset"], [data-theme="blossom"], [data-theme="moonstone"]) .hue { --list-line: var(--tile); }
 
 /* ----- a list with nothing open ----- */
-/* Everything done: Sweep is the thing to do next. It wears the list's colour, and a soft ring breathes out from it. */
+/* Everything done: Sweep is the thing to do next. It wears the list's colour, and a soft ring breathes out from it a
+   few times, then rests: a list left all done does not nag. */
 .sweep-btn[data-ready] {
   position: relative; padding: 0 16px 0 13px; border-radius: 22px; font-weight: 700;
   background: var(--jewel); color: var(--on-tile); box-shadow: inset 0 1px 0 oklch(1 0 0 / 0.3), 0 10px 20px -10px var(--jewel-glow);
 }
 .sweep-btn[data-ready]::after {
   content: ""; position: absolute; inset: 0; border-radius: inherit; border: 2px solid var(--tile); opacity: 0; pointer-events: none;
-  animation: beckon 2.6s var(--ease-out) 0.5s infinite;
+  animation: beckon 2.6s var(--ease-out) 0.5s 3;
 }
 @keyframes beckon { 0% { opacity: 0.6; transform: none; } 60%, 100% { opacity: 0; transform: scale(1.16, 1.42); } }
 @media (hover: hover) { .sweep-btn[data-ready]:hover { background: var(--jewel); color: var(--on-tile); filter: brightness(1.08); } }
 .sweep-btn[data-ready]:focus-visible { outline-color: var(--ink); }
-.sweep-btn.invite { animation: invite 0.56s var(--spring) backwards; }
-@keyframes invite { from { opacity: 0.2; transform: scale(0.78); } }
+/* The moment the last task is done waits until its row has gone and the rows below have closed up, so nothing it
+   shows is crossed by them: the mark comes up where the row was as the row slides off it, the words once the Sweep
+   line has passed them, and the button steps forward. The button is shown at once and grows into place: faded in
+   slowly, a bright button over a dark room would pass through a muddy brown on the way. */
+.empty.cheer .empty-art { animation: cheer-in 0.6s var(--spring) 0.26s backwards; }
+@keyframes cheer-in { 0% { opacity: 0; transform: rotate(-6deg) scale(0.6); } 60% { opacity: 1; transform: rotate(7deg) scale(1.08); } }
+.empty.cheer :is(h2, p) { animation: fade-in 0.3s ease-out 0.2s backwards; }
+.sweep-btn.invite { animation: fade-in 0.08s linear 0.14s backwards, invite 0.5s var(--spring) 0.14s backwards; }
+@keyframes invite { from { transform: scale(0.94); } }
 /* Swept clean: one still line. After a clean sweep it is seen settling: three rows of waves dying down into it, then quiet. */
 .empty[data-kind="quiet"] .empty-art { transform: none; margin-bottom: 2px; }
 .empty-art .quiet-art { width: 120px; height: 64px; overflow: visible; }
@@ -1524,11 +1532,15 @@ dialog.stage::backdrop { background: var(--bg); }
 .empty.unsettled .quiet-art path { transform: scaleY(1); }
 .empty.unsettled .quiet-art g:is(:nth-child(1), :nth-child(3)) { opacity: 1; transform: none; }
 .empty.unsettled :is(h2, p) { opacity: 0; }
+/* and on a wide screen, where the card does not cover them, they are out of sight while it is up, and come back settling as it leaves */
+.empty-art .quiet-art { transition: opacity 0.3s ease-out; }
+#app:has(> #moment:not([hidden])) .empty.unsettled .quiet-art { opacity: 0; }
 @keyframes wave-rest { 0% { transform: scaleY(1); } 17% { transform: scaleY(-0.66); } 34% { transform: scaleY(0.42); } 51% { transform: scaleY(-0.24); } 68% { transform: scaleY(0.12); } 84% { transform: scaleY(-0.05); } 100% { transform: scaleY(0.02); } }
 @keyframes row-rest-a { 0%, 50% { opacity: 1; transform: none; } 88% { opacity: 0.5; } }
 @keyframes row-rest-b { 0%, 50% { opacity: 1; transform: none; } 88% { opacity: 0.5; } }
 
 /* ----- the Lists screen: tasks cleared, in a ring that fills toward the next reward; it opens Rewards ----- */
+.pulse-chip.kept { animation: none; }                       /* drawn again but already there: it does not come in again (script) */
 .tally-chip { position: relative; padding-left: 7px; cursor: pointer; transition: background-color 0.2s, transform 0.16s var(--ease-out); }
 .tally-chip::before { content: ""; position: absolute; inset: -6px -2px; }                      /* a full-size target for the thumb */
 .tally-chip:active { transform: scale(0.96); }
@@ -1551,7 +1563,7 @@ dialog.stage::backdrop { background: var(--bg); }
   background: var(--chrome); color: var(--ink); border: 1px solid var(--edge); box-shadow: var(--lift);
   -webkit-backdrop-filter: var(--frost); backdrop-filter: var(--frost);
 }
-#tally.above-toast { bottom: calc(90px + var(--sab)); }
+#tally.above-toast { bottom: calc(36px + var(--toast-h, 54px) + var(--sab)); }      /* above all of the toast, however many lines it takes */
 #tally.in { animation: tally-in 0.3s var(--ease-out) backwards; }
 #tally.leaving { opacity: 0; transform: translateY(8px); transition: opacity 0.2s ease-out, transform 0.24s var(--ease-in); }
 #tally:active { transform: scale(0.97); }
@@ -1576,14 +1588,28 @@ dialog.stage::backdrop { background: var(--bg); }
 
 /* ----- the cards: a clean sweep, and what a sweep unlocked. The screen dims; the toast and its Undo stay above it. ----- */
 #moment { position: absolute; inset: 0; z-index: 18; display: grid; place-items: center; padding: calc(24px + var(--sat)) 20px calc(104px + var(--sab)); }
-.moment-scrim { position: absolute; inset: 0; background: var(--scrim); animation: scrim-in 0.32s ease-out backwards; }
-/* A clean sweep turns the room down further than a sheet does and drains its colour (the noise turned down; and a
-   warm list dimmed this far would otherwise go brown), and one pass of light crosses it: the broom, once. The room
-   stays that way if an unlock card follows. */
-#moment.clean .moment-scrim {
-  overflow: hidden; background: linear-gradient(var(--scrim), var(--scrim)), var(--scrim);
+/* Behind either card the room loses its colour and is turned down: a warm list dimmed this far would otherwise go
+   brown. The colour goes first and quickly, and only then does the room darken, so no frame shows it dim and still
+   warm; leaving, the light comes back first and the colour after it. (The element itself never fades: its opacity
+   would bring back the colour and the light together.) */
+.moment-scrim {
+  position: absolute; inset: 0; background-color: var(--scrim);
   -webkit-backdrop-filter: saturate(0.2); backdrop-filter: saturate(0.2);
+  animation: scrim-drain 0.14s var(--ease-out) backwards, scrim-dim 0.32s ease-out backwards;
 }
+@keyframes scrim-drain { from { -webkit-backdrop-filter: saturate(1); backdrop-filter: saturate(1); } }
+@keyframes scrim-dim { from { background-color: transparent; } }
+/* While a card is up, what loops behind it holds still: drained and dimmed it is hardly seen, and every frame it
+   moves, the whole room behind the card has to be filtered again. */
+#app:has(> #moment:not([hidden])) #home::before,
+#app:has(> #moment:not([hidden])) .dock-btn.primary::before,
+#app:has(> #moment:not([hidden])) .dock-btn[data-on]::after,
+#app:has(> #moment:not([hidden])) .sweep-btn[data-ready]::after,
+#app:has(> #moment:not([hidden])) :is(.pulse-chip, .due-chip, .today-mark) svg { animation-play-state: paused; }
+/* A clean sweep turns the room down further than a sheet does (the noise turned down), and one pass of light crosses
+   it: the broom, once. The room stays that way if an unlock card follows. */
+#moment.clean .moment-scrim { overflow: hidden; }
+#moment.clean .moment-scrim::before { content: ""; position: absolute; inset: 0; background: var(--scrim); animation: scrim-in 0.32s ease-out backwards; }
 #moment[data-face="sweep"] .moment-scrim::after {         /* a narrow band, so the layer that travels is small */
   content: ""; position: absolute; top: -10%; bottom: -10%; left: -70%; width: 60%; pointer-events: none;
   background: linear-gradient(90deg, transparent, oklch(1 0 0 / 0.17) 50%, transparent);
@@ -1597,9 +1623,9 @@ dialog.stage::backdrop { background: var(--bg); }
   -webkit-backdrop-filter: var(--frost); backdrop-filter: var(--frost);
   animation: card-fade 0.16s ease-out backwards, card-rise 0.5s var(--ease-out) backwards;
 }
-/* The big one lands with a little weight, just after the dimming has begun. It is opaque almost at once and then
-   finishes its rise: a card that fades in slowly shows the screen behind it through its words. */
-#sweep-card { animation: card-fade 0.13s ease-out 0.06s backwards, card-rise 0.62s var(--spring) 0.06s backwards; }
+/* The big one lands with a little weight, just after the dimming has begun. It is whole and opaque from its first
+   frame and only rises: a card that fades in shows the screen behind it through its words. */
+#sweep-card { animation: card-rise 0.62s var(--spring) 0.06s backwards; }
 @keyframes card-fade { from { opacity: 0; } }
 @keyframes card-rise { from { transform: translateY(24px) scale(0.92); } }
 /* On the chord a light comes up behind the card, as if the room's one lamp were on it: a soft white glow swells
@@ -1616,29 +1642,29 @@ dialog.stage::backdrop { background: var(--bg); }
 .moment-card.turning { animation: card-turn 0.3s var(--ease-out) backwards; }               /* one card follows the other: it never shows the screen between them */
 @keyframes card-turn { from { transform: scale(0.955); } }
 #moment.leaving { pointer-events: none; }
-#moment.leaving .moment-scrim, #moment.leaving .moment-bloom { opacity: 0; transition: opacity 0.2s ease-out; }
+#moment.leaving .moment-scrim {
+  background-color: transparent; -webkit-backdrop-filter: saturate(1); backdrop-filter: saturate(1);
+  transition: background-color 0.2s ease-out, -webkit-backdrop-filter 0.08s ease-out 0.12s, backdrop-filter 0.08s ease-out 0.12s;
+}
+#moment.leaving .moment-scrim::before, #moment.leaving .moment-bloom { opacity: 0; transition: opacity 0.2s ease-out; }
 #moment.leaving .moment-card { opacity: 0; transform: scale(0.96); transition: opacity 0.16s ease-out, transform 0.2s var(--ease-in); }
 #moment[data-face="sweep"] { cursor: pointer; }
 .moment-title { font: 800 2.25rem/1.05 var(--font-display); letter-spacing: -0.03em; text-wrap: balance; overflow-wrap: anywhere; }
-/* its title is swept in, left to right, as the light crosses */
-#sweep-card .moment-title { animation: title-sweep 0.6s cubic-bezier(0.3, 0, 0.2, 1) 0.2s backwards; }
-@keyframes title-sweep { from { clip-path: inset(-10% 100% -10% 0); opacity: 0.4; } to { clip-path: inset(-10% -4% -10% 0); } }
 .moment-plus { margin-top: 12px; display: flex; align-items: center; gap: 8px; font-weight: 700; color: var(--muted); }
 #sweep-next { margin-top: 10px; }
-/* the "+N" is not there until it is earned: it pops in on the chord, counting */
-#sweep-card .moment-plus { opacity: 0; transform: translateY(6px) scale(0.9); transition: opacity 0.18s ease-out, transform 0.45s var(--spring); }
-#sweep-card.landed .moment-plus { opacity: 1; transform: none; }
 .moment-plus b {
   min-width: 46px; padding: 3px 11px; border-radius: 14px; background: var(--jewel); color: var(--on-tile); font-weight: 800; font-variant-numeric: tabular-nums;
   box-shadow: inset 0 1px 0 oklch(1 0 0 / 0.3);
 }
-.moment-ring, .rw-ring { position: relative; flex: none; width: 148px; height: 148px; display: grid; place-items: center; }
+.moment-ring, .rw-ring { position: relative; flex: none; width: 148px; height: 148px; display: grid; place-items: center; container-type: inline-size; }
 .moment-ring { margin: 2px 0 18px; }
 .moment-ring .ring, .rw-ring .ring { position: absolute; inset: 0; width: 100%; height: 100%; transform: rotate(-90deg); overflow: visible; }
 .moment-ring .ring circle, .rw-ring .ring circle { stroke-width: 9; }
 .moment-ring .ring-arc { transition: stroke-dasharray 0.95s var(--ease-out); }
 .moment-total { position: relative; display: grid; justify-items: center; }               /* (above the ring's drawing, which is laid over the whole box) */
-.moment-total b { font: 800 2.5rem/1 var(--font-display); letter-spacing: -0.03em; font-variant-numeric: tabular-nums; }
+/* the total is drawn to fit inside its ring: the more figures it has (--chars, set with it), the smaller they are, and
+   at any text size the ring's own width is the limit */
+.moment-total b { font: 800 2.5rem/1 var(--font-display); font-size: min(2.5rem, 125cqi / max(var(--chars, 3), 3.5)); letter-spacing: -0.03em; font-variant-numeric: tabular-nums; }
 .moment-total small { margin-top: 5px; font-size: 0.8125rem; font-weight: 700; color: var(--muted); }
 /* on the chord: the ring takes a breath and sends one ring of light outward */
 .moment-ring::after { content: ""; position: absolute; inset: 5px; border-radius: 50%; border: 2px solid var(--rw); opacity: 0; pointer-events: none; }
@@ -1671,6 +1697,18 @@ dialog.stage::backdrop { background: var(--bg); }
 .moment-actions > * { flex: 1; min-width: 0; padding: 0 12px; white-space: nowrap; }
 .moment-actions .quiet-btn { flex: 0 1 auto; padding: 0 18px; }
 #unlock-card :focus-visible { outline-color: var(--ink); }
+/* "Unlocked", over a single reward's name */
+.moment-kicker { margin-bottom: 4px; font-size: 0.8125rem; font-weight: 800; letter-spacing: 0.06em; text-transform: uppercase; color: var(--muted); }
+.moment-kicker:empty { display: none; }
+/* Three or more at once: the rows are smaller. On a small phone with large text the card can still be taller than the
+   room: then it scrolls, and the two buttons stay in sight at its foot, the rows passing under them (data-scrolls: script). */
+#unlock-card:not([data-count="1"], [data-count="2"]) .unlock-list { gap: 6px; }
+#unlock-card:not([data-count="1"], [data-count="2"]) .unlock-list li { padding: 6px 12px 6px 6px; }
+#unlock-card:not([data-count="1"], [data-count="2"]) .unlock-list .rw-swatch { width: 36px; height: 36px; }
+#unlock-card[data-scrolls] .moment-actions {
+  position: sticky; bottom: -22px; z-index: 1; margin: 20px -22px -22px; width: auto; padding: 12px 22px 22px;      /* (to the card's very edge, over its padding) */
+  background: oklch(var(--surface-hi-lc) var(--room-hue, var(--h))); box-shadow: 0 -10px 16px -12px oklch(0 0 0 / 0.45);
+}
 
 /* ----- a reward shown small: a theme in its own colours, a sound pack as its voice, a finale as a burst ----- */
 .rw-swatch {
@@ -1721,10 +1759,20 @@ dialog.stage::backdrop { background: var(--bg); }
 .rung .preview-btn { padding: 0 10px 0 8px; margin-right: -6px; border-radius: 22px; font-size: 0.8125rem; color: var(--ink); transition: background-color 0.2s, transform 0.16s var(--ease-out); }
 .rung .preview-btn:active { transform: scale(0.95); background: oklch(var(--ink-lc) var(--room-hue, var(--h)) / 0.1); }
 @media (hover: hover) { .rung .preview-btn:hover { background: oklch(var(--ink-lc) var(--room-hue, var(--h)) / 0.1); } }
+/* where the text is large for the width, Preview is its mark alone (it keeps its name for screen readers), and each
+   reward's name and line have the room */
+.rw-path { container-type: inline-size; }
+@container (max-width: 20em) {
+  .rung .preview-btn { min-width: 44px; justify-content: center; padding: 0; margin-right: -4px; }
+  .rung .preview-btn span { display: none; }
+}
 /* A finale previewed here plays over the sheet, which dims for exactly as long as it runs: light needs a dark stage. */
 #rewards-canvas { animation: stage var(--len, 2.6s) linear both; }
 @keyframes stage { 0%, 100% { background-color: transparent; } 9%, 82% { background-color: var(--scrim); } }
-/* What a preview or a choice says, pinned to the sheet's frame: it is never part of what scrolls, so nothing moves for it. */
+/* What a preview or a choice says, pinned to the sheet's frame: it is never part of what scrolls, so nothing moves for it.
+   The path keeps room at its foot for it while the sheet is open (--note-room: script), so the last reward can always
+   be scrolled out from under it. */
+#rewards-body { padding-bottom: max(18px, var(--note-room, 0px)); }
 .trying {
   position: absolute; z-index: 6; left: 0; right: 0; bottom: calc(88px + var(--sab)); margin-inline: auto; width: max-content; max-width: calc(100% - 32px);
   display: flex; align-items: center; gap: 10px; min-height: 44px; padding: 6px 18px; border-radius: 22px; overflow: hidden;
@@ -1748,8 +1796,12 @@ dialog.stage::backdrop { background: var(--bg); }
 }
 .lock-at svg { width: 13px; height: 13px; }
 .theme-card .lock-at { position: absolute; top: 13px; right: 13px; }
-/* on a sound pack it is a tag on the card's corner: the row has no room to spare for it on a narrow phone */
-.pack-card .lock-at { position: absolute; top: -9px; right: -5px; padding: 1px 7px 1px 5px; box-shadow: 0 2px 6px -2px oklch(0 0 0 / 0.35); }
+/* on a sound pack it follows the name, at the card's far end, or under the name where the row has no room for both:
+   laid over the card it would cover the name on a narrow phone with large text */
+[data-locked] > .pack-card { flex-wrap: wrap; row-gap: 2px; padding-block: 6px; }
+.pack-grid label { display: flex; }                         /* (and the cards in a row stay one height) */
+.pack-grid .pack-card { flex: 1; }
+.pack-card .lock-at { margin-left: auto; padding: 1px 7px 1px 5px; }
 
 @media (prefers-reduced-motion: reduce) {
   #trying-bar, .plus-fly { display: none !important; }

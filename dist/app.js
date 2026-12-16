@@ -142,7 +142,7 @@ const touchFirst = matchMedia('(pointer: coarse)');
 const sweptClean = list => !list.tasks.length && trashOf(state).some(entry => entry.kind === 'task' && entry.listId === list.id && entry.task.done);
 const emptyKind = list => (list.tasks.length ? 'done' : sweptClean(list) ? 'quiet' : 'fresh');
 function emptyWords(list) {
-  if (list.tasks.length) return ['All done', touchFirst.matches ? 'Pull up to sweep clean' : 'Press Sweep to sweep clean'];
+  if (list.tasks.length) return ['All done', touchFirst.matches ? 'Pull up to sweep clean' : 'Press Sweep clean'];
   if (sweptClean(list)) return ['All quiet', 'Swept clean. Nothing is waiting here.'];
   let sum = 0;
   for (const ch of list.id) sum = (sum + ch.charCodeAt(0)) % 997;
@@ -551,15 +551,17 @@ function paintMark(node, list, glyph) {
   ring.append(track, arc);
   node.replaceChildren(ring, glyph ? el('span', 'mark-icon', glyph) : el('span', 'mark-dot'));
 }
-// "4 done today · 3-day streak · 2 due": the Lists screen's pulse.
+// "4 done today · 3-day streak · 2 due": the Lists screen's pulse. It is drawn again on every change, but only a chip
+// new to the row comes in: one already there stays put (a sweep's answer on its count is not hidden by it blinking in).
 function renderPulse() {
   const today = localDay(), doneToday = daysOf(state)[today] ?? 0, streak = streakOf(state, today);
   const due = dueSummary();
-  const bits = [];
+  const bits = [], shown = new Set([...$('pulse').children].map(b => b.dataset.kind));
   const chip = (cls, iconName, text, label) => { const b = el('span', 'pulse-chip ' + cls); if (iconName) b.append(icon(iconName)); b.append(el('span', '', text)); if (label) b.setAttribute('aria-label', label); return b; };
   bits.push(chip('done', 'i-check', `${doneToday} done today`));
   if (streak > 0) { const flame = chip('streak', 'i-flame', `${streak}-day streak`); flame.dataset.hot = streak >= 7 ? '2' : streak >= 3 ? '1' : '0'; bits.push(flame); }
   bits.push(tallyChip());
+  for (const b of bits) { b.dataset.kind = b.classList[1]; b.classList.toggle('kept', shown.has(b.dataset.kind)); }
   $('pulse').replaceChildren(...bits);
   renderToday(due);
 }
@@ -652,8 +654,9 @@ function autosize(area) {
 /* ---------- navigation ---------- */
 function applyView() {
   app.dataset.view = view;
-  home.inert = !wide.matches && view !== 'home';
-  listPane.inert = !wide.matches && view !== 'list';
+  const held = !momentEl.hidden && !momentEl.classList.contains('leaving');     // a reward card is up: what is behind it is out of reach (not the toast's Undo)
+  home.inert = held || (!wide.matches && view !== 'home');
+  listPane.inert = held || (!wide.matches && view !== 'list');
 }
 // The Lists screen's address. It must not equal any element's id: browsers scroll to the element
 // whose id matches the address, which is what used to push the search field out of view.
@@ -815,7 +818,7 @@ async function setDone(taskId, done, li, { swiped = false, listId = null, staged
   const streakBefore = streakOf(state);
   act({ type: 'count_done', day: localDay(), ...(done ? {} : { undo: true }) });       // today's tally, for the streak
   const allDone = done && !list.tasks.some(t => !t.done);       // the last open task: nothing is earned yet; sweeping is what counts
-  announce((done ? 'Done: ' : 'Reopened: ') + task.text + (allDone ? '. All done. Sweep to clear the list.' : ''));
+  announce((done ? 'Done: ' : 'Reopened: ') + task.text + (allDone ? '. All done: ready to sweep clean.' : ''));
   if (done) { const t = performance.now(); run = t - lastDoneAt < RUN_WINDOW ? run + 1 : 1; lastDoneAt = t; } else run = 0;
   sound.play(allDone && !staged ? 'clear' : done ? 'done' : 'undone', { step: run - 1 });
   if (done) {
@@ -1816,12 +1819,13 @@ function sweepDone(listId, { tile = null, pill = false } = {}) {
   if (!isGuest(list)) ops.unshift({ type: 'award_sweep', listId });
   const onShow = list === current() && (view === 'list' || wide.matches);          // its tasks are on screen
   const was = onShow ? content.getBoundingClientRect().top : 0, leave = onShow ? doneLeaving() : null;
-  const from = sweepOrigin(tile, onShow);
+  const from = sweepOrigin(tile, onShow, pill);
   if (!act(ops, { toast: `Swept ${plural(count, 'done task')}`, undo: true })) return false;
   // The toast lands where the pill was asking: it waits for the pill to step out rather than fading in through it.
   if (pill && !calm.matches) for (const arriving of toast.getAnimations()) arriving.effect.updateTiming({ delay: 90, fill: 'backwards' });
   const total = sweptOf(state);
   if (!pill) sweepCue(count, clean);                                  // (a pull has already answered, at the moment it was let go)
+  listsEl.classList.remove('glint');      // (every tile is drawn again: a light pass still crossing them would play their entrance again)
   render({ flip: false });
   // swept clean: until its card has been and gone, the list's rest shows the noise (three rows of waves) that will settle
   if (clean && !calm.matches && list === current()) $('empty').classList.add('unsettled');
@@ -1844,11 +1848,13 @@ function sweepOf(list) {
 }
 // The sound and the tap of a sweep: a longer brush for more tasks, and for a clean sweep its own chord and pattern.
 const sweepCue = (count, clean) => { sound.play(clean ? 'cleansweep' : 'sweep', { count }); buzz(clean ? [14, 70, 14, 70, 34] : 22); };
-// Where the "+N" of a sweep sets out from: the swiped list's card, or the "N done" line it used to be. Measured before the redraw.
-function sweepOrigin(tile, onShow) {
-  const node = tile instanceof Element ? tile : onShow && view === 'list' ? $('done-toggle') : null;
-  const at = node?.getBoundingClientRect();
-  return at && at.width && at.bottom > 0 && at.top < innerHeight ? { x: at.left + Math.min(at.width / 2, 60), y: at.top + at.height / 2 } : null;
+// Where the "+N" of a sweep sets out from: the swiped list's card, the pill a pull let go of, or else the "N done"
+// line it used to be, if that is in sight below the list's header (it never sets out over the header, which the
+// list scrolls under). Measured before the redraw.
+function sweepOrigin(tile, onShow, pill) {
+  const node = tile instanceof Element ? tile : pill ? pushEl.querySelector('.push-icon') : onShow && view === 'list' ? $('done-toggle') : null;
+  const at = node?.getBoundingClientRect(), below = node === $('done-toggle') ? $('list-bar').getBoundingClientRect().bottom : 0;
+  return at && at.width && at.bottom > below + 8 && at.top < innerHeight ? { x: at.left + Math.min(at.width / 2, 60), y: Math.max(at.top + at.height / 2, below + 16) } : null;
 }
 // The list glides, as one piece, from where it was on screen (`was`, its top edge) to where it rests now: home
 // after a pull is let go, and down to its new end when a sweep has shortened it. One transform, run off the
@@ -3235,6 +3241,8 @@ const lockedWords = rung => `${rung.name} unlocks at ${fmt(rung.at)} tasks clear
 const clearedWords = total => `${fmt(total)} ${total === 1 ? 'task' : 'tasks'} cleared`;
 const toNext = total => { const to = progressTo(total); return `${fmt(to.left)} to ${to.next.name}`; };
 const STAR_WORDS = 'Another 500. A star for that.';
+// A line that is read out after another ends with one full stop, never two (the star's words bring their own).
+const sentence = words => (/[.!?]$/.test(words) ? words : `${words}.`);
 // What a sweep reached, as the pill and the clean-sweep card both say it: one or two by name, more as a number.
 const unlockedWords = rungs => `${rungs.length > 2 ? `${rungs.length} rewards` : rungs.map(rung => rung.name).join(' and ')} unlocked`;
 // The line of news under a count. A star just collected is shown, not only named.
@@ -3307,9 +3315,9 @@ function puff(node, count, reach) {
 function allDoneMoment(list) {
   document.dispatchEvent(new CustomEvent('quiet:moment', { detail: { kind: 'alldone', listId: list.id } }));
   if (calm.matches || list !== current() || $('empty').hidden) return;
-  playOnce($('empty'), 'cheer');
-  playOnce($('clear-done'), 'invite');
-  puff($('empty-art'), 14, 56);
+  playOnce($('empty'), 'cheer', 900);
+  playOnce($('clear-done'), 'invite', 700);
+  setTimeout(() => puff($('empty-art'), 14, 56), 300);          // (once the row it would land on has gone: style.css)
 }
 
 /* What a sweep shows. `won`: { count, clean, before, total, counted, unlocked (rungs this sweep reached), star, sweeps },
@@ -3317,6 +3325,7 @@ function allDoneMoment(list) {
 const tallyPill = $('tally'), momentEl = $('moment'), sweepCard = $('sweep-card'), unlockCard = $('unlock-card');
 const CHORD = 360;                   // ms from here to the moment the clean-sweep sound lands on its held chord: the card's count, ring and finale start on it
 const ENTER = 140;                   // ms the clean-sweep card waits, so the swept rows are seen leaving before the room dims
+const COUNT = 560;                   // ms its count takes to go up; the finale waits for it, so nothing is thrown over the number while it counts
 const bloom = momentEl.querySelector('.moment-bloom');
 let momentTimers = [];               // everything a celebration has still to do, so a touch, a new sweep or Undo can call it off
 let pendingUnlock = null;            // rungs whose card follows the clean-sweep card
@@ -3324,6 +3333,7 @@ let shownUnlock = null;              // rungs on the unlock card now
 let unshown = [];                    // rungs the person's own sweeps reached whose card has not been on screen yet: a celebration
                                      // cut short (by the next sweep, Rewards or Undo) leaves them here for the next one to show
 const usedNow = new Map();           // kind -> what was in use before "Use it now", until the next sweep: Undo may have to put it back
+let momentFrom = null;               // what had focus when a card came up: it has it back when the card goes
 const later = (ms, run) => { momentTimers.push(setTimeout(run, ms)); };
 const rolling = new WeakMap();
 // Counts a number up on screen. With Reduce Motion, or nothing to count, it is simply there.
@@ -3340,6 +3350,7 @@ function roll(node, from, to, write, ms = 560) {
 }
 // Calls off whatever a celebration is showing or was about to show, at once.
 function clearMoments() {
+  const up = !momentEl.hidden;
   for (const timer of momentTimers) clearTimeout(timer);
   momentTimers = [];
   pendingUnlock = shownUnlock = null;
@@ -3349,6 +3360,7 @@ function clearMoments() {
   for (const fly of document.querySelectorAll('.plus-fly')) fly.remove();
   stopFinale($('finale'));
   settleChip();
+  if (up) { applyView(); giveBackFocus(); releaseBack(); }
 }
 // Undo after a sweep: its cards go quietly, and a reward put to use from its unlock card goes back to what was in
 // use before, if the total no longer reaches it. (Call once the lists are back as they were.)
@@ -3374,16 +3386,19 @@ function celebrateSweep(list, won, from) {
   // (still reached, and not already put to use from Rewards meanwhile)
   unshown = [...new Set(unshown)].filter(rung => sweptOf(state) >= rung.at && choiceOf(rung.kind) !== rung.id).sort((a, b) => a.at - b.at);
   won.news = [...unshown];
-  if (!calm.matches) {                      // the count on the Lists screen answers, gently, and counts up with the rest
+  if (!calm.matches) {                      // the count on the Lists screen answers, gently; it counts up with the card (a pill does its own counting)
     const chip = $('tally-chip');
-    chip.querySelector('span').textContent = chipWords(won.before);
+    chip.querySelector('span').textContent = chipWords(won.clean ? won.before : won.total);
     playOnce(chip, 'swept', 1000);
     chip.animate([{ transform: 'none' }, { transform: 'scale(1.07)', offset: 0.3 }, { transform: 'none' }], { duration: 900, easing: 'cubic-bezier(0.16, 1, 0.3, 1)' });
   }
   if (won.clean) showCleanSweep(list, won); else showTally(won, from, list);
 }
-// The count on the Lists screen goes up together with the pill's or the card's, not ahead of it; and a celebration
-// cut short never leaves it part-way.
+// A total in a ring is drawn smaller the more figures it has (style.css); sized for the largest it will show, so it
+// keeps one size while it counts up.
+const fitTotal = (node, upTo) => node.style.setProperty('--chars', String(fmt(upTo).length));
+// The count on the Lists screen goes up together with the card's, not ahead of it (beside a pill it is simply at the
+// new total: two numbers counting at once would be one too many); and a celebration cut short never leaves it part-way.
 const rollChip = won => roll($('tally-chip').querySelector('span'), won.before, won.total, chipWords);
 function settleChip() {
   const words = $('tally-chip').querySelector('span');
@@ -3398,7 +3413,8 @@ function showTally(won, from, list) {
   const words = total => `${fmt(total)} cleared`, share = reached || won.star ? 1 : now.share;
   sayNews($('tally-next'), news, won.star);
   $('tally-plus').textContent = `+${fmt(won.count)}`;
-  tallyPill.setAttribute('aria-label', `${clearedWords(won.total)}. ${news}. Open Rewards.`);
+  tallyPill.setAttribute('aria-label', `${clearedWords(won.total)}. ${sentence(news)} Open Rewards.`);
+  announce(`${clearedWords(won.total)}. ${sentence(news)}`);          // (the toast says what was swept; this, what it came to)
   tallyPill.classList.toggle('above-toast', !toast.hidden);
   tallyPill.classList.remove('in', 'caught', 'leaving');
   tallyPill.toggleAttribute('data-star', won.star);
@@ -3411,7 +3427,6 @@ function showTally(won, from, list) {
     tallyPill.classList.add('caught');
     roll($('tally-total'), won.before, won.total, words);
     setShare(tallyPill, share);
-    rollChip(won);
   };
   if (calm.matches) land();                 // (with Reduce Motion nothing travels or counts: the new total is simply there)
   else {
@@ -3422,8 +3437,9 @@ function showTally(won, from, list) {
   if (won.news.length) later(1300, () => showUnlock(won.news));
   later(calm.matches ? 4200 : 3400, () => { tallyPill.classList.add('leaving'); later(calm.matches ? 0 : 240, () => { tallyPill.hidden = true; }); });
 }
-// The "+N" of a sweep travels on a low arc from where the done tasks were to the counter, in the swept list's own
-// colour (from the Lists screen that is not the open list's). Returns how long it takes.
+// The "+N" of a sweep travels on an arc from where the done tasks were to the counter, in the swept list's own
+// colour (from the Lists screen that is not the open list's). It drops away at once and slows into the pill, so it
+// is soon off whatever it started over. Returns how long it takes.
 function flyPlus(text, list, from, to) {
   const frame = app.getBoundingClientRect(), fly = el('span', 'plus-fly'), chip = el('b', 'hue', text);
   fly.setAttribute('aria-hidden', 'true');
@@ -3432,20 +3448,26 @@ function flyPlus(text, list, from, to) {
   fly.append(chip);
   app.append(fly);
   const ms = Math.round(Math.min(520, 300 + Math.hypot(to.x - from.x, to.y - from.y) * 0.3)), gone = () => fly.remove();
-  // across at an even pace, down with a little lift first: the two together make the arc
-  fly.animate([{ transform: 'translateX(0)' }, { transform: `translateX(${to.x - from.x}px)` }], { duration: ms, easing: 'cubic-bezier(0.3, 0, 0.5, 1)', fill: 'forwards' });
-  chip.animate([{ transform: 'translateY(0) scale(0.7)', opacity: 0 }, { transform: 'translateY(-10px) scale(1)', opacity: 1, offset: 0.24, easing: 'cubic-bezier(0.5, 0, 0.9, 0.6)' }, { transform: `translateY(${to.y - from.y}px) scale(0.72)`, opacity: 0.9 }],
-    { duration: ms, fill: 'forwards' }).finished.then(gone, gone);
+  // across at an even pace and down quickly at first: the two together make the arc
+  fly.animate([{ transform: 'translateX(0)' }, { transform: `translateX(${to.x - from.x}px)` }], { duration: ms, easing: 'cubic-bezier(0.4, 0, 0.6, 1)', fill: 'forwards' });
+  chip.animate([{ transform: 'translateY(0) scale(0.8)', opacity: 0 }, { transform: `translateY(${(to.y - from.y) * 0.25}px) scale(1)`, opacity: 1, offset: 0.15 }, { transform: `translateY(${to.y - from.y}px) scale(0.72)`, opacity: 0.9 }],
+    { duration: ms, easing: 'cubic-bezier(0.2, 0.7, 0.3, 1)', fill: 'forwards' }).finished.then(gone, gone);
   return ms;
 }
 // One of the two cards, over a dimmed screen. The toast (and its Undo) stays above the dimming, within reach.
+// While it is up, nothing behind it can be reached (applyView), and Back closes it.
 function openMoment(card) {
   const turning = !momentEl.hidden && !momentEl.classList.contains('leaving');      // one card follows the other: the dimming stays as it is
   for (const other of [sweepCard, unlockCard]) other.hidden = other !== card;
   momentEl.dataset.face = card === unlockCard ? 'unlock' : 'sweep';
-  momentEl.classList.remove('leaving');
   card.classList.toggle('turning', turning);
-  if (!turning) { momentEl.hidden = true; void momentEl.offsetWidth; momentEl.hidden = false; }
+  if (!turning) {
+    if (momentEl.hidden) momentFrom = document.activeElement;
+    momentEl.classList.remove('leaving');
+    momentEl.hidden = true; void momentEl.offsetWidth; momentEl.hidden = false;
+  }
+  applyView();
+  holdBack();
   momentEl.dataset.openedAt = String(performance.now());
 }
 function closeMoment() {
@@ -3455,7 +3477,9 @@ function closeMoment() {
   pendingUnlock = null;
   settleChip();
   momentEl.classList.add('leaving');
-  later(calm.matches ? 0 : 200, () => { momentEl.hidden = true; momentEl.classList.remove('leaving', 'clean'); bloom.classList.remove('on'); });
+  applyView();
+  giveBackFocus();
+  later(calm.matches ? 0 : 200, () => { momentEl.hidden = true; momentEl.classList.remove('leaving', 'clean'); bloom.classList.remove('on'); releaseBack(); });
   // the noise turned down: as the last card of a clean sweep leaves, the rows behind it are seen settling to a still line
   const rest = $('empty');
   if (rest.classList.contains('unsettled')) {
@@ -3463,16 +3487,49 @@ function closeMoment() {
     playOnce(rest, 'settle', 2600);
   }
 }
+// As a card goes, focus goes back to where it was (or, if that was drawn again or put away meanwhile, as the Sweep
+// button is once the list is swept, to the screen's title).
+function giveBackFocus() {
+  const at = document.activeElement;
+  if (at && at !== document.body && !momentEl.contains(at)) return;
+  const there = momentFrom?.isConnected && !momentFrom.closest('[inert]') && momentFrom.getClientRects().length > 0;
+  const back = there ? momentFrom : view === 'list' ? $('title') : $('new-list');
+  back.focus({ preventScroll: true });
+}
+// Back (the phone's or the browser's) closes a card that is up, as it would a sheet, rather than leaving the screen
+// under it: while a card is up there is one more step in the history, taken back again when the card goes.
+let backStep = false, stepping = false, restep = false;
+function holdBack() {
+  if (backStep) return;
+  if (stepping) { restep = true; return; }            // (the last card's step is still being taken back: this one follows it)
+  try { history.pushState({ moment: true }, ''); backStep = true; } catch { /* a host may refuse: Escape and a touch still close it */ }
+}
+function releaseBack() {
+  restep = false;
+  if (!backStep) return;
+  backStep = false;
+  if (!history.state?.moment) return;                 // the history has moved on past it meanwhile: it is left where it is
+  stepping = true;
+  history.back();
+}
+addEventListener('popstate', () => {
+  if (stepping) { stepping = false; if (restep && !momentEl.hidden) { restep = false; holdBack(); } return; }
+  if (!backStep) return;
+  backStep = false;
+  if (momentEl.hidden || momentEl.classList.contains('leaving')) return;
+  if (momentEl.dataset.face === 'sweep') nextMoment(); else closeUnlock(false);
+});
 // A touch on the clean-sweep card moves things along: to the unlock card if one is waiting, or out of the way.
 function nextMoment() {
   if (pendingUnlock) showUnlock(pendingUnlock); else closeMoment();
 }
 // A clean sweep: the big moment. The swept rows are seen leaving, then the room dims and a calm card arrives with
-// the sound; on its held chord the count goes up, the ring closes on the next reward, a light comes up behind the
-// card and the chosen finale plays over everything. It leaves by itself, or at a touch.
+// the sound, already saying what was cleared; on its held chord the count goes up, the ring closes on the next
+// reward and a light comes up behind the card, and as the count lands the chosen finale plays over everything. It
+// leaves by itself, or at a touch.
 function showCleanSweep(list, won) {
   const was = progressTo(won.before), now = progressTo(won.total), reached = won.unlocked.length > 0;
-  const share = reached || won.star ? 1 : now.share, plus = n => `+${fmt(n)}`;
+  const share = reached || won.star ? 1 : now.share;
   sayNews($('sweep-next'), won.news.length ? unlockedWords(won.news) : won.star ? STAR_WORDS : toNext(won.total), won.star);
   $('sweep-count').textContent = won.sweeps === 1 ? 'Your first clean sweep' : `${fmt(won.sweeps)} clean sweeps`;
   sweepCard.toggleAttribute('data-star', won.star);
@@ -3483,23 +3540,27 @@ function showCleanSweep(list, won) {
     openMoment(sweepCard);
     document.dispatchEvent(new CustomEvent('quiet:moment', { detail: { kind: 'cleansweep', count: won.count, total: won.total, sweeps: won.sweeps, star: won.star } }));
   };
-  const land = () => {
-    sweepCard.classList.add('landed');
-    roll($('sweep-plus'), 0, won.count, plus, 620);
-    roll($('sweep-total'), won.before, won.total, fmt, 760);
-    setShare($('sweep-arc'), share);
-    rollChip(won);
-    // a light comes up behind the card, and the finale opens from the ring, as if closing it set it off
-    const card = sweepCard.getBoundingClientRect(), stage = momentEl.getBoundingClientRect();
-    Object.assign(bloom.style, { left: `${card.left + card.width / 2 - stage.left}px`, top: `${card.top + card.height / 2 - stage.top}px` });
-    bloom.classList.remove('on'); void bloom.offsetWidth; bloom.classList.add('on');
+  // the finale opens from the ring, as if closing it set it off
+  const finale = () => {
     const ring = sweepCard.querySelector('.moment-ring').getBoundingClientRect(), frame = app.getBoundingClientRect();
     runFinale(finaleChoice(), hueOf(list), $('finale'), { x: ring.left - frame.left + ring.width / 2, y: ring.top - frame.top + ring.height / 2 });
   };
-  $('sweep-plus').textContent = plus(0); $('sweep-total').textContent = fmt(won.before);
+  const land = () => {
+    sweepCard.classList.add('landed');
+    roll($('sweep-total'), won.before, won.total, fmt, COUNT);
+    setShare($('sweep-arc'), share);
+    rollChip(won);
+    // a light comes up behind the card
+    const card = sweepCard.getBoundingClientRect(), stage = momentEl.getBoundingClientRect();
+    Object.assign(bloom.style, { left: `${card.left + card.width / 2 - stage.left}px`, top: `${card.top + card.height / 2 - stage.top}px` });
+    bloom.classList.remove('on'); void bloom.offsetWidth; bloom.classList.add('on');
+    if (calm.matches) finale(); else later(COUNT, finale);
+  };
+  $('sweep-plus').textContent = `+${fmt(won.count)}`;
+  fitTotal($('sweep-total'), won.total); $('sweep-total').textContent = fmt(won.before);
   setShare($('sweep-arc'), was.next === now.next || reached ? was.share : 0);
   pendingUnlock = won.news.length ? won.news : null;
-  announce(`Clean sweep. ${clearedWords(won.count)}, ${fmt(won.total)} in all. ${$('sweep-next').textContent}.`);
+  announce(`Clean sweep. ${clearedWords(won.count)}, ${fmt(won.total)} in all. ${sentence($('sweep-next').textContent)}`);
   if (calm.matches) { open(); land(); } else { later(ENTER, open); later(CHORD, land); }
   later(pendingUnlock ? 2700 : calm.matches ? 5200 : 4400, nextMoment);
 }
@@ -3514,16 +3575,19 @@ function showUnlock(rungs) {
   settleChip();
   const one = rungs.length === 1 ? rungs[0] : null;
   unlockCard.dataset.count = String(rungs.length);
+  $('unlock-kicker').textContent = one ? 'Unlocked' : '';               // (several: the title says it)
   $('unlock-title').textContent = one ? one.name : `${rungs.length} rewards unlocked`;
   $('unlock-text').textContent = one ? UNLOCK_WORDS[one.kind] : 'Use them now, or choose later under Rewards.';
-  $('unlock-at').textContent = `You reached ${fmt(rungs.at(-1).at)} tasks cleared`;
+  $('unlock-at').textContent = `You've cleared ${fmt(sweptOf(state))} tasks.`;
   $('unlock-use').textContent = one ? 'Use it now' : 'Use them now';
   $('unlock-list').replaceChildren(...rungs.map(rung => {
     const li = el('li');
-    li.append(swatchEl(rung), el('b', '', rung.name), el('small', '', `${REWARD_KINDS[rung.kind]} · at ${fmt(rung.at)}`));
+    li.append(swatchEl(rung), el('b', '', rung.name), el('small', '', `${REWARD_KINDS[rung.kind]} · ${fmt(rung.at)} cleared`));
     return li;
   }));
   openMoment(unlockCard);
+  unlockCard.scrollTop = 0;
+  unlockCard.toggleAttribute('data-scrolls', unlockCard.scrollHeight > unlockCard.clientHeight + 1);
   sound.play('unlock'); buzz([12, 60, 24]);
   announce(one ? `Unlocked: ${one.name}. ${UNLOCK_WORDS[one.kind]}` : `${rungs.length} rewards unlocked: ${rungs.map(rung => rung.name).join(', ')}.`);
   document.dispatchEvent(new CustomEvent('quiet:moment', { detail: { kind: 'unlock', ids: rungs.map(rung => rung.id) } }));
@@ -3549,7 +3613,6 @@ function closeUnlock(use) {
     if (newest.has('sounds')) sound.demo(sound.pack); else sound.play(newest.has('theme') ? 'theme' : 'tick');
     announce(`${[...newest.values()].map(rung => rung.name).join(', ')} in use.`);
   }
-  (view === 'list' ? $('title') : $('new-list')).focus({ preventScroll: true });
 }
 momentEl.addEventListener('click', event => {
   if (performance.now() - Number(momentEl.dataset.openedAt) < 450) return;      // the second tap of a double tap on Sweep is not an answer
@@ -3566,6 +3629,8 @@ document.addEventListener('keydown', event => {
   }
 }, true);
 tallyPill.addEventListener('click', openRewards);
+// The pills that sit above the toast (this one, and a pull's) sit above all of it, however many lines it takes.
+new ResizeObserver(() => { if (!toast.hidden) app.style.setProperty('--toast-h', `${toast.offsetHeight}px`); }).observe(toast);
 // A new pull at the end of the list wants the spot above the toast for its own pill: this one steps out at once.
 document.addEventListener('quiet:push', event => { if (event.detail.stage === 'pull') tallyPill.hidden = true; });
 
@@ -3580,7 +3645,7 @@ function openRewards() {
 }
 function renderRewards() {
   const total = sweptOf(state), to = progressTo(total), stars = starsAt(total), streak = streakOf(state), sweeps = cleanSweepsOf(state);
-  $('rw-total').textContent = fmt(total);
+  fitTotal($('rw-total'), total); $('rw-total').textContent = fmt(total);
   setShare($('rw-arc'), to.share);
   $('rw-next').textContent = to.next.kind === 'star' ? 'Next: a gold star' : `Next: ${to.next.name}`;
   $('rw-left').textContent = `${fmt(to.left)} to go`;
@@ -3600,7 +3665,9 @@ function renderRewards() {
   paintPath();
 }
 // A line of short phrases joined by dots that, on a narrow phone, wraps between phrases and never inside one.
-const phrases = (...words) => { const line = el('span'); line.append(...words.flatMap((w, i) => [...(i ? [' · '] : []), el('span', 'phrase', w)])); return line; };
+// Each phrase keeps together with the dot after it: a line that wraps breaks only between phrases, and never starts
+// with a dot.
+const phrases = (...words) => { const line = el('span'); line.append(...words.flatMap((w, i) => [...(i ? [' '] : []), el('span', 'phrase', i < words.length - 1 ? `${w} ·` : w)])); return line; };
 // Each rung's state, written onto the rows already there, so choosing one never rebuilds (or moves) the list:
 // in use, unlocked (tap to use), next (with progress), or locked (and what unlocks it).
 function paintPath() {
@@ -3615,9 +3682,9 @@ function paintPath() {
     main.setAttribute('aria-pressed', String(used));
     main.toggleAttribute('aria-disabled', !open);
     const locked = el('span', 'sr', 'Locked. ');
-    const at = rung.at ? [`at ${fmt(rung.at)}`] : [];          // where on the path it is (the one there from the start has no total)
+    const at = rung.at ? [`${fmt(rung.at)} cleared`] : [];     // where on the path it is (the one there from the start has no total)
     meta.replaceChildren(...(state === 'use' ? [icon('i-check'), phrases(kind, ...at, 'In use')] : state === 'open' ? [phrases(kind, ...at, 'Tap to use')]
-      : state === 'next' ? [icon('i-lock'), locked, phrases(kind, ...at, `${fmt(to.left)} to go`)] : [icon('i-lock'), locked, phrases(kind, `at ${fmt(rung.at)} cleared`)]));
+      : state === 'next' ? [icon('i-lock'), locked, phrases(kind, ...at, `${fmt(to.left)} to go`)] : [icon('i-lock'), locked, phrases(kind, ...at)]));
     main.querySelector('.rung-bar').style.setProperty('--p', String(state === 'next' ? Math.round(to.share * 100) : 0));
     li.querySelector('.preview-btn').setAttribute('aria-label', `Preview ${rung.name}${open ? '' : ', still locked'}`);
   }
@@ -3632,6 +3699,10 @@ function tryNote(text, ms, stop = false) {
   note.style.setProperty('--ms', `${ms}ms`);
   note.toggleAttribute('data-timed', stop);
   note.hidden = true; void note.offsetWidth; note.hidden = false;
+  // room for it at the path's foot, kept until the sheet closes, so the last reward can be scrolled out from under it
+  // and nothing jumps when it goes
+  const body = $('rewards-body'), room = Math.round(body.getBoundingClientRect().bottom - (note.offsetParent.getBoundingClientRect().top + note.offsetTop) + 10);
+  if (room > (parseFloat(body.style.getPropertyValue('--note-room')) || 0)) body.style.setProperty('--note-room', `${room}px`);
   clearTimeout(tryTimer);
   tryTimer = setTimeout(() => { note.hidden = true; }, ms);
 }
@@ -3679,7 +3750,7 @@ $('rw-path').addEventListener('click', event => {
 $('trying-stop').addEventListener('click', () => stopTrying());
 $('open-rewards').addEventListener('click', openRewards);
 $('pulse').addEventListener('click', event => { if (event.target.closest('#tally-chip')) openRewards(); });
-rewardsDialog.addEventListener('close', () => { stopTrying(); clearTimeout(tryTimer); $('trying').hidden = true; stopFinale($('rewards-canvas')); });
+rewardsDialog.addEventListener('close', () => { stopTrying(); clearTimeout(tryTimer); $('trying').hidden = true; $('rewards-body').style.removeProperty('--note-room'); stopFinale($('rewards-canvas')); });
 
 // In Settings, a theme or sound pack not yet earned wears a padlock and its total. Choosing one explains why not,
 // and the choice stays where it was.
@@ -3697,7 +3768,10 @@ function refuseLocked(kind, radio) {
   if (canUse(kind, radio.value)) return false;
   $(`${kind}-${choiceOf(kind)}`).checked = true;
   sound.play('nope');
-  settingsStatus(`${lockedWords(rungOf(kind, radio.value))} Rewards shows the whole path.`);
+  settingsStatus(`${lockedWords(rungOf(kind, radio.value))} `);
+  const path = el('button', 'link-btn', 'See the whole path'); path.type = 'button';
+  path.addEventListener('click', openRewards);
+  $('settings-status').append(path);
   return true;
 }
 

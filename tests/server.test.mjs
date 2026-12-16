@@ -311,18 +311,21 @@ test('new changes sync through the server: insert position, move, bin and restor
   seen = (await phone.json('GET', '/api/state')).body.doc;
   assert.deepEqual(seen.lists[1].tasks.map(t => t.text), ['one', 'three']);
   assert.deepEqual(seen.trash, []);
-  // the tally counts only real clears, and the server decides, not the device
-  await send({ type: 'award_clear', listId: second });
-  assert.equal((await tablet.json('GET', '/api/state')).body.doc.stats, undefined, 'open tasks: no award');
-  await send({ type: 'update_item', listId: second, itemId: c, done: true }, { type: 'award_clear', listId: second }, { type: 'award_clear', listId: second });
-  assert.deepEqual((await tablet.json('GET', '/api/state')).body.doc.stats, { cleared: 1 });
+  // tasks cleared count only real sweeps, and the server decides, not the device
+  await send({ type: 'award_sweep', listId: second });
+  assert.equal((await tablet.json('GET', '/api/state')).body.doc.stats, undefined, 'nothing done: nothing counted');
+  out = await send({ type: 'update_item', listId: second, itemId: c, done: true }, { type: 'award_clear', listId: second }, { type: 'award_clear', listId: second });
+  assert.ok(out.results.every(r => r.ok), 'the old award, still sent by cached apps, is accepted');
+  assert.equal((await tablet.json('GET', '/api/state')).body.doc.stats, undefined, 'and finishing a list earns nothing by itself');
+  await send({ type: 'award_sweep', listId: second }, { type: 'clear_done', listId: second }, { type: 'award_sweep', listId: second });
+  assert.deepEqual((await tablet.json('GET', '/api/state')).body.doc.stats, { cleared: 0, swept: 1, sweeps: 1 }, 'one task swept from a list with nothing open; the empty list earns nothing more');
   // another account cannot touch any of it
   const stranger = await account('newops-stranger');
-  const tries = await stranger.json('POST', '/api/ops', { ops: [op({ type: 'transfer_item', listId: first.id, itemId: b, toListId: second }), op({ type: 'restore_trash', trashId: 't-' + a }), op({ type: 'award_clear', listId: second }), op({ type: 'empty_trash' })] });
-  assert.deepEqual(tries.body.results.map(r => r.ok), [false, true, false, true], 'foreign ids fail; the harmless ones act only on the stranger\'s own empty data');
+  const tries = await stranger.json('POST', '/api/ops', { ops: [op({ type: 'transfer_item', listId: first.id, itemId: b, toListId: second }), op({ type: 'restore_trash', trashId: 't-' + a }), op({ type: 'award_sweep', listId: second }), op({ type: 'award_clear', listId: second }), op({ type: 'empty_trash' })] });
+  assert.deepEqual(tries.body.results.map(r => r.ok), [false, true, false, false, true], 'foreign ids fail; the harmless ones act only on the stranger\'s own empty data');
   const strangers = (await stranger.json('GET', '/api/state')).body.doc;
   assert.ok(!JSON.stringify(strangers).includes('three') && strangers.stats === undefined);
-  assert.deepEqual((await phone.json('GET', '/api/state')).body.doc.stats, { cleared: 1 });
+  assert.deepEqual((await phone.json('GET', '/api/state')).body.doc.stats, { cleared: 0, swept: 1, sweeps: 1 });
 });
 
 test('the assistant connector has the everyday tools and none of the account, sharing or reward powers', async () => {
@@ -337,7 +340,7 @@ test('the assistant connector has the everyday tools and none of the account, sh
   for (const name of ['empty_trash', 'restore_trash', 'award_clear', 'award_sweep', 'count_done', 'transfer_item', 'replace_all', 'import_lists', 'resolve_proposal', 'share_list', 'unlink_list']) {
     assert.equal((await mcp(tokens.access_token, 'tools/call', { name, arguments: { list_id: list.id } })).body.error.code, -32602, name);
   }
-  // completing the last task through the assistant does not hand out a trophy
+  // completing the last task through the assistant earns nothing
   const added = (await tool(tokens.access_token, 'add_task', { list_id: list.id, text: 'only one' })).structuredContent.added;
   await tool(tokens.access_token, 'complete_task', { list_id: list.id, task_id: added.id });
   assert.equal((await phone.json('GET', '/api/state')).body.doc.stats, undefined);
@@ -393,9 +396,9 @@ test('share one list with one person: both edit it, everything else stays privat
   g = await view(guest);
   assert.ok(g.version > guestBefore, 'the guest\'s devices are told to refresh');
   assert.deepEqual(g.doc.lists[1].tasks.map(t => t.text), ['Bread', 'Oat milk', 'Eggs']);
-  // what the guest may NOT do: rename, recolour, delete or clear-count the list, move tasks out, or reach any other list by id
+  // what the guest may NOT do: rename, recolour or delete the list, earn from sweeping it, move tasks out, or reach any other list by id
   const tries = await guest.json('POST', '/api/ops', { ops: [
-    op({ type: 'update_list', listId: shop, name: 'Mine now' }), op({ type: 'delete_list', listId: shop }), op({ type: 'award_clear', listId: shop }),
+    op({ type: 'update_list', listId: shop, name: 'Mine now' }), op({ type: 'delete_list', listId: shop }), op({ type: 'award_clear', listId: shop }), op({ type: 'award_sweep', listId: shop }),
     op({ type: 'transfer_item', listId: shop, itemId: t2, toListId: g.doc.lists[0].id }), op({ type: 'transfer_item', listId: g.doc.lists[0].id, itemId: 'x', toListId: shop }),
     op({ type: 'add_item', listId: secret, id: randomUUID(), text: 'intruder' }), op({ type: 'update_item', listId: first.id, itemId: 'x', done: true }), op({ type: 'delete_list', listId: secret }),
     op({ type: 'link_list', id: secret, name: 'x', color: 'sage', owner: 'whoever' }), op({ type: 'add_proposal', proposal: {} }), op({ type: 'unlink_list', listId: shop }),
@@ -720,7 +723,7 @@ test('assistant tasks: star pins to the top, move within and across lists, delet
   assert.deepEqual(await texts(other.id), ['Delta']);
   assert.deepEqual((await ok(t, 'list_recently_deleted')).deleted.map(e => e.text).sort(), ['Alpha', 'Charlie']);
   assert.equal((await ok(t, 'clear_done_tasks', { list_id: other.id })).cleared, 0);
-  assert.equal((await view(owner)).doc.stats, undefined, 'no trophies or streak from the assistant');
+  assert.equal((await view(owner)).doc.stats, undefined, 'nothing is earned and no streak counted through the assistant');
 });
 
 test('assistant steps: add up to three, tick, untick, reword and remove', async () => {

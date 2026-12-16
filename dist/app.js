@@ -415,6 +415,11 @@ function leaveAsCopy(node) {
   app.append(copy);
   afterMotion(copy.animate([{ opacity: 1, transform: 'none' }, { opacity: 0, transform: 'scale(0.96)' }], { duration: MOTION.quick, easing: MOTION.out, fill: 'forwards' }), () => copy.remove());
 }
+// "No" to what was typed (a refused sign-in or list name): the field shakes, a few small swings that settle.
+function shake(node) {
+  if (calm.matches || !node) return;
+  node.animate([{ transform: 'none' }, { transform: 'translateX(-6px)' }, { transform: 'translateX(5px)' }, { transform: 'translateX(-3px)' }, { transform: 'none' }], { duration: 240, easing: 'ease-out' });
+}
 // A field that has just taken something in gives a soft ring of the accent colour (re-startable: no class to re-add).
 function ring(node) {
   if (calm.matches || !node) return;
@@ -2969,6 +2974,7 @@ $('list-form').addEventListener('submit', event => {
     }
   } catch (error) {
     $('list-error').textContent = error.message;
+    refuse(); shake($('list-name'));
     $('list-name').focus();
   }
 });
@@ -3164,12 +3170,30 @@ function renderSyncLine(status = {}) {
     else text = waiting ? 'Syncing…' : `Synced to your account (${account.username}).`;
   } else if (server) button = 'Sign in to sync';
   else text = 'Saved in this browser only. No account, no sync.';
-  line.textContent = text;
-  action.textContent = button;
+  if (line.textContent !== text) {
+    if (line.textContent && !calm.matches) line.animate([{ opacity: 0.35 }, { opacity: 1 }], { duration: 120, easing: 'linear' });
+    line.textContent = text;
+  }
+  if (action.textContent !== button) action.textContent = button;
   action.hidden = !button;
+  syncDot(!account || (status.signedOut ?? sync.isSignedOut()) ? 'none' : status.online === false ? 'offline' : (status.pending ?? sync.pending()) ? 'waiting' : 'synced');
   $('account-sync').textContent = account ? text.replace(/ \(.*\)\.$/, '.') : '';
 }
 $('sync-action').addEventListener('click', () => $('open-settings').click());
+// A small dot beside the app's name: nothing while all is synced; it pulses only after 600ms of waiting (a change that
+// syncs quickly shows nothing at all); steady amber while offline; a tick for a moment when the connection is back.
+// Always silent.
+let dotState = 'none', dotWait = 0, dotDone = 0;
+function syncDot(next) {
+  const dot = $('sync-dot');
+  if (!dot || next === dotState) return;
+  const was = dotState;
+  dotState = next;
+  clearTimeout(dotWait); clearTimeout(dotDone);
+  if (next === 'waiting') { dotWait = setTimeout(() => { if (dotState === 'waiting') dot.dataset.state = 'waiting'; }, 600); return; }
+  if (next === 'synced' && was === 'offline') { dot.dataset.state = 'back'; dotDone = setTimeout(() => { if (dotState === 'synced') delete dot.dataset.state; }, 1500); return; }
+  if (next === 'offline') dot.dataset.state = 'offline'; else delete dot.dataset.state;
+}
 
 function localListsExist() {
   try { return !!storage.getItem(STORAGE_KEY); } catch { return false; }
@@ -3274,14 +3298,15 @@ $('migrate-yes').addEventListener('click', () => {
 $('signup-toggle').addEventListener('click', () => { signingUp = !signingUp; $('login-error').textContent = ''; renderAccount(); });
 $('login-form').addEventListener('submit', async event => {
   event.preventDefault();
-  const error = $('login-error');
+  const error = $('login-error'), submit = $('login-submit');
   error.textContent = '';
-  $('login-submit').disabled = true;
+  submit.disabled = true;
+  submit.textContent = signingUp ? 'Creating your account…' : 'Signing in…';       // waiting is said, and nothing is emptied until the answer
   try {
     const body = { username: $('login-name').value, password: $('login-password').value };
     if (signingUp) body.setupCode = $('login-setup').value;
     const result = await api('POST', signingUp ? '/api/signup' : '/api/login', body);
-    if (!result.ok) { error.textContent = result.data?.error ?? 'That did not work. Try again.'; return; }
+    if (!result.ok) { error.textContent = result.data?.error ?? 'That did not work. Try again.'; refuse(); shake($('login-password')); return; }
     if (account && account.username !== result.data.user.username) sync.stop({ forget: true });
     $('login-password').value = ''; $('login-setup').value = '';
     signingUp = false;
@@ -3291,9 +3316,12 @@ $('login-form').addEventListener('submit', async event => {
     if (prefs.pushOn && pushReady() && Notification.permission === 'granted') ensureReminders();     // this device already allowed them: keep them going for this account
     settingsStatus('Signed in. Your lists now sync.');
     sound.play('open');                         // (a way in: 'done' belongs to tasks)
+    // the account section is brought to the top of the sheet and the signed-in panel rises into it
+    $('account')?.scrollIntoView({ block: 'start', behavior: calm.matches ? 'auto' : 'smooth' });
+    riseIn($('account-in').children);
   } catch {
     error.textContent = 'Could not reach the server. Check the connection and try again.';
-  } finally { $('login-submit').disabled = false; }
+  } finally { submit.disabled = false; submit.textContent = signingUp ? 'Create account' : 'Sign in'; }
 });
 $('logout').addEventListener('click', async () => {
   await sync.flush();
@@ -4560,7 +4588,7 @@ $('join-form').addEventListener('submit', async event => {
     if (!signedIn()) {
       const body = { username: $('join-name').value, password: $('join-password').value, ...(joinNew ? { inviteCode: joinCode } : {}) };
       const result = await api('POST', joinNew ? '/api/signup' : '/api/login', body);
-      if (!result.ok) { error.textContent = result.data?.error ?? 'That did not work. Try again.'; return; }
+      if (!result.ok) { error.textContent = result.data?.error ?? 'That did not work. Try again.'; refuse(); shake($('join-password')); return; }
       $('join-password').value = '';
       if (account && account.username !== result.data.user.username) sync.stop({ forget: true });
       listId = result.data.joined ?? null;

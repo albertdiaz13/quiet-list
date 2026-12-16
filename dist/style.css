@@ -1593,6 +1593,14 @@ dialog.stage::backdrop { background: var(--bg); animation: scrim-in var(--t-quic
   #banner:not(.trophy), #release-hint { opacity: 0; transform: translate(-50%, -12px) scale(0.96); }
 }
 #toast-undo { transition: transform var(--t-quick) var(--spring-snap), background-color var(--t-quick); }
+/* The sync dot beside the app's name (script: syncDot). The words in the sync line stay the full answer. */
+.sync-dot { width: 6px; height: 6px; margin-left: -4px; border-radius: 50%; align-self: center; flex: none; background: var(--muted); opacity: 0; transform: scale(0.6); transition: opacity var(--t-quick), transform var(--t-quick) var(--ease-out), background-color var(--t-quick); }
+.sync-dot[data-state] { opacity: 1; transform: none; }
+.sync-dot[data-state="waiting"] { background: var(--accent); animation: sync-wait 1.2s ease-in-out infinite alternate; }
+.sync-dot[data-state="offline"] { background: oklch(0.8 0.15 75); }
+.sync-dot[data-state="back"] { background: var(--accent); animation: sync-back var(--t-pop) var(--spring-pop); }
+@keyframes sync-wait { from { opacity: 0.4; } }
+@keyframes sync-back { from { transform: scale(0.4); } }
 /* A segmented control has one thumb, which slides to the chosen option (a finger moved it: the snap spring). */
 .segmented { position: relative; --n: 3; }
 .segmented.two { --n: 2; }

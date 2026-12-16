@@ -3068,10 +3068,23 @@ $('size-choice').addEventListener('change', event => { prefs.size = event.target
 $('theme-choice').addEventListener('change', event => {
   prefs.theme = event.target.value;
   savePrefs();
-  applyTheme();
-  paintBrowserChrome();
+  swapLook(() => { applyTheme(); paintChrome(); });
   sound.play('theme');
 });
+// A change of theme is seen arriving rather than cut: the new look is applied at once (so every control under the
+// finger is live), and a veil of the old room's colour, laid over everything including the open sheet, dissolves
+// into it. Dark to light is a short rise in brightness, never one frame of full light. (A captured transition was
+// tried here: while it runs, taps are lost, so it is not used.) With Reduce Motion, or without a top layer, it cuts.
+function swapLook(apply) {
+  if (calm.matches || !HTMLElement.prototype.showPopover) { apply(); return; }
+  const was = getComputedStyle(document.documentElement).backgroundColor;
+  apply();
+  const veil = el('div', 'look-veil');
+  veil.popover = 'manual'; veil.setAttribute('aria-hidden', 'true'); veil.style.background = was;
+  document.body.append(veil);
+  try { veil.showPopover(); } catch { veil.remove(); return; }
+  afterMotion(veil.animate([{ opacity: 0.9 }, { opacity: 0 }], { duration: 360, easing: MOTION.out, fill: 'forwards' }), () => veil.remove());
+}
 // A backup holds your own lists: not a list someone shares with you, not sharing markers, not pending suggestions.
 function backupDoc() {
   const doc = structuredClone(state);
@@ -3423,10 +3436,13 @@ $('harmony').addEventListener('click', event => {
   const own = state.lists.filter(list => !isGuest(list) && !list.link);
   const ops = own.map((list, i) => ({ type: 'update_list', listId: list.id, color: set[i % set.length] })).filter((op, i) => own[i].color !== op.color);
   if (!ops.length) { showToast('Your lists already wear these colours.'); return; }
-  if (!act(ops, { toast: `${b.textContent.trim()} colours on ${plural(own.length, 'list')}`, undo: true })) return;
+  // Settings steps aside first, so the colours can be seen arriving and the Undo is on show while it can be used
+  settingsDialog.quietClose = true;
+  settingsDialog.close();
+  if (!act(ops, { toast: `${b.textContent.trim()} colours on ${plural(own.length, 'list')}`, undo: true, toastDelay: 140 })) return;
   sound.play('theme');                          // (a fanfare is a reward's voice; this is the look changing)
   render({ flip: false });
-  if (!calm.matches) listsEl.querySelectorAll('.tile').forEach((tile, i) => tile.animate([{ filter: 'brightness(1.5) saturate(0.4)', transform: 'scale(0.97)' }, { filter: 'none', transform: 'none' }], { duration: 520, delay: Math.min(i, 10) * 40, easing: 'cubic-bezier(0.16, 1, 0.3, 1)', fill: 'backwards' }));
+  if (!calm.matches) listsEl.querySelectorAll('.tile').forEach((tile, i) => tile.animate([{ opacity: 0.4, transform: 'scale(0.97)' }, { opacity: 1, transform: 'none' }], { duration: MOTION.enter, delay: 120 + Math.min(i, 7) * MOTION.stagger * 1.5, easing: MOTION.out, fill: 'backwards' }));
 });
 
 /* ---------- due dates and reminders ---------- */

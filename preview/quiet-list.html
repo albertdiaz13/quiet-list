@@ -984,8 +984,8 @@ legend b { color: var(--ink); font-weight: 800; }
 .segmented.two { grid-template-columns: repeat(2, 1fr); }
 .segmented label { margin: 0; position: relative; }
 .segmented input { position: absolute; inset: 0; opacity: 0; margin: 0; cursor: pointer; }
-.segmented span { display: grid; place-items: center; min-height: 44px; padding: 0 6px; border-radius: 12px; font-size: 0.875rem; font-weight: 700; color: var(--muted); text-align: center; transition: background-color 0.2s, color 0.2s; }
-.segmented input:checked + span { background: var(--surface-hi); color: var(--ink); box-shadow: var(--shadow); }
+.segmented span { display: grid; place-items: center; min-height: 44px; padding: 0 6px; border-radius: 12px; font-size: 0.875rem; font-weight: 700; color: var(--muted); text-align: center; transition: color var(--t-quick); }
+.segmented input:checked + span { color: var(--ink); }
 .segmented input:focus-visible + span { outline: 3px solid var(--accent); outline-offset: 1px; }
 .slider-row { display: grid; grid-template-columns: auto minmax(0, 1fr) 3.2em; align-items: center; gap: 12px; min-height: 52px; margin-top: 8px; }
 .slider-row label { margin: 0; font-size: 0.875rem; color: var(--ink); }
@@ -1620,6 +1620,25 @@ dialog.stage::backdrop { background: var(--bg); animation: scrim-in var(--t-quic
   #banner:not(.trophy), #release-hint { opacity: 0; transform: translate(-50%, -12px) scale(0.96); }
 }
 #toast-undo { transition: transform var(--t-quick) var(--spring-snap), background-color var(--t-quick); }
+/* A segmented control has one thumb, which slides to the chosen option (a finger moved it: the snap spring). */
+.segmented { position: relative; --n: 3; }
+.segmented.two { --n: 2; }
+.segmented.four { --n: 4; }
+.segmented label { z-index: 1; }
+.segmented::before {
+  content: ""; position: absolute; top: 4px; bottom: 4px; left: 4px; width: calc((100% - 8px - (var(--n) - 1) * 4px) / var(--n));
+  border-radius: 12px; background: var(--surface-hi); box-shadow: var(--shadow); pointer-events: none;
+  transform: translateX(calc(var(--i, 0) * (100% + 4px))); transition: transform var(--t-snap) var(--spring-snap);
+}
+.segmented:has(label:nth-child(2) > input:checked) { --i: 1; }
+.segmented:has(label:nth-child(3) > input:checked) { --i: 2; }
+.segmented:has(label:nth-child(4) > input:checked) { --i: 3; }
+.segmented:not(:has(input:checked))::before { opacity: 0; }
+/* The room's slow drift rests while it cannot be seen: under an open list (phones) and behind a sheet. */
+@media (max-width: 899.98px) { #app[data-view="list"] #home::before { animation-play-state: paused; } }
+body:has(dialog.sheet[open]) #home::before { animation-play-state: paused; }
+/* A new look dissolves in from the old room's colour (script: swapLook). It lets every touch through. */
+.look-veil { position: fixed; inset: 0; width: auto; height: auto; max-width: none; max-height: none; margin: 0; padding: 0; border: 0; pointer-events: none; }
 /* copies that stand in for a moment: a card closing up (row-copy), a tile or the Today tile leaving (leaving-copy) */
 .row-copy, .leaving-copy { z-index: 4; pointer-events: none; list-style: none; }
 .row-copy { margin: 0; display: block; }
@@ -6749,10 +6768,23 @@ $('size-choice').addEventListener('change', event => { prefs.size = event.target
 $('theme-choice').addEventListener('change', event => {
   prefs.theme = event.target.value;
   savePrefs();
-  applyTheme();
-  paintBrowserChrome();
+  swapLook(() => { applyTheme(); paintChrome(); });
   sound.play('theme');
 });
+// A change of theme is seen arriving rather than cut: the new look is applied at once (so every control under the
+// finger is live), and a veil of the old room's colour, laid over everything including the open sheet, dissolves
+// into it. Dark to light is a short rise in brightness, never one frame of full light. (A captured transition was
+// tried here: while it runs, taps are lost, so it is not used.) With Reduce Motion, or without a top layer, it cuts.
+function swapLook(apply) {
+  if (calm.matches || !HTMLElement.prototype.showPopover) { apply(); return; }
+  const was = getComputedStyle(document.documentElement).backgroundColor;
+  apply();
+  const veil = el('div', 'look-veil');
+  veil.popover = 'manual'; veil.setAttribute('aria-hidden', 'true'); veil.style.background = was;
+  document.body.append(veil);
+  try { veil.showPopover(); } catch { veil.remove(); return; }
+  afterMotion(veil.animate([{ opacity: 0.9 }, { opacity: 0 }], { duration: 360, easing: MOTION.out, fill: 'forwards' }), () => veil.remove());
+}
 // A backup holds your own lists: not a list someone shares with you, not sharing markers, not pending suggestions.
 function backupDoc() {
   const doc = structuredClone(state);
@@ -7104,10 +7136,13 @@ $('harmony').addEventListener('click', event => {
   const own = state.lists.filter(list => !isGuest(list) && !list.link);
   const ops = own.map((list, i) => ({ type: 'update_list', listId: list.id, color: set[i % set.length] })).filter((op, i) => own[i].color !== op.color);
   if (!ops.length) { showToast('Your lists already wear these colours.'); return; }
-  if (!act(ops, { toast: `${b.textContent.trim()} colours on ${plural(own.length, 'list')}`, undo: true })) return;
+  // Settings steps aside first, so the colours can be seen arriving and the Undo is on show while it can be used
+  settingsDialog.quietClose = true;
+  settingsDialog.close();
+  if (!act(ops, { toast: `${b.textContent.trim()} colours on ${plural(own.length, 'list')}`, undo: true, toastDelay: 140 })) return;
   sound.play('theme');                          // (a fanfare is a reward's voice; this is the look changing)
   render({ flip: false });
-  if (!calm.matches) listsEl.querySelectorAll('.tile').forEach((tile, i) => tile.animate([{ filter: 'brightness(1.5) saturate(0.4)', transform: 'scale(0.97)' }, { filter: 'none', transform: 'none' }], { duration: 520, delay: Math.min(i, 10) * 40, easing: 'cubic-bezier(0.16, 1, 0.3, 1)', fill: 'backwards' }));
+  if (!calm.matches) listsEl.querySelectorAll('.tile').forEach((tile, i) => tile.animate([{ opacity: 0.4, transform: 'scale(0.97)' }, { opacity: 1, transform: 'none' }], { duration: MOTION.enter, delay: 120 + Math.min(i, 7) * MOTION.stagger * 1.5, easing: MOTION.out, fill: 'backwards' }));
 });
 
 /* ---------- due dates and reminders ---------- */

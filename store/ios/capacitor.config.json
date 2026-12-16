@@ -1,0 +1,26 @@
+{
+  "appId": "com.example.quietlist",
+  "appName": "Quiet List",
+  "webDir": "../../dist",
+  "backgroundColor": "#09081c",
+  "ios": {
+    "contentInset": "never",
+    "preferredContentMode": "mobile"
+  },
+  "plugins": {
+    "QuietList": {
+      "server": "https://your-domain.example"
+    },
+    "CapacitorHttp": {
+      "enabled": true
+    },
+    "StatusBar": {
+      "style": "DARK",
+      "overlaysWebView": true
+    },
+    "Badge": {
+      "persist": true,
+      "autoClear": false
+    }
+  }
+}

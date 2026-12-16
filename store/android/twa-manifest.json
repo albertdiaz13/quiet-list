@@ -1,0 +1,60 @@
+{
+  "packageId": "example.your_domain.twa",
+  "host": "your-domain.example",
+  "name": "Quiet List",
+  "launcherName": "Quiet List",
+  "display": "standalone",
+  "orientation": "portrait",
+  "themeColor": "#09081c",
+  "themeColorDark": "#09081c",
+  "navigationColor": "#09081c",
+  "navigationColorDark": "#09081c",
+  "navigationDividerColor": "#09081c",
+  "navigationDividerColorDark": "#09081c",
+  "backgroundColor": "#09081c",
+  "enableNotifications": true,
+  "startUrl": "/",
+  "iconUrl": "https://your-domain.example/icons/icon-512.png",
+  "maskableIconUrl": "https://your-domain.example/icons/maskable-512.png",
+  "splashScreenFadeOutDuration": 300,
+  "signingKey": {
+    "path": "./android.keystore",
+    "alias": "android"
+  },
+  "appVersion": "1.0.0",
+  "appVersionName": "1.0.0",
+  "appVersionCode": 1,
+  "shortcuts": [
+    {
+      "name": "Add to Brain dump",
+      "shortName": "Add",
+      "url": "https://your-domain.example/?shortcut=add",
+      "chosenIconUrl": "https://your-domain.example/icons/icon-192.png"
+    },
+    {
+      "name": "Open pinned list",
+      "shortName": "Pinned",
+      "url": "https://your-domain.example/?shortcut=pinned",
+      "chosenIconUrl": "https://your-domain.example/icons/icon-192.png"
+    }
+  ],
+  "generatorApp": "bubblewrap-cli",
+  "webManifestUrl": "https://your-domain.example/manifest.webmanifest",
+  "fallbackType": "customtabs",
+  "features": {},
+  "alphaDependencies": {
+    "enabled": false
+  },
+  "enableSiteSettingsShortcut": true,
+  "isChromeOSOnly": false,
+  "isMetaQuest": false,
+  "fullScopeUrl": "https://your-domain.example/",
+  "minSdkVersion": 24,
+  "fingerprints": [],
+  "additionalTrustedOrigins": [],
+  "retainedBundles": [],
+  "displayOverride": [],
+  "protocolHandlers": [],
+  "fileHandlers": [],
+  "launchHandlerClientMode": ""
+}

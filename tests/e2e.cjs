@@ -3506,7 +3506,7 @@ const listKeys = async page => {
 };
 
 /* ---------- round 8: motion and sound. States, order, interruption and what is left behind; never pixel timing ---------- */
-const leftovers = page => page.evaluate(() => document.querySelectorAll('.row-ghost, .row-copy, .leaving-copy, .sheen, .spark, .morph-plate, .morph-room, .morph-face, .is-source, .sheet-scrim, dialog.leaving, .look-veil, .pick-old').length);
+const leftovers = page => page.evaluate(() => document.querySelectorAll('.row-ghost, .row-copy, .leaving-copy, .sheen, .spark, .morph-plate, .morph-room, .morph-face, .is-source, .sheet-scrim, dialog.leaving, .look-veil, .pick-old, .grow-lip').length);
 // A tap that does not wait for anything to settle first (Playwright's own tap waits for the element to hold still).
 const tapNow = async (page, selector) => {
   const p = await center(page, selector), cdp = await page.context().newCDPSession(page);
@@ -3949,6 +3949,36 @@ const motionSheetGrows = async page => {
   assert.equal(await page.isVisible('#quick-when'), false);
   assert.match(await page.textContent('#quick-status'), /Added/);
 };
+// A card opening for editing grows to its new height with a whole lower edge on every frame: round corners, border
+// and ring travel down with it (a short stand-in, its lip), never a box cut off flat; the lip always meets the cut
+// exactly, and nothing of it is left once the card is open.
+const motionEditEdge = async page => {
+  await page.evaluate(() => {
+    window.__edge = [];
+    const step = () => {
+      const card = document.querySelector('#open .card.editing'), lip = document.querySelector('.grow-lip');
+      if (card) {
+        const box = card.getBoundingClientRect(), cut = parseFloat(getComputedStyle(card).getPropertyValue('--grow-cut')) || 0;
+        const edge = lip?.getBoundingClientRect();
+        window.__edge.push({ clip: getComputedStyle(card).clipPath, shown: box.bottom - cut, lipTop: edge?.top, lipBottom: edge?.bottom, round: getComputedStyle(lip ?? card).borderBottomLeftRadius });
+      }
+      if (!card || window.__edge.length < 40) requestAnimationFrame(step);
+    };
+    requestAnimationFrame(step);
+  });
+  await page.tap('#open .row:nth-child(2) .text'); await page.waitForTimeout(800);
+  const frames = await page.evaluate(() => window.__edge);
+  const moving = frames.filter(f => f.clip !== 'none');
+  assert.ok(moving.length >= 4, `the card is seen growing over several frames (${moving.length})`);
+  for (const f of moving) {
+    assert.ok(f.lipBottom != null, `while it grows, its lower edge is drawn on every frame (${f.clip})`);
+    assert.ok(Math.abs(f.lipBottom - f.shown) < 0.6, `and meets the cut exactly (${f.lipBottom.toFixed(1)} vs ${f.shown.toFixed(1)})`);
+    assert.ok(parseFloat(f.round) > 4, `with the card's round corners (${f.round})`);
+  }
+  assert.ok(moving.some((f, i) => i && f.lipBottom > moving[i - 1].lipBottom + 2), 'the edge travels down');
+  assert.equal(frames.at(-1).clip, 'none', 'once open, the card is whole and uncut');
+  assert.equal(await leftovers(page), 0, 'and its lip is gone');
+};
 
 (async () => {
   const { startServer } = await import('../server/node.js');
@@ -4045,6 +4075,7 @@ const motionSheetGrows = async page => {
   await run('Motion: a tap ticks the task the finger came down on, while the rows close up', devices['iPhone 13'], motionTickTarget);
   await run('Frame times per everyday move, CPU slowed 4x (Motion)', devices['Pixel 7'], motionFrameBudget);
   await run('Motion: a sheet that changes height moves by transform and clip, its buttons held still (phone)', devices['Pixel 7'], motionSheetGrows);
+  await run('Motion: a card opening for editing has a whole lower edge on every frame', devices['iPhone 13'], motionEditEdge);
   if (!process.env.ONLY || /account|sync/i.test(process.env.ONLY)) await accountFlows();
   running.server.close(); previewServer.close();
   for (const r of results) console.log(r.join('  '));

@@ -3602,14 +3602,15 @@ const cleanSweep = watched(async page => {
       if (document.getElementById('moment').hidden) return;
       window.__dimmedAt = performance.now(); watch.disconnect();
       const card = document.getElementById('sweep-card');
-      window.__firstSeen = [getComputedStyle(card).opacity, card.querySelector('.moment-title').textContent, document.getElementById('sweep-plus').textContent];
+      window.__firstSeen = [getComputedStyle(card).opacity, card.querySelector('.moment-title').textContent, document.getElementById('sweep-plus').textContent, getComputedStyle(document.querySelector('#moment .moment-scrim')).opacity];
     });
     watch.observe(document.getElementById('moment'), { attributes: true, attributeFilter: ['hidden'] });
   });
   await page.tap('#clear-done'); await page.waitForTimeout(1300);
   const dimmed = await page.evaluate(() => window.__dimmedAt - window.__sweptAt);
   assert.ok(dimmed >= 110 && dimmed < 700, `the swept rows are seen leaving before the room dims, and the card is not long in coming (${Math.round(dimmed)}ms)`);
-  assert.deepEqual(await page.evaluate(() => window.__firstSeen), ['1', 'Clean sweep', '+6'], 'the card is solid and whole from its first frame: nothing shows through it, nothing is filled in late');
+  assert.deepEqual(await page.evaluate(() => window.__firstSeen), ['1', 'Clean sweep', '+6', '1'],
+    'the card is solid and whole from its first frame (nothing shows through it, nothing is filled in late); the dimming does not fade in as a whole, which would bring the colour and the dark in together');
   const counted = await page.evaluate(() => window.__finaleAt - window.__dimmedAt);
   assert.ok(counted >= 650, `the finale waits for the count to land, so nothing is thrown over the number while it counts (${Math.round(counted)}ms after the card)`);
   assert.deepEqual(await page.evaluate(() => { const scrim = getComputedStyle(document.querySelector('#moment .moment-scrim')); return [document.getElementById('moment').classList.contains('clean'), /saturate/.test(scrim.backdropFilter || scrim.webkitBackdropFilter), document.querySelector('.moment-bloom').classList.contains('on')]; }),
@@ -3709,6 +3710,8 @@ const unlockMany = watched(async page => {
   assert.deepEqual([await page.isVisible('#unlock-card'), await page.isVisible('#tally')], [true, false]);
   assert.deepEqual(await texts(page, 'unlock-kicker', 'unlock-title', 'unlock-text', 'unlock-at', 'unlock-use'), ['', '3 rewards unlocked', 'Use them now, or choose later under Rewards.', "You've cleared 36 tasks.", 'Use them now']);
   assert.equal(await page.isVisible('#unlock-kicker'), false, 'the title says it already');
+  assert.match(await page.evaluate(() => { const scrim = getComputedStyle(document.querySelector('#moment .moment-scrim')); return scrim.backdropFilter || scrim.webkitBackdropFilter; }), /saturate\(0\.2\)/,
+    'with no clean sweep before it, the room behind the card is drained too: a warm list dimmed does not go brown');
   assert.deepEqual(await page.$$eval('#unlock-list li', rows => rows.map(r => r.textContent)), ['FireworksFinale · 5 cleared', 'GlassSounds · 15 cleared', 'Neon ArcadeTheme · 30 cleared']);
   await layoutChecks(page);
   // a tap outside the card is "Later": nothing is put to use
@@ -3765,7 +3768,12 @@ const listsScreenSweep = watched(async page => {
   const g = await center(page, '#lists .tile-row:nth-child(3) .tile-open');
   f = await hand(page);
   await f.down(g); await f.to({ x: g.x - 125, y: g.y }, 8); await page.waitForTimeout(350);
+  await page.evaluate(() => {
+    const watch = new MutationObserver(() => { if (document.getElementById('moment').hidden) return; watch.disconnect(); window.__firstSeen = [getComputedStyle(document.getElementById('sweep-card')).opacity, document.getElementById('sweep-plus').textContent]; });
+    watch.observe(document.getElementById('moment'), { attributes: true, attributeFilter: ['hidden'] });
+  });
   await f.up(1200);
+  assert.deepEqual(await page.evaluate(() => window.__firstSeen), ['1', '+3'], 'over the Lists screen too, the card is solid and says "+3" from its first frame');
   said = await heard(page);
   assert.deepEqual([said.moments, said.finales, await page.getAttribute('#app', 'data-view')], [['cleansweep'], ['confetti'], 'home']);
   assert.ok(said.cues.includes('cleansweep'));

@@ -21,7 +21,8 @@ const IDLE = 30_000;                                        // the engine sleeps
 export const SOUND_PACKS = [['classic', 'Classic'], ['glass', 'Glass'], ['wood', 'Wood'], ['arcade', 'Arcade'], ['hush', 'Hush']];
 
 // The score. `v` is the pack's voice: v.chime strikes a run of notes (semitones from A4), v.tone is one
-// plain voice that may glide, v.air is a breath of filtered noise.
+// plain voice that may glide, v.air is a breath of filtered noise. A chime may ask for its notes to be
+// held (`hold`, in seconds) before they die away; each pack holds a note in its own way.
 const score = v => ({
   tick: () => v.tone({ from: 1500, to: 1100, length: 0.03, level: 0.07 }),
   add: () => v.chime([7, 12], { gap: 0.055, length: 0.14 }),
@@ -67,11 +68,11 @@ const score = v => ({
     if (count > 5) v.air({ at: 0.34, length: 0.3, from: 4000, to: 8000, level: 0.018 });
   },
   // The last done task swept from a list with nothing left open: the grand one. A flourish rises on the
-  // fourth, then settles a half step down into the home chord and stays there for about a second.
+  // fourth, then settles a half step down into the home chord, which is held: about 1.6s in all.
   cleansweep: () => {
     v.air({ length: 0.5, from: 500, to: 6000, level: 0.05 });
     v.chime([-4, 3, 8, 12, 15, 20], { gap: 0.055, length: 0.26, level: 0.13 });
-    v.chime([3, 10, 19], { at: 0.44, gap: 0.03, length: 1.15, level: 0.1 });
+    v.chime([3, 10, 19], { at: 0.44, gap: 0.03, length: 1.15, level: 0.1, hold: 0.45 });
     v.chime([27], { at: 0.62, length: 0.9, level: 0.05 });
     v.air({ at: 0.4, length: 0.9, from: 2600, to: 7000, level: 0.02 });
   },
@@ -106,9 +107,9 @@ const VOICES = {
   classic: s => ({
     tone: note => s.osc(s.out, note),
     air: breath => s.hiss(s.out, breath),
-    strike: (step, { at, length, level }) => {
-      s.osc(s.out, { at, from: NOTE(step), length, level, shape: 'triangle' });
-      s.osc(s.out, { at, from: NOTE(step + 12), length: length * 0.7, level: level * 0.25 });
+    strike: (step, { at, length, level, hold }) => {
+      s.osc(s.out, { at, from: NOTE(step), length, level, shape: 'triangle', hold });
+      s.osc(s.out, { at, from: NOTE(step + 12), length: length * 0.7, level: level * 0.25, hold });
     },
     demo: v => { v.chime([3, 7, 10, 15], { gap: 0.09, length: 0.26 }); v.chime([19], { at: 0.4, length: 0.5, level: 0.13 }); },
   }),
@@ -134,9 +135,10 @@ const VOICES = {
     return {
       tone: ({ at = 0, length = 0.12, level = 0.2, ...note }) => { s.osc(room, { ...note, at, length: length * 0.9, level, attack: 0.002 }); knock(at, note.from, level * 0.2); },
       air: ({ from = 900, to = 2400, ...breath }) => s.hiss(room, { ...breath, from: from * 0.7, to: to * 0.7, q: 0.9 }),
-      strike: (step, { at, length, level }) => {
+      // a wooden bar cannot be held, so a held note is one left to ring
+      strike: (step, { at, length, level, hold = 0 }) => {
         const hz = NOTE(step - 12);
-        s.osc(room, { at, from: hz, length: Math.max(0.16, length * 0.85), level: level * 1.1, attack: 0.002 });
+        s.osc(room, { at, from: hz, length: Math.max(0.16, length * 0.85) + hold * 1.5, level: level * 1.1, attack: 0.002 });
         s.osc(room, { at, from: hz * 2, length: Math.max(0.1, length * 0.5), level: level * 0.3, attack: 0.002 });      // carries the note on a small speaker
         s.osc(room, { at, from: hz * 3.93, length: 0.07, level: level * 0.22, attack: 0.001 });
         knock(at, hz, level * 0.3);
@@ -152,10 +154,11 @@ const VOICES = {
     return {
       tone: ({ shape, level = 0.2, ...note }) => s.osc(room, { ...note, shape: shape === 'triangle' ? shape : pulse, level: level * (shape === 'triangle' ? 1.3 : 0.9), attack: 0.002, steps: 5 }),
       air: ({ level = 0.08, ...breath }) => s.hiss(room, { ...breath, level: level * 0.9, q: 0.8, rate: 0.22 }),
-      // a run's last note jumps an octave, the way a coin does
-      strike: (step, { at, length, level, last }) => {
+      // a run's last note jumps an octave, the way a coin does; a held note is a quieter pulse left on
+      strike: (step, { at, length, level, last, hold = 0 }) => {
         const hz = NOTE(step), short = Math.max(0.07, length * 0.45);
-        blip(at, hz, short, level * 0.77);
+        if (hold) s.osc(room, { at, from: hz, length: length * 0.9, level: level * 0.6, shape: pulse, attack: 0.002, hold });
+        else blip(at, hz, short, level * 0.77);
         if (last) blip(at + Math.min(0.06, short * 0.5), hz * 2, short, level * 0.55);
       },
       demo: v => v.chime([3, 7, 10, 15, 19], { gap: 0.07, length: 0.18 }),
@@ -206,7 +209,8 @@ export function createSound({ enabled = true, pack = 'classic' } = {}) {
   const once = (source, ...chain) => { source.onended = () => { source.disconnect(); for (const node of chain) node.disconnect(); }; };
 
   // One soft voice: an oscillator through its own envelope. `steps` makes a glide move in a staircase.
-  function osc(into, { at = 0, from, to = from, length = 0.12, level = 0.2, shape = 'sine', attack = 0.006, steps = 0 }) {
+  // `hold` keeps the note up for that long first (easing to half its level), then it dies away over `length`.
+  function osc(into, { at = 0, from, to = from, length = 0.12, level = 0.2, shape = 'sine', attack = 0.006, steps = 0, hold = 0 }) {
     const start = context.currentTime + at;
     const source = context.createOscillator(), gain = context.createGain();
     if (typeof shape === 'string') source.type = shape; else source.setPeriodicWave(shape);
@@ -215,9 +219,10 @@ export function createSound({ enabled = true, pack = 'classic' } = {}) {
     else if (to !== from) source.frequency.exponentialRampToValueAtTime(to, start + length);
     gain.gain.setValueAtTime(0.0001, start);
     gain.gain.exponentialRampToValueAtTime(level, start + attack);
-    gain.gain.exponentialRampToValueAtTime(0.0001, start + length);
+    if (hold) gain.gain.exponentialRampToValueAtTime(level * 0.5, start + attack + hold);
+    gain.gain.exponentialRampToValueAtTime(0.0001, start + hold + length);
     source.connect(gain).connect(into);
-    source.start(start); source.stop(start + length + 0.02);
+    source.start(start); source.stop(start + hold + length + 0.02);
     once(source, gain);
   }
   // A breath of filtered noise, for movement. All breaths read from one shared stretch of white noise.
@@ -278,15 +283,16 @@ export function createSound({ enabled = true, pack = 'classic' } = {}) {
   function kit(id) {
     if (!kits.has(id)) {
       const voice = VOICES[id]({ osc, hiss, room, pulse, out });
-      voice.chime = (steps, { gap = 0.07, length = 0.22, level = 0.16, at = 0 } = {}) => steps.forEach((step, i) =>
-        voice.strike(step, { at: at + i * gap, length, level, last: i > 0 && i === steps.length - 1 }));
+      voice.chime = (steps, { gap = 0.07, length = 0.22, level = 0.16, at = 0, hold = 0 } = {}) => steps.forEach((step, i) =>
+        voice.strike(step, { at: at + i * gap, length, level, hold, last: i > 0 && i === steps.length - 1 }));
       kits.set(id, { cues: score(voice), demo: () => voice.demo(voice) });
     }
     return kits.get(id);
   }
   // Half a minute after the last cue the engine is put to sleep, so an idle app holds no audio hardware
-  // (long enough that a run of actions never pays for waking it). The next cue wakes it.
+  // (long enough that a run of actions never pays for waking it). The next touch or cue wakes it.
   const rest = () => { if (context?.state === 'running') context.suspend().catch(() => {}); };
+  const stayUp = () => { clearTimeout(idle); idle = setTimeout(rest, IDLE); };
   // Makes one sound, if sound is allowed at this moment. Says whether it did.
   function sounding(make) {
     if (!on || !unlocked) return false;
@@ -294,7 +300,7 @@ export function createSound({ enabled = true, pack = 'classic' } = {}) {
     if (!ctx || ctx.state === 'closed') return false;
     if (ctx.state !== 'running') ctx.resume().catch(() => {});
     try { make(); } catch { return false; }      // a cue must never break the app
-    clearTimeout(idle); idle = setTimeout(rest, IDLE);
+    stayUp();
     return true;
   }
   // Lets tests (and nothing else) observe which cues were asked for.
@@ -315,6 +321,10 @@ export function createSound({ enabled = true, pack = 'classic' } = {}) {
   // The first real touch or key press allows audio. Until then every cue is silently skipped.
   const unlock = () => { unlocked = true; report(); };
   for (const type of ['pointerdown', 'keydown']) addEventListener(type, unlock, { capture: true, once: true, passive: true });
+  // A sleeping engine takes a moment to wake (longest on phones). A cue follows a finger going down, so the
+  // engine is woken as the finger lands and is running by the time the cue is asked for.
+  const wake = () => { if (on && context?.state === 'suspended' && !document.hidden) { context.resume().catch(() => {}); stayUp(); } };
+  for (const type of ['pointerdown', 'keydown']) addEventListener(type, wake, { capture: true, passive: true });
   // Stop the engine while the app is in the background; it resumes on the next cue.
   document.addEventListener('visibilitychange', () => { if (document.hidden) rest(); });
   report();

@@ -57,8 +57,8 @@ class FakeAudioContext {
 const heard = [], listeners = {};
 globalThis.window = { AudioContext: FakeAudioContext };
 globalThis.document = { documentElement: { dataset: {} }, hidden: false, addEventListener: (type, fn) => { listeners[type] = fn; }, dispatchEvent: event => heard.push(event.detail) };
-globalThis.addEventListener = (type, fn) => { (listeners[type] ??= []).push(fn); };
-const touch = () => { for (const fn of listeners.pointerdown.splice(0)) fn(); };
+globalThis.addEventListener = (type, fn, options) => { (listeners[type] ??= []).push({ fn, once: !!options?.once }); };
+const touch = () => { const all = listeners.pointerdown; listeners.pointerdown = all.filter(l => !l.once); for (const { fn } of all) fn(); };
 
 const { createSound, SOUND_PACKS, SOUND_CUES } = await import('../dist/sound.js');
 const engine = () => FakeAudioContext.made.at(-1);
@@ -156,6 +156,24 @@ test('sweep: more tasks, a longer run; two or three is the original three notes'
   assert.equal(engine().sources.filter(s => s.kind === 'noise').length, 7);
 });
 
+test('cleansweep: the home chord is held, so the cue lasts about 1.6s in every pack', t => {
+  const sound = ready(t);
+  for (const [pack] of SOUND_PACKS) {
+    sound.setPack(pack);
+    const from = everyVoice().length, now = engine()?.currentTime ?? 2;
+    sound.play('cleansweep');
+    const envelopes = everyVoice().slice(from).filter(s => s.kind === 'oscillator').map(s => [...s.to][0].gain.plan);
+    const quiet = Math.max(...envelopes.flatMap(plan => plan.map(([, level]) => level))) / 100;      // 40 dB under the loudest note
+    // when each voice has died away to that level: somewhere along its last ramp, which is exponential
+    const fades = envelopes.map(plan => {
+      const [[, from, t0], [, to, t1]] = plan.slice(-2);
+      return from <= quiet ? t0 : t0 + (t1 - t0) * Math.log(from / quiet) / Math.log(from / to);
+    });
+    const length = Math.max(...fades) - now;
+    assert.ok(length >= 1.45 && length <= 2.6, `${pack}: still sounding ${length.toFixed(2)}s in`);
+  }
+});
+
 test('demo plays a phrase in any pack and leaves the chosen pack alone', t => {
   const sound = ready(t, { pack: 'wood' });
   assert.equal(sound.pack, 'wood');
@@ -216,4 +234,26 @@ test('the engine sleeps half a minute after the last cue and wakes for the next'
   assert.deepEqual(context.calls, ['suspend']);
   assert.equal(sound.play('tick'), true);
   assert.deepEqual(context.calls, ['suspend', 'resume']);
+});
+
+test('a touch wakes a sleeping engine before any cue is asked for, and it sleeps again if none comes', t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const sound = ready(t);
+  sound.play('tick');
+  const context = engine();
+  touch();
+  assert.deepEqual(context.calls, [], 'a touch does nothing to an engine that is awake');
+  t.mock.timers.tick(30_000);
+  assert.deepEqual(context.calls, ['suspend']);
+  touch();
+  assert.deepEqual(context.calls, ['suspend', 'resume'], 'awake as the finger lands');
+  assert.equal(sound.play('tick'), true);
+  assert.deepEqual(context.calls, ['suspend', 'resume'], 'so the cue itself waits for nothing');
+  t.mock.timers.tick(30_000);
+  touch();
+  t.mock.timers.tick(30_000);
+  assert.deepEqual(context.calls, ['suspend', 'resume', 'suspend', 'resume', 'suspend']);
+  sound.setEnabled(false);
+  touch();
+  assert.equal(context.calls.filter(call => call === 'resume').length, 2, 'off means off: a touch wakes nothing');
 });

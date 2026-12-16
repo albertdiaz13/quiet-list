@@ -2143,7 +2143,9 @@ $('sound-toggle').addEventListener('click', () => {
 $('sounds-choice').replaceChildren(...SOUND_PACKS.map(([id, name]) => {
   const label = el('label');
   const radio = el('input'); radio.type = 'radio'; radio.name = 'sounds'; radio.value = id; radio.id = 'sounds-' + id;
-  label.append(radio, el('span', '', name));
+  const mark = el('i', 'pack-mark'); mark.dataset.pack = id; mark.setAttribute('aria-hidden', 'true');
+  const card = el('span', 'pack-card'); card.append(mark, name);
+  label.append(radio, card);
   return label;
 }));
 $('sounds-choice').addEventListener('change', event => {

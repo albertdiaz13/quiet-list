@@ -2013,6 +2013,22 @@ const surfaces = async page => {
       await page.evaluate(() => { document.getElementById('scroller').scrollTop = 260; }); await page.waitForTimeout(150);
       note('text ' + tag, await renderedContrast(page, '#open .row .t, #count, #title'));
       note('icon ' + tag, await renderedContrast(page, '#list-dock .dock-btn:not(.primary), #open .row .grip'));
+      // a banner over the darkest header a list can have (navy): both its lines, against what really shows through it
+      await page.evaluate(() => {
+        const root = document.documentElement.style, banner = document.getElementById('banner');
+        window.__header = ['--cl', '--cc', '--h', '--h2'].map(name => [name, root.getPropertyValue(name)]);
+        for (const [name, value] of [['--cl', 0.36], ['--cc', 0.12], ['--h', 265], ['--h2', 279]]) root.setProperty(name, value);
+        document.getElementById('banner-title').textContent = 'Sample list cleared'; document.getElementById('banner-text').textContent = '10 clears so far. 15 more for the next.';
+        banner.style.pointerEvents = 'auto'; banner.hidden = false;      // (it ignores touches; the probe needs to find it)
+      });
+      await page.waitForTimeout(520);
+      const onBanner = await renderedContrast(page, '#banner-title, #banner-text');
+      assert.equal(onBanner.length, 2, `${tag}: both lines of the banner were measured`);
+      note('text ' + tag, onBanner);
+      await page.evaluate(() => {
+        const banner = document.getElementById('banner'); banner.hidden = true; banner.style.pointerEvents = '';
+        for (const [name, value] of window.__header) document.documentElement.style.setProperty(name, value);
+      });
       // a sheet over the list: labels, notes, fields
       await tap('#list-more'); await page.waitForTimeout(450);
       note('text ' + tag, await renderedContrast(page, '#list-dialog h2, #list-dialog label.sr + input, #list-name, #share-note, #paste-open, #pin-label, #list-cancel, #colour-name'));

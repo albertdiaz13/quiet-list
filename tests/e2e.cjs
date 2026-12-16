@@ -1025,7 +1025,7 @@ const settingsSheet = keyboardOpen => async page => {
     await page.check('#theme-light', { force: true });
     assert.equal(await page.getAttribute('html', 'data-theme'), 'light');
     await page.tap('#settings-close');
-    await page.reload(); await page.waitForSelector('#open .row');
+    await page.reload(); await page.waitForSelector('#lists .tile-row');       // (it starts on the screen it was left on: the Lists screen)
     assert.equal(await page.getAttribute('html', 'data-theme'), 'light');
   }
 };
@@ -1320,7 +1320,7 @@ const themesAndTextSize = async page => {
   assert.equal(await page.evaluate(() => getComputedStyle(document.documentElement).fontSize), '20px');
   assert.ok(await inView(page, '#settings-close'), 'Done still reachable at the largest text size');
   await page.tap('#settings-close');
-  await page.reload(); await page.waitForSelector('#open .row');
+  await page.reload(); await page.waitForSelector('#lists .tile-row');         // (it starts on the screen it was left on: the Lists screen)
   assert.equal(await page.getAttribute('html', 'data-theme'), 'neon');
   assert.equal(await page.getAttribute('html', 'data-size'), 'xl');
   assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), 'largest text does not overflow sideways');
@@ -2779,8 +2779,9 @@ const pagingHeader = async page => {
       title: rel(part('.title'), lag), count: rel(part('.count'), lag), progress: rel(part('.progress')), fill: rel(part('.progress i')), back: rel(part('.back-btn')), add: rel(part('.dock-btn.primary')),
       barOverCount: part('.progress').getBoundingClientRect().top < part('.count').getBoundingClientRect().bottom - 0.5 };
   }, selector);
+  // (ambient light that was already running, such as the glint on +, is not something the landing started)
   const moving = () => page.evaluate(() => document.getElementById('list').getAnimations({ subtree: true })
-    .filter(a => a.playState === 'running' && a.effect.getTiming().iterations !== Infinity).map(a => a.animationName || a.transitionProperty));
+    .filter(a => a.playState === 'running' && a.effect.getTiming().iterations !== Infinity && !/^shimmer/.test(a.animationName)).map(a => a.animationName || a.transitionProperty));
   const check = async label => {
     for (let step = 0; step < 4; step++) {                         // on through the lists, turning round at the last one
       const here = await page.evaluate(() => [...document.querySelectorAll('#pager button')].findIndex(dot => dot.getAttribute('aria-current')));
@@ -2793,7 +2794,8 @@ const pagingHeader = async page => {
       assert.equal(ghost.barOverCount, false, `${label}: the incoming list's bar never crosses its count (${ghost.words})`);
       assert.ok(ghost.progress[1] > ghost.count[1] + ghost.count[3], 'the bar sits below the count line');
       const clocks = await page.evaluate(() => [document.getElementById('fab'), document.querySelector('.pane.ghost .dock-btn.primary')].map(n => n.getAnimations({ subtree: true }).find(a => a.effect.pseudoElement)?.startTime));
-      assert.ok(clocks[0] != null && clocks[0] === clocks[1], 'the glint on + keeps one time across both headers');
+      // the glint on + plays twice as a screen arrives and then rests: while it plays, both headers keep one time
+      assert.ok(clocks[0] === clocks[1], 'the glint on + keeps one time across both headers');
       await f.to({ x: from - direction * 250, y }, 6);
       await f.up(0);
       await page.waitForFunction(() => !document.querySelector('.pane.ghost'), null, { timeout: 2000 });
@@ -3357,8 +3359,8 @@ const listSwipeStops = async page => {
   assert.deepEqual([s.zone, s.armed, s.mark, s.words], ['sweep', false, 'sweep', 'Sweep 6 done']);
   assert.ok(s.x <= -(near + 26), `the card is drawn on to the stop, ahead of the finger (${s.x})`);
   assert.notEqual(s.paint, quiet, 'the strip takes the stop\'s colour');
-  assert.deepEqual(await buzzes(), [5]);
-  assert.deepEqual((await cues(page)).filter(c => c.startsWith('tick')), ['tick']);
+  assert.deepEqual(await buzzes(), [6]);
+  assert.deepEqual((await cues(page)).filter(c => /^(tick|arm)/.test(c)), ['arm'], 'a stop is armed: the arming tick, once');
   const held = s.x;
   await f.to({ x: t.x - near - 74, y: t.y }, 8); await page.waitForTimeout(450);
   s = await state(1);
@@ -3375,7 +3377,7 @@ const listSwipeStops = async page => {
   await f.to({ x: t.x - far + 40, y: t.y }, 8); await page.waitForTimeout(450);
   s = await state(1);
   assert.deepEqual([s.zone, s.armed, s.words], ['sweep', false, 'Sweep 6 done']);
-  assert.deepEqual(await buzzes(), [5]);
+  assert.deepEqual(await buzzes(), [6]);
   // let go there: swept, no questions. The row is kept as it was let go: its card closes over the same gold strip
   // and words, frame after frame (the screen is redrawn underneath, and none of that may show), then all is as it began
   const gold = s.paint;

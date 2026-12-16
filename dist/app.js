@@ -719,13 +719,16 @@ function paintTile(li, list, index) {
   paintMark(li.querySelector('.tile-mark'), list, list.icon);
 }
 const tileCache = new Map();     // list id -> { sig, li }
-function keptTile(list, index) {
+// `shown`: the tile on the page for this list. It is the one kept, even when it is not the one drawn last: a sweep
+// from the Lists screen puts back the tile the finger was holding, so its card can close from where it was let go.
+function keptTile(list, index, shown) {
   const sig = JSON.stringify([list.name, list.color, list.icon ?? '']);
   const kept = tileCache.get(list.id);
-  let li = kept?.li;
+  let li = shown ?? kept?.li;
   // one still under a finger (or just let go, with its strip showing) is left to finish; the new one is drawn beside it as before
-  if (kept?.sig !== sig || li.hasAttribute('data-swipe') || li.classList.contains('dragging')) { li = tileEl(list); tileCache.set(list.id, { sig, li }); }
+  if (kept?.sig !== sig || !li?.querySelector('.tile-count') || li.hasAttribute('data-swipe') || li.classList.contains('dragging')) li = tileEl(list);
   else li.style.transform = '';                                // (it may have been parted to make room for a drag)
+  tileCache.set(list.id, { sig, li });
   paintTile(li, list, index);
   return li;
 }
@@ -736,7 +739,8 @@ function renderHome() {
   // The room's slow drifting light takes its colours from the first few lists.
   state.lists.slice(0, 3).forEach((list, i) => { if (home.style.getPropertyValue('--a' + (i + 1)) !== String(hueOf(list))) home.style.setProperty('--a' + (i + 1), hueOf(list)); });
   if (renaming?.where === 'tile' && listsEl.contains(renaming.input)) return;      // leave the field being typed in alone
-  arrange(listsEl, state.lists.map(keptTile));
+  const shown = new Map([...listsEl.children].map(li => [li.dataset.id, li]));
+  arrange(listsEl, state.lists.map((list, i) => keptTile(list, i, shown.get(list.id))));
   for (const id of tileCache.keys()) if (!state.lists.some(l => l.id === id)) tileCache.delete(id);
 }
 
@@ -867,7 +871,7 @@ const titlePlace = ({ name, title, words }) =>
 // Everything the move needs to know about the header, read in one go while nothing is waiting to be laid out.
 const headerRects = () => ({ bar: $('list-bar').getBoundingClientRect(), title: $('title').getBoundingClientRect(), words: textBox($('title')) });
 // Starts (or turns round) the move. `to`: 'list' (tile into header) or 'home' (header into tile).
-function runMorph(to, tileRow, rects) {
+function runMorph(to, tileRow) {
   const was = morph, opening = to === 'list', title = $('title'), bar = $('list-bar');
   // where things are drawn at this moment, if a move is being turned round
   const now = was && { plate: shownTransform(was.plate), radius: getComputedStyle(was.plate).borderRadius, room: getComputedStyle(was.room).opacity, title: shownTransform(title) };
@@ -878,6 +882,9 @@ function runMorph(to, tileRow, rects) {
   listPane.classList.add('morphing');
   listPane.classList.toggle('folding', !opening);
   home.classList.add('under');
+  // Both screens are now held still where they rest (neither is part-way through its own entrance), so both
+  // ends of the move can be read in one go: the only layout the move costs.
+  const rects = { ...headerRects(), tile: tileRow.querySelector('.tile').getBoundingClientRect(), name: textBox(tileRow.querySelector('.tile-name')) };
   tileRow.classList.add('is-source');
   if (!was) {
     tint(plate, current().color);
@@ -892,7 +899,7 @@ function runMorph(to, tileRow, rects) {
     plate.animate([{ transform: now?.plate ?? from.transform }, { transform: goal.transform }], timing),
     plate.animate([{ borderRadius: now?.radius ?? from.radius }, { borderRadius: goal.radius }], timing),
     title.animate([{ transform: now?.title ?? from.title }, { transform: goal.title }], timing),
-    room.animate([{ opacity: now?.room ?? (opening ? 0 : 1) }, { opacity: opening ? 1 : 0 }], { duration: opening ? 200 : MOTION.quick, fill: 'both' }),
+    room.animate([{ opacity: now?.room ?? (opening ? 0 : 1) }, { opacity: opening ? 1 : 0 }], { duration: MOTION.quick, easing: opening ? MOTION.out : 'linear', fill: 'both' }),
     skin.animate([{ opacity: skinNow ?? (opening ? 1 : 0) }, { opacity: opening ? 0 : 1 }], { duration: opening ? 230 : duration, easing: opening ? 'linear' : MOTION.drawer, fill: 'both' }),
   ];
   // the rest of the header, and the list below it, come and go around the move
@@ -917,7 +924,11 @@ function runMorph(to, tileRow, rects) {
     afterPaint(() => listPane.classList.remove('gone'));
     reach();
     tint(document.documentElement, current()?.color);
-    if (!opening) glint();
+    if (!opening) {
+      // the plate has become the tile; its ring and count, which did not travel, come up on it
+      for (const part of tileRow.querySelectorAll('.tile-mark, .tile-count')) part.animate([{ opacity: 0 }, { opacity: 1 }], { duration: MOTION.quick, easing: MOTION.out });
+      glint();
+    }
   };
   morph = { plate, room, stop, end };
   afterMotion(moves[0], end);
@@ -925,7 +936,6 @@ function runMorph(to, tileRow, rects) {
 function showHome({ focus = true, fold = false } = {}) {
   const wasList = view === 'list';
   const folding = fold && wasList && !wide.matches && !calm.matches;
-  const from = folding ? headerRects() : null;
   view = 'home';
   editingId = null; draft = null; expandedId = null;
   applyView({ later: folding });
@@ -935,7 +945,7 @@ function showHome({ focus = true, fold = false } = {}) {
     tileRow?.querySelector('.tile-open').focus({ preventScroll: true });
     tileRow?.scrollIntoView({ block: 'nearest' });
   }
-  if (folding && tileRow) runMorph('home', tileRow, { ...from, tile: tileRow.querySelector('.tile').getBoundingClientRect(), name: textBox(tileRow.querySelector('.tile-name')) });
+  if (folding && tileRow) runMorph('home', tileRow);
   else { morph?.end(); if (wasList && !wide.matches) arriveHome(); }
   setHash(HOME_HASH);
 }
@@ -944,7 +954,6 @@ function openList(listId, { replace = false, focus = false, from = null } = {}) 
   if (!state.lists.some(l => l.id === listId)) return;
   const changed = listId !== activeId, wasHome = view === 'home';
   const growing = !!from && wasHome && !wide.matches && !calm.matches;
-  const rects = growing ? { tile: from.querySelector('.tile').getBoundingClientRect(), name: textBox(from.querySelector('.tile-name')) } : null;
   const scrolled = scroller.scrollTop;
   if (changed) { run = 0; draft = null; expandedId = null; $('combo').hidden = true; }
   activeId = listId;
@@ -954,7 +963,7 @@ function openList(listId, { replace = false, focus = false, from = null } = {}) 
   applyView({ later: growing });
   render({ flip: false, landing: growing });
   if (changed && scrolled) scroller.scrollTop = 0;
-  if (growing) runMorph('list', from, { ...rects, ...headerRects() });
+  if (growing) runMorph('list', from);
   else { morph?.end(); if (wasHome && !wide.matches) arriveList(); }
   setHash('list-' + listId, replace);
   if (focus) afterPaint(() => { if (view === 'list' && !document.querySelector('dialog[open]')) $('title').focus({ preventScroll: true }); });
@@ -1038,7 +1047,8 @@ function sendOff(li, kind, { toward = kind === 'done' ? 1 : -1, speed = 0 } = {}
     card.animate([{ transform: 'translateX(0)' }, { transform: off }], { duration: MOTION.move, delay: wait, easing: MOTION.ease, fill: 'forwards' });      // off to its side at once, as the gap closes behind it
   }
   const closing = { duration: MOTION.move, delay: wait, easing: MOTION.ease, fill: 'forwards' };
-  afterMotion(ghost.animate([{ clipPath: 'inset(0 0 0 0 round 16px)' }, { clipPath: 'inset(0 0 100% 0 round 16px)' }], closing), gone);
+  // (its last few pixels fade as they close: the curve's long tail would otherwise leave a hairline of colour on the next row)
+  afterMotion(ghost.animate([{ clipPath: 'inset(0 0 0 0 round 16px)', opacity: 1 }, { opacity: 1, offset: 0.45 }, { clipPath: 'inset(0 0 100% 0 round 16px)', opacity: 0 }], closing), gone);
   return wait;
 }
 

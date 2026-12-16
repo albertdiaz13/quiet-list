@@ -848,19 +848,15 @@ kbd { font: 600 0.8em var(--font-body); padding: 1px 6px; border-radius: 6px; ba
   display: flex; align-items: center; gap: 4px; max-width: min(440px, calc(100% - 32px)); width: max-content;
   padding: 4px 4px 4px 18px; min-height: 54px; border-radius: 20px;
   background: oklch(var(--ink-lc) var(--room-hue, var(--h)) / 0.95); color: var(--bg); box-shadow: 0 18px 40px -10px oklch(0 0 0 / 0.6); font-size: 0.9375rem; font-weight: 600;
-  animation: toast-in 0.32s var(--spring);
 }
 #toast-text { flex: 1; min-width: 0; padding: 8px 8px 8px 0; }
 #toast-undo { min-height: 44px; padding: 0 16px; border-radius: 15px; font-weight: 800; color: inherit; background: oklch(var(--bg-lc) var(--room-hue, var(--h)) / 0.16); flex: none; }
 #toast-undo:focus-visible { outline-color: var(--bg); }
-@keyframes toast-in { from { opacity: 0; transform: translate(-50%, 18px) scale(0.92); } }
 #release-hint {
   position: absolute; z-index: 15; left: 50%; top: calc(10px + var(--sat)); transform: translateX(-50%); width: max-content; max-width: calc(100% - 24px);
   display: flex; align-items: center; gap: 10px; min-height: 48px; padding: 0 20px 0 16px; border-radius: 24px; pointer-events: none;
   background: var(--accent); color: var(--on-accent); font-weight: 700; box-shadow: var(--lift);
-  animation: hint-in 0.2s var(--ease-out);
 }
-@keyframes hint-in { from { opacity: 0; transform: translate(-50%, -14px) scale(0.94); } }
 /* while armed, the list leans back a touch, as if already on its way out */
 #list #scroller { transition: transform var(--t-quick) var(--ease-out); transform-origin: 50% 30%; }
 #list.release-armed #scroller { transform: scale(0.985); }
@@ -1129,7 +1125,7 @@ dialog.stage::backdrop { background: var(--bg); }
   position: absolute; z-index: 31; left: 50%; top: calc(18px + var(--sat)); transform: translateX(-50%); width: max-content; max-width: calc(100% - 28px); pointer-events: none;
   background: oklch(var(--surface-hi-lc) var(--room-hue, var(--h)) / max(var(--ca), 0.9));
   -webkit-backdrop-filter: var(--frost); backdrop-filter: var(--frost);
-  box-shadow: var(--lift); animation: banner-in 0.42s var(--ease-out);
+  box-shadow: var(--lift);
 }
 /* the trophy is a small gold medal, the same in every theme, so it is never a brown glyph on a pale panel */
 #banner svg, .preview-strip svg {
@@ -1139,7 +1135,6 @@ dialog.stage::backdrop { background: var(--bg); }
 }
 #banner b, .preview-strip b { display: block; font: 700 1.125rem/1.2 var(--font-display); }
 #banner small, .preview-strip small { display: block; font-size: 0.875rem; color: var(--muted); }
-@keyframes banner-in { from { opacity: 0; transform: translate(-50%, -24px) scale(0.9); } }
 .preview-strip { margin: 12px 0 2px; background: var(--well); border-style: dashed; animation: steps-in 0.3s var(--ease-out); }
 
 /* ---------- pick one, move, recently deleted, trophies ---------- */
@@ -1602,6 +1597,25 @@ dialog.stage::backdrop { background: var(--bg); }
   .tile:hover, .today-tile:hover { filter: brightness(1.06); }
   #list .row:not([data-done], .draft) > .card:not(.editing):hover, .result:hover, .agenda-item:hover, label:hover > :is(.theme-card, .pack-card) { filter: brightness(1.07); }
 }
+
+/* The toast, banners and the release hint come and go by transition (script: showSoft, hideSoft), so each has
+   an exit, either can be turned round part-way, and a second toast never blinks the first one out.
+   data-off is the away state; arriving starts from the same place. The toast rises from below and leaves that
+   way; the two at the top come down and go back up. Leaving takes about two thirds of arriving. */
+#toast, #banner:not(.trophy), #release-hint { transition: opacity var(--t-quick) linear, transform var(--t-move) var(--ease-out); }
+#toast[data-off] { opacity: 0; transform: translate(-50%, 12px) scale(0.96); pointer-events: none; transition-duration: var(--t-quick); }
+#toast[data-off="quick"] { transition-duration: var(--t-press); }             /* Undo was pressed: it is out of the way at once */
+#banner[data-off], #release-hint[data-off] { opacity: 0; transform: translate(-50%, -12px) scale(0.96); transition-duration: var(--t-quick); }
+#release-hint[data-off] { transition-duration: var(--t-press); }
+@starting-style {
+  #toast { opacity: 0; transform: translate(-50%, 12px) scale(0.96); }
+  #banner:not(.trophy), #release-hint { opacity: 0; transform: translate(-50%, -12px) scale(0.96); }
+}
+#toast-undo { transition: transform var(--t-quick) var(--spring-snap), background-color var(--t-quick); }
+.pick-old { position: absolute; left: 22px; right: 22px; pointer-events: none; }       /* the pick that is leaving, over the one coming in */
+/* A choice card is pressed, lit or scaled as a layer of its own; the real radio button stays the top layer, so the
+   touch always lands on it (it is invisible and covers the whole card). */
+:is(.theme-grid, .pack-grid, .card-grid) input { z-index: 1; }
 /* ================= end of MOTION (round 8) ================= */
 
 /* Swiping a list: the card follows the finger to a stop and is held there (script). The strip behind it stays
@@ -3209,18 +3223,24 @@ const score = v => ({
   undone: () => v.chime([10, 5], { gap: 0.07, length: 0.16, level: 0.12 }),
   delete: () => { v.tone({ from: 440, to: 130, length: 0.2, level: 0.18, shape: 'triangle' }); v.air({ length: 0.16, from: 1800, to: 500, level: 0.04 }); },
   undo: () => { v.tone({ from: 180, to: 520, length: 0.18, level: 0.16, shape: 'triangle' }); v.tone({ at: 0.12, from: NOTE(12), length: 0.16, level: 0.1 }); },
-  lift: () => v.tone({ from: 260, to: 390, length: 0.07, level: 0.14, shape: 'triangle' }),
-  drop: () => { v.tone({ from: 300, to: 170, length: 0.09, level: 0.2, shape: 'triangle' }); v.tone({ at: 0.01, from: 900, to: 600, length: 0.04, level: 0.05 }); },
+  // lift, drop and nope are low, lower than a phone's small speaker carries well. Each has a quiet partial two
+  // octaves up on the same envelope, so its shape is still heard where its body is not.
+  lift: () => { v.tone({ from: 260, to: 390, length: 0.07, level: 0.14, shape: 'triangle' }); v.tone({ from: 1040, to: 1560, length: 0.07, level: 0.035 }); },
+  drop: () => { v.tone({ from: 300, to: 170, length: 0.09, level: 0.2, shape: 'triangle' }); v.tone({ from: 1200, to: 680, length: 0.09, level: 0.05 }); v.tone({ at: 0.01, from: 900, to: 600, length: 0.04, level: 0.05 }); },
   // Each list has its own note, so moving between lists plays a little scale.
   nav: ({ index = 0, direction = 1 } = {}) => {
-    v.air({ length: 0.16, from: direction > 0 ? 700 : 2400, to: direction > 0 ? 2400 : 700, level: 0.05 });
-    v.chime([PENTATONIC[index % PENTATONIC.length]], { at: 0.05, length: 0.26, level: 0.13 });
+    // (paging is travel, so it sits a rung under adding a task)
+    v.air({ length: 0.16, from: direction > 0 ? 700 : 2400, to: direction > 0 ? 2400 : 700, level: 0.035 });
+    v.chime([PENTATONIC[index % PENTATONIC.length]], { at: 0.05, length: 0.26, level: 0.085 });
   },
   open: () => v.chime([5, 12], { gap: 0.04, length: 0.12, level: 0.1 }),
   back: () => v.chime([12, 5], { gap: 0.04, length: 0.12, level: 0.1 }),
   pop: () => v.tone({ from: 520, to: 780, length: 0.06, level: 0.12 }),
   close: () => v.tone({ from: 700, to: 460, length: 0.06, level: 0.1 }),
-  nope: () => { v.tone({ from: 150, length: 0.07, level: 0.2, shape: 'triangle' }); v.tone({ at: 0.1, from: 130, length: 0.09, level: 0.2, shape: 'triangle' }); },
+  nope: () => {
+    v.tone({ from: 150, length: 0.07, level: 0.2, shape: 'triangle' }); v.tone({ at: 0.1, from: 130, length: 0.09, level: 0.2, shape: 'triangle' });
+    v.tone({ from: 600, length: 0.07, level: 0.05 }); v.tone({ at: 0.1, from: 520, length: 0.09, level: 0.05 });
+  },
   spread: () => { v.tone({ from: 300, to: 520, length: 0.09, level: 0.1, shape: 'triangle' }); v.air({ length: 0.1, from: 600, to: 1800, level: 0.03 }); },
   move: () => { v.air({ length: 0.18, from: 500, to: 2600, level: 0.05 }); v.chime([10, 15], { at: 0.06, gap: 0.05, length: 0.16, level: 0.11 }); },
   // A step is smaller than a task, so its note is too: one soft, short blip.
@@ -3231,6 +3251,8 @@ const score = v => ({
   streak: () => { v.chime([0, 4, 7, 12], { gap: 0.08, length: 0.3, level: 0.15 }); v.chime([16, 19], { at: 0.36, gap: 0.08, length: 0.5, level: 0.12 }); },
   // A due date is set: a soft two-note bell.
   due: () => { v.chime([12, 19], { gap: 0.09, length: 0.3, level: 0.12 }); },
+  // A star: one bright note with a glint of air, its own voice (it used to borrow the due bell).
+  star: () => { v.chime([19], { length: 0.2, level: 0.1 }); v.air({ at: 0.02, length: 0.16, from: 3500, to: 7500, level: 0.014 }); },
   pick: () => v.chime([15, 10, 12, 19], { gap: 0.06, length: 0.14, level: 0.11 }),
   // A brush of air across the strings, then a bright little lift: done tasks swept away. The more tasks
   // go at once, the longer the brush and the further up the run reaches (two or three: the original).
@@ -3257,8 +3279,9 @@ const score = v => ({
     v.chime([27], { at: 0.42, length: 0.7, level: 0.11 });
     v.air({ at: 0.36, length: 0.6, from: 3000, to: 8000, level: 0.025 });
   },
-  // A gesture reaches the point where letting go will act: the smallest tick there is.
-  arm: () => v.tone({ from: 2000, to: 1600, length: 0.02, level: 0.05 }),
+  // A gesture reaches the point where letting go will act: the smallest tick there is, but one that can be heard.
+  // On an iPhone, which cannot vibrate, it is the only sign besides the picture that a gesture is armed.
+  arm: () => v.tone({ from: 2000, to: 1600, length: 0.028, level: 0.1 }),
   // A sheet rises or leaves: softer than open and back, which belong to whole screens.
   sheet: () => { v.air({ length: 0.12, from: 500, to: 1500, level: 0.03 }); v.chime([5], { at: 0.02, length: 0.12, level: 0.06 }); },
   dismiss: () => { v.air({ length: 0.12, from: 1500, to: 500, level: 0.03 }); v.chime([0], { at: 0.02, length: 0.1, level: 0.05 }); },
@@ -3325,7 +3348,8 @@ const VOICES = {
     const room = s.room({ ceiling: 4600, echo: 0.11, wet: 0.2 }), pulse = s.pulse(0.25);
     const blip = (at, hz, length, level) => s.osc(room, { at, from: hz, length, level, shape: pulse, attack: 0.002 });
     return {
-      tone: ({ shape, level = 0.2, ...note }) => s.osc(room, { ...note, shape: shape === 'triangle' ? shape : pulse, level: level * (shape === 'triangle' ? 1.3 : 0.9), attack: 0.002, steps: 5 }),
+      // (a note under 40ms is over before this voice has spoken, so the shortest ones are lifted to be heard at all)
+      tone: ({ shape, level = 0.2, ...note }) => s.osc(room, { ...note, shape: shape === 'triangle' ? shape : pulse, level: level * (shape === 'triangle' ? 1.3 : 0.9) * ((note.length ?? 0.12) < 0.04 ? 1.6 : 1), attack: 0.002, steps: 5 }),
       air: ({ level = 0.08, ...breath }) => s.hiss(room, { ...breath, level: level * 0.9, q: 0.8, rate: 0.22 }),
       // a run's last note jumps an octave, the way a coin does; a held note is a quieter pulse left on
       strike: (step, { at, length, level, last, hold = 0 }) => {
@@ -3342,7 +3366,8 @@ const VOICES = {
   hush: s => {
     const room = s.room({ level: 0.45, ceiling: 2600, tail: 1.1, wet: 0.3 });
     return {
-      tone: ({ length = 0.12, level = 0.2, ...note }) => s.osc(room, { ...note, length: length * 1.25, level: level * 0.9, attack: Math.min(0.014, length * 0.4) }),
+      // (the shortest notes are lifted a little: swelled in this softly they would otherwise be gone before they are heard)
+      tone: ({ length = 0.12, level = 0.2, ...note }) => s.osc(room, { ...note, length: length * 1.25, level: level * 0.9 * (length < 0.04 ? 1.6 : 1), attack: Math.min(0.014, length * 0.4) }),
       air: ({ from = 900, to = 2400, level = 0.08, ...breath }) => s.hiss(room, { ...breath, from: from * 0.6, to: to * 0.6, level: level * 0.8, q: 0.8, swell: 0.45 }),
       strike: (step, { at, length, level }) => {
         const hz = NOTE(step - 5);
@@ -3494,7 +3519,9 @@ function createSound({ enabled = true, pack = 'classic' } = {}) {
   }
 
   // The first real touch or key press allows audio. Until then every cue is silently skipped.
-  const unlock = () => { unlocked = true; report(); };
+  // The engine is also built then, a moment after the touch, so the first cue of a session only has to play:
+  // building it inside that cue cost the first completing tap a visible frame or two on a slow phone.
+  const unlock = () => { unlocked = true; report(); setTimeout(engine, 0); };
   for (const type of ['pointerdown', 'keydown']) addEventListener(type, unlock, { capture: true, once: true, passive: true });
   // A sleeping engine takes a moment to wake (longest on phones). A cue follows a finger going down, so the
   // engine is woken as the finger lands and is running by the time the cue is asked for.
@@ -3764,6 +3791,8 @@ function icon(name) {
   return svg;
 }
 function buzz(ms) { try { navigator.vibrate?.(ms); } catch { /* not supported, e.g. iOS */ } }
+// "No": something was asked for that cannot be done. One low double note, and (where a phone can) a double knock.
+function refuse() { sound.play('nope'); buzz([8, 40, 8]); }
 function announce(message) {
   const live = $('live');
   live.textContent = '';
@@ -3853,7 +3882,7 @@ function snapshot() { return { state: structuredClone(state), activeId, mark: ac
 
 // Applies one or more changes, saves them, and optionally offers Undo.
 // Returns false if the model refused; with { throws: true } the refusal is thrown instead.
-function act(ops, { toast: message, undo: offerUndo = false, throws = false } = {}) {
+function act(ops, { toast: message, undo: offerUndo = false, throws = false, toastDelay = 0 } = {}) {
   ops = [].concat(ops);
   const before = offerUndo ? snapshot() : null;
   const applied = [];
@@ -3865,17 +3894,37 @@ function act(ops, { toast: message, undo: offerUndo = false, throws = false } = 
   if (applied.length) { if (account) sync.record(applied); else saved = store.save(state); }
   if (failure) { if (throws) throw failure; announce(failure.message); return false; }
   if (!saved) showToast('Could not save in this browser. Download a backup before closing.');
-  else if (message) showToast(message, before);
+  else if (message) showToast(message, before, { delay: toastDelay });
   return true;
 }
-function showToast(message, before = null) {
-  $('toast-text').textContent = message;
+// Something small that comes and goes (the toast, a banner, the release hint). It arrives by a transition and
+// leaves by one, so either can be turned round part-way and nothing ever blinks out. `data-off` is its away
+// state (stylesheet); `hidden` follows once it has left.
+function showSoft(node) {
+  clearTimeout(node.leaving);
+  node.hidden = false;
+  node.removeAttribute('data-off');
+}
+function hideSoft(node, { quick = false } = {}) {
+  if (node.hidden || node.hasAttribute('data-off')) return;
+  node.setAttribute('data-off', quick ? 'quick' : '');
+  clearTimeout(node.leaving);
+  node.leaving = setTimeout(() => { node.hidden = true; node.removeAttribute('data-off'); }, calm.matches ? 130 : quick ? MOTION.press + 10 : MOTION.quick + 20);
+}
+// `delay`: ms to wait before it shows (a sheet is still leaving over the place it lands).
+function showToast(message, before = null, { delay = 0 } = {}) {
+  const words = $('toast-text'), up = !toast.hidden && !toast.hasAttribute('data-off');
+  if (up && !calm.matches && words.textContent !== message) {
+    // already there: the pill stays, and only its words change
+    words.animate([{ opacity: 0 }, { opacity: 1 }], { duration: MOTION.press });
+    toast.animate([{ transform: 'translate(-50%, 0) scale(1.03)' }, { transform: 'translate(-50%, 0) scale(1)' }], { duration: MOTION.quick, easing: MOTION.out });
+  }
+  words.textContent = message;
   $('toast-undo').hidden = !before;
   undoSnapshot = before;
   sync.hold(!!before);
-  toast.hidden = true;
-  void toast.offsetWidth;
-  toast.hidden = false;
+  showSoft(toast);
+  if (!up && delay && !calm.matches) for (const arriving of toast.getAnimations()) arriving.effect.updateTiming({ delay, fill: 'backwards' });
   clearTimeout(toastTimer);
   const tick = () => {
     if (toast.matches(':hover, :focus-within')) toastTimer = setTimeout(tick, 2000);
@@ -3883,10 +3932,10 @@ function showToast(message, before = null) {
   };
   toastTimer = setTimeout(tick, 7000);
 }
-function hideToast() {
+function hideToast({ quick = false } = {}) {
   clearTimeout(toastTimer);
   const hadFocus = toast.contains(document.activeElement);
-  toast.hidden = true;
+  hideSoft(toast, { quick });
   undoSnapshot = null;
   sync.hold(false);
   if (tidyDialog.open) renderTidy();
@@ -3901,10 +3950,10 @@ function undo() {
   else { state = undoSnapshot.state; saved = store.save(state); }
   activeId = state.lists.some(l => l.id === wanted) ? wanted : state.lists[0].id;
   editingId = null;
-  hideToast();
-  sound.play('undo');
+  hideToast({ quick: true });
+  sound.play('undo'); buzz(8);
   if (!saved) showToast('Could not save in this browser. Download a backup before closing.');
-  render();
+  render({ from: -32 });                       // what comes back comes back from the side it left by
   refreshOpenSheets();
   announce('Restored.');
 }
@@ -4331,13 +4380,16 @@ function paintTile(li, list, index) {
   paintMark(li.querySelector('.tile-mark'), list, list.icon);
 }
 const tileCache = new Map();     // list id -> { sig, li }
-function keptTile(list, index) {
+// `shown`: the tile on the page for this list. It is the one kept, even when it is not the one drawn last: a sweep
+// from the Lists screen puts back the tile the finger was holding, so its card can close from where it was let go.
+function keptTile(list, index, shown) {
   const sig = JSON.stringify([list.name, list.color, list.icon ?? '']);
   const kept = tileCache.get(list.id);
-  let li = kept?.li;
+  let li = shown ?? kept?.li;
   // one still under a finger (or just let go, with its strip showing) is left to finish; the new one is drawn beside it as before
-  if (kept?.sig !== sig || li.hasAttribute('data-swipe') || li.classList.contains('dragging')) { li = tileEl(list); tileCache.set(list.id, { sig, li }); }
+  if (kept?.sig !== sig || !li?.querySelector('.tile-count') || li.hasAttribute('data-swipe') || li.classList.contains('dragging')) li = tileEl(list);
   else li.style.transform = '';                                // (it may have been parted to make room for a drag)
+  tileCache.set(list.id, { sig, li });
   paintTile(li, list, index);
   return li;
 }
@@ -4348,7 +4400,8 @@ function renderHome() {
   // The room's slow drifting light takes its colours from the first few lists.
   state.lists.slice(0, 3).forEach((list, i) => { if (home.style.getPropertyValue('--a' + (i + 1)) !== String(hueOf(list))) home.style.setProperty('--a' + (i + 1), hueOf(list)); });
   if (renaming?.where === 'tile' && listsEl.contains(renaming.input)) return;      // leave the field being typed in alone
-  arrange(listsEl, state.lists.map(keptTile));
+  const shown = new Map([...listsEl.children].map(li => [li.dataset.id, li]));
+  arrange(listsEl, state.lists.map((list, i) => keptTile(list, i, shown.get(list.id))));
   for (const id of tileCache.keys()) if (!state.lists.some(l => l.id === id)) tileCache.delete(id);
 }
 
@@ -4479,7 +4532,7 @@ const titlePlace = ({ name, title, words }) =>
 // Everything the move needs to know about the header, read in one go while nothing is waiting to be laid out.
 const headerRects = () => ({ bar: $('list-bar').getBoundingClientRect(), title: $('title').getBoundingClientRect(), words: textBox($('title')) });
 // Starts (or turns round) the move. `to`: 'list' (tile into header) or 'home' (header into tile).
-function runMorph(to, tileRow, rects) {
+function runMorph(to, tileRow) {
   const was = morph, opening = to === 'list', title = $('title'), bar = $('list-bar');
   // where things are drawn at this moment, if a move is being turned round
   const now = was && { plate: shownTransform(was.plate), radius: getComputedStyle(was.plate).borderRadius, room: getComputedStyle(was.room).opacity, title: shownTransform(title) };
@@ -4490,6 +4543,9 @@ function runMorph(to, tileRow, rects) {
   listPane.classList.add('morphing');
   listPane.classList.toggle('folding', !opening);
   home.classList.add('under');
+  // Both screens are now held still where they rest (neither is part-way through its own entrance), so both
+  // ends of the move can be read in one go: the only layout the move costs.
+  const rects = { ...headerRects(), tile: tileRow.querySelector('.tile').getBoundingClientRect(), name: textBox(tileRow.querySelector('.tile-name')) };
   tileRow.classList.add('is-source');
   if (!was) {
     tint(plate, current().color);
@@ -4504,7 +4560,7 @@ function runMorph(to, tileRow, rects) {
     plate.animate([{ transform: now?.plate ?? from.transform }, { transform: goal.transform }], timing),
     plate.animate([{ borderRadius: now?.radius ?? from.radius }, { borderRadius: goal.radius }], timing),
     title.animate([{ transform: now?.title ?? from.title }, { transform: goal.title }], timing),
-    room.animate([{ opacity: now?.room ?? (opening ? 0 : 1) }, { opacity: opening ? 1 : 0 }], { duration: opening ? 200 : MOTION.quick, fill: 'both' }),
+    room.animate([{ opacity: now?.room ?? (opening ? 0 : 1) }, { opacity: opening ? 1 : 0 }], { duration: MOTION.quick, easing: opening ? MOTION.out : 'linear', fill: 'both' }),
     skin.animate([{ opacity: skinNow ?? (opening ? 1 : 0) }, { opacity: opening ? 0 : 1 }], { duration: opening ? 230 : duration, easing: opening ? 'linear' : MOTION.drawer, fill: 'both' }),
   ];
   // the rest of the header, and the list below it, come and go around the move
@@ -4529,7 +4585,11 @@ function runMorph(to, tileRow, rects) {
     afterPaint(() => listPane.classList.remove('gone'));
     reach();
     tint(document.documentElement, current()?.color);
-    if (!opening) glint();
+    if (!opening) {
+      // the plate has become the tile; its ring and count, which did not travel, come up on it
+      for (const part of tileRow.querySelectorAll('.tile-mark, .tile-count')) part.animate([{ opacity: 0 }, { opacity: 1 }], { duration: MOTION.quick, easing: MOTION.out });
+      glint();
+    }
   };
   morph = { plate, room, stop, end };
   afterMotion(moves[0], end);
@@ -4537,7 +4597,6 @@ function runMorph(to, tileRow, rects) {
 function showHome({ focus = true, fold = false } = {}) {
   const wasList = view === 'list';
   const folding = fold && wasList && !wide.matches && !calm.matches;
-  const from = folding ? headerRects() : null;
   view = 'home';
   editingId = null; draft = null; expandedId = null;
   applyView({ later: folding });
@@ -4547,7 +4606,7 @@ function showHome({ focus = true, fold = false } = {}) {
     tileRow?.querySelector('.tile-open').focus({ preventScroll: true });
     tileRow?.scrollIntoView({ block: 'nearest' });
   }
-  if (folding && tileRow) runMorph('home', tileRow, { ...from, tile: tileRow.querySelector('.tile').getBoundingClientRect(), name: textBox(tileRow.querySelector('.tile-name')) });
+  if (folding && tileRow) runMorph('home', tileRow);
   else { morph?.end(); if (wasList && !wide.matches) arriveHome(); }
   setHash(HOME_HASH);
 }
@@ -4556,7 +4615,6 @@ function openList(listId, { replace = false, focus = false, from = null } = {}) 
   if (!state.lists.some(l => l.id === listId)) return;
   const changed = listId !== activeId, wasHome = view === 'home';
   const growing = !!from && wasHome && !wide.matches && !calm.matches;
-  const rects = growing ? { tile: from.querySelector('.tile').getBoundingClientRect(), name: textBox(from.querySelector('.tile-name')) } : null;
   const scrolled = scroller.scrollTop;
   if (changed) { run = 0; draft = null; expandedId = null; $('combo').hidden = true; }
   activeId = listId;
@@ -4566,7 +4624,7 @@ function openList(listId, { replace = false, focus = false, from = null } = {}) 
   applyView({ later: growing });
   render({ flip: false, landing: growing });
   if (changed && scrolled) scroller.scrollTop = 0;
-  if (growing) runMorph('list', from, { ...rects, ...headerRects() });
+  if (growing) runMorph('list', from);
   else { morph?.end(); if (wasHome && !wide.matches) arriveList(); }
   setHash('list-' + listId, replace);
   if (focus) afterPaint(() => { if (view === 'list' && !document.querySelector('dialog[open]')) $('title').focus({ preventScroll: true }); });
@@ -4650,7 +4708,8 @@ function sendOff(li, kind, { toward = kind === 'done' ? 1 : -1, speed = 0 } = {}
     card.animate([{ transform: 'translateX(0)' }, { transform: off }], { duration: MOTION.move, delay: wait, easing: MOTION.ease, fill: 'forwards' });      // off to its side at once, as the gap closes behind it
   }
   const closing = { duration: MOTION.move, delay: wait, easing: MOTION.ease, fill: 'forwards' };
-  afterMotion(ghost.animate([{ clipPath: 'inset(0 0 0 0 round 16px)' }, { clipPath: 'inset(0 0 100% 0 round 16px)' }], closing), gone);
+  // (its last few pixels fade as they close: the curve's long tail would otherwise leave a hairline of colour on the next row)
+  afterMotion(ghost.animate([{ clipPath: 'inset(0 0 0 0 round 16px)', opacity: 1 }, { opacity: 1, offset: 0.45 }, { clipPath: 'inset(0 0 100% 0 round 16px)', opacity: 0 }], closing), gone);
   return wait;
 }
 
@@ -4716,7 +4775,7 @@ function toggleStar(taskId) {
   const ops = [{ type: 'update_item', listId: list.id, itemId: taskId, star: on }];
   if (on && first && first.id !== taskId) ops.push({ type: 'move_item', listId: list.id, itemId: taskId, beforeId: first.id });
   if (!act(ops, { toast: on ? 'Starred and pinned to the top' : 'Star removed', undo: true })) return;
-  sound.play(on ? 'due' : 'tick'); buzz(on ? 14 : 6);
+  sound.play(on ? 'star' : 'tick'); buzz(on ? 12 : 6);
   editingId = null;
   render({ focus: 't:' + taskId });
   const card = openEl.querySelector(`.row[data-id="${CSS.escape(taskId)}"] .card`);
@@ -5145,7 +5204,7 @@ function watchPull({ box, moved, hint, label, idle, ready, allowed, onRelease, f
       hint.classList.toggle('deep', deep);
       label.textContent = deep ? far.ready : armed ? ready : idle;
       hint.querySelector('use')?.setAttribute('href', deep ? '#' + far.icon : '#i-plus');
-      if (armed || deep) { buzz(deep ? 12 : 6); sound.play(deep ? 'lift' : 'tick'); }
+      if (armed || deep) { buzz(deep ? 12 : 6); sound.play(deep ? 'lift' : 'arm'); }
       if (deep) announce(far.ready + '.');
     }
   }, { passive: false });
@@ -5224,7 +5283,7 @@ function watchSpread({ box, container, itemSelector, label, allowed, onInsert })
     spread.items.forEach((li, i) => { li.style.transform = `translateY(${i < spread.index ? -open / 2 : open / 2}px)`; });
     Object.assign(spread.slot.style, { top: `${spread.edge - open / 2 + 4}px`, height: `${Math.max(0, open - 8)}px`, opacity: String(Math.min(1, open / 40)) });
     const armed = open >= 54;
-    if (armed !== spread.armed) { spread.armed = armed; spread.slot.classList.toggle('armed', armed); if (armed) { buzz(6); sound.play('tick'); } }
+    if (armed !== spread.armed) { spread.armed = armed; spread.slot.classList.toggle('armed', armed); if (armed) { buzz(6); sound.play('arm'); } }
   }, { passive: false });
   box.addEventListener('touchend', () => stop(!!spread?.active && spread.armed));
   box.addEventListener('touchcancel', () => stop(false));
@@ -6153,9 +6212,9 @@ let pendingDeleteId = null;
 function askDeleteList(listId) {
   const list = state.lists.find(l => l.id === listId);
   if (!list) return;
-  if (isGuest(list)) { sound.play('nope'); showToast(`“${list.name}” is shared with you. Open it and use List options to leave it.`); return; }
+  if (isGuest(list)) { refuse(); showToast(`“${list.name}” is shared with you. Open it and use List options to leave it.`); return; }
   if (state.lists.length === 1) {
-    sound.play('nope');
+    refuse();
     showToast('This is your only list, so it stays. Make another one first.');
     return;
   }
@@ -6360,7 +6419,7 @@ function endRename(save) {
   if (save && list && name && name !== list.name) changed = !!act({ type: 'update_list', listId, name }, { toast: `Renamed to “${name}”`, undo: true });
   render({ flip: false });
   if (changed) {
-    sound.play('add'); buzz(8);
+    sound.play('step'); buzz(8);
     const landed = where === 'title' ? $('title') : listsEl.querySelector(`.tile-row[data-id="${CSS.escape(listId)}"] .tile-name`);
     landed?.classList.add('renamed');
     setTimeout(() => landed?.classList.remove('renamed'), 700);
@@ -6840,10 +6899,17 @@ function openMove(taskId) {
     button.append(el('span', '', list.name), el('small', '', summary(list)));
     button.addEventListener('click', () => {
       moveDialog.close();
-      if (!act({ type: 'transfer_item', listId: from.id, itemId: taskId, toListId: list.id }, { toast: `Moved to “${list.name}”`, undo: true })) return;
+      const before = from.tasks.length;
+      const row = content.querySelector(`.row[data-id="${CSS.escape(taskId)}"]`);
+      if (!act({ type: 'transfer_item', listId: from.id, itemId: taskId, toListId: list.id }, { toast: `Moved to “${list.name}”`, undo: true, toastDelay: 140 })) return;
       editingId = null;
-      sound.play('move');
-      render();
+      sound.play('move'); buzz(8);
+      // it leaves toward the side its new list is on, as paging there would travel; the toast waits for the sheet to clear
+      const toward = state.lists.indexOf(list) > state.lists.indexOf(from) ? 1 : -1;
+      if (from.tasks.length < before) sendOff(row, 'move', { toward });
+      rollDelay = calm.matches ? 0 : 140;
+      render({ skip: taskId });
+      if (!calm.matches) $('pager').querySelector(`[data-id="${CSS.escape(list.id)}"]`)?.animate([{ transform: 'scale(1.6)' }, { transform: 'scale(1)' }], { duration: MOTION.popFor, delay: 120, easing: MOTION.pop });
     });
     return button;
   }));
@@ -6870,7 +6936,7 @@ $('harmony').addEventListener('click', event => {
   const ops = own.map((list, i) => ({ type: 'update_list', listId: list.id, color: set[i % set.length] })).filter((op, i) => own[i].color !== op.color);
   if (!ops.length) { showToast('Your lists already wear these colours.'); return; }
   if (!act(ops, { toast: `${b.textContent.trim()} colours on ${plural(own.length, 'list')}`, undo: true })) return;
-  sound.play('streak'); buzz(10);
+  sound.play('theme');                          // (a fanfare is a reward's voice; this is the look changing)
   render({ flip: false });
   if (!calm.matches) listsEl.querySelectorAll('.tile').forEach((tile, i) => tile.animate([{ filter: 'brightness(1.5) saturate(0.4)', transform: 'scale(0.97)' }, { filter: 'none', transform: 'none' }], { duration: 520, delay: Math.min(i, 10) * 40, easing: 'cubic-bezier(0.16, 1, 0.3, 1)', fill: 'backwards' }));
 });
@@ -6950,7 +7016,7 @@ $('due-time').addEventListener('input', () => {
 $('due-remind').addEventListener('click', () => {
   remindTouched = true;
   const next = $('due-remind').getAttribute('aria-checked') !== 'true';
-  $('due-remind').setAttribute('aria-checked', String(next)); sound.play('tick'); syncDueRemind();
+  $('due-remind').setAttribute('aria-checked', String(next)); sound.play('toggle', { on: next }); buzz(6); syncDueRemind();
 });
 
 // Everything due today or overdue, across lists, soonest first. Tapping one opens it in its list.
@@ -6978,7 +7044,7 @@ function renderAgenda() {
   }
   if (!body.children.length) body.append(el('p', 'note', 'Nothing due this week. Add a date from a task’s edit bar.'));
 }
-function openAgenda() { renderAgenda(); sound.play('pop'); openSheet(agendaDialog); agendaDialog.querySelector('.agenda-item, [data-close]')?.focus(); }
+function openAgenda() { renderAgenda(); openSheet(agendaDialog); agendaDialog.querySelector('.agenda-item, [data-close]')?.focus(); }
 $('due-open').addEventListener('click', () => openAgenda());
 $('agenda-body').addEventListener('click', event => {
   const b = event.target.closest('.agenda-item'); if (!b) return;
@@ -7066,8 +7132,15 @@ function rollPick() {
   const task = pool[Math.floor(Math.random() * pool.length)];
   pickedId = task.id;
   const line = $('pick-task');
+  // the last pick leaves upward as the new one rolls in from below
+  if (line.textContent && !calm.matches) {
+    const old = el('div', 'pick-task pick-old', line.textContent);
+    old.setAttribute('aria-hidden', 'true');
+    line.before(old);
+    afterMotion(old.animate([{ opacity: 1, transform: 'none' }, { opacity: 0, transform: 'translateY(-14px) scale(0.97)' }], { duration: MOTION.quick, easing: MOTION.out, fill: 'forwards' }), () => old.remove());
+  }
   line.textContent = task.text;
-  line.classList.remove('roll'); void line.offsetWidth; line.classList.add('roll');
+  if (!calm.matches) line.animate([{ opacity: 0, transform: 'translateY(14px) rotate(-3deg) scale(0.94)' }, { opacity: 1, transform: 'none' }], { duration: MOTION.popFor, easing: MOTION.pop });
   $('pick-note').textContent = open.length > 1 ? `One of ${open.length} open here. The rest can wait.` : 'The only one left on this list.';
   $('pick-again').disabled = open.length < 2;
   return true;
@@ -7075,13 +7148,14 @@ function rollPick() {
 $('pick').addEventListener('click', () => {
   if (editingId) finishEdit({ refocus: false });
   pickedId = null;
-  if (!rollPick()) { sound.play('nope'); showToast('Nothing open on this list to pick from.'); return; }
+  if (!rollPick()) { refuse(); showToast('Nothing open on this list to pick from.'); return; }
   tint(pickDialog, current()?.color);
   openSheet(pickDialog);
   sound.play('pick');
   $('pick-done').focus();
 });
 $('pick-again').addEventListener('click', () => { if (rollPick()) sound.play('pick'); });
+pickDialog.addEventListener('close', () => { $('pick-task').textContent = ''; });         // the next pick starts fresh rather than rolling over this one
 $('pick-done').addEventListener('click', () => {
   const taskId = pickedId;
   pickDialog.close();
@@ -7135,9 +7209,10 @@ function showBanner(title, text, { trophy = false } = {}) {
   $('banner-text').textContent = text;
   const banner = $('banner');
   banner.classList.toggle('trophy', trophy);
-  banner.hidden = true; void banner.offsetWidth; banner.hidden = false;
+  if (trophy) { banner.hidden = true; void banner.offsetWidth; }       // (a trophy's own entrance starts over)
+  showSoft(banner);
   clearTimeout(bannerTimer);
-  bannerTimer = setTimeout(() => { banner.hidden = true; }, 4200);
+  bannerTimer = setTimeout(() => hideSoft(banner), 4200);
 }
 // Called only when the person's own tick cleared the list, never for changes from another device.
 function celebrate(list, reward) {
@@ -7417,14 +7492,14 @@ function tickStep(box) {
   const { list, taskId, stepId } = stepPlace(box);
   const step = stepsOf(list.tasks.find(t => t.id === taskId) ?? {}).find(s => s.id === stepId);
   if (!step || !act({ type: 'update_step', listId: list.id, itemId: taskId, stepId, done: box.checked })) { render({ flip: false }); return; }
-  sound.play(box.checked ? 'step' : 'undone'); if (box.checked) buzz(8);
+  sound.play(box.checked ? 'step' : 'tick'); if (box.checked) buzz(8);       // a step is small, so un-ticking it is a tick: 'undone' belongs to a whole task
   announce((box.checked ? 'Step done: ' : 'Step reopened: ') + step.text);
   render({ flip: false, focus: 'sc:' + stepId });
 }
 function removeStep(row) {
   const { list, taskId, stepId } = stepPlace(row);
   if (!act({ type: 'delete_step', listId: list.id, itemId: taskId, stepId })) return;
-  sound.play('delete');
+  sound.play('close');
   render({ focus: 'sn:' + taskId });
   announce('Step removed.');
 }
@@ -7558,9 +7633,9 @@ function armRise(armed) {
   if (!rise || rise.armed === armed) return;
   rise.armed = armed; rise.since = performance.now();
   listPane.classList.toggle('release-armed', armed);
-  releaseHint.hidden = !armed;
+  if (armed) showSoft(releaseHint); else hideSoft(releaseHint, { quick: true });
   pushArm();                                   // a pull-up in progress steps aside while this is on offer, and comes back if it is withdrawn
-  if (armed) { buzz(8); sound.play('tick'); announce('Release to view all lists.'); }
+  if (armed) { buzz(8); sound.play('arm'); announce('Release to view all lists.'); }
 }
 function dropRise() { if (rise) { armRise(false); rise = null; } }
 listPane.addEventListener('touchstart', event => {
@@ -7652,7 +7727,7 @@ $('focus-pick-list').addEventListener('change', event => {
   focusPick.querySelector(`input[data-task="${CSS.escape(box.dataset.task)}"]`)?.focus({ preventScroll: true });
 });
 function openFocusPick() {
-  if (!state.lists.some(list => list.tasks.some(t => !t.done))) { sound.play('nope'); showToast('Nothing open to focus on. Add a task first.'); return; }
+  if (!state.lists.some(list => list.tasks.some(t => !t.done))) { refuse(); showToast('Nothing open to focus on. Add a task first.'); return; }
   // starred tasks are offered first: already chosen, the current list's before the others
   const here = current();
   picking = [here, ...state.lists.filter(l => l !== here)].flatMap(list => list.tasks.filter(t => !t.done && t.star).map(t => ({ listId: list.id, taskId: t.id }))).slice(0, FOCUS_SIZE);

@@ -1586,6 +1586,9 @@ dialog.stage::backdrop { background: var(--bg); }
 }
 #toast-undo { transition: transform var(--t-quick) var(--spring-snap), background-color var(--t-quick); }
 .pick-old { position: absolute; left: 22px; right: 22px; pointer-events: none; }       /* the pick that is leaving, over the one coming in */
+/* A choice card is pressed, lit or scaled as a layer of its own; the real radio button stays the top layer, so the
+   touch always lands on it (it is invisible and covers the whole card). */
+:is(.theme-grid, .pack-grid, .card-grid) input { z-index: 1; }
 /* ================= end of MOTION (round 8) ================= */
 
 /* Swiping a list: the card follows the finger to a stop and is held there (script). The strip behind it stays

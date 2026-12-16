@@ -8,7 +8,63 @@
 import { applyOp } from './model.js';
 
 const CACHE_KEY = 'quiet-list-account';
-const POLL_MS = 8000;
+// How often an open app looks at the server. Changes made here are always sent at once; this is only about
+// noticing changes made elsewhere. A server on a free plan has a daily allowance of requests, so an app
+// nobody is touching asks far less often, and a hidden or offline one does not ask at all.
+export const POLL_ACTIVE_MS = 8000;        // someone is using the app
+export const POLL_IDLE_MS = 30000;         // it is open, but nothing has been touched for a minute
+export const ACTIVE_FOR_MS = 60000;
+
+// The wait before the next look, or null for "not until something wakes us".
+export function pollDelay({ visible, online, idleFor, failing = false }) {
+  if (!visible || !online) return null;
+  if (failing) return POLL_IDLE_MS;        // the server is not answering: keep trying, gently
+  return idleFor < ACTIVE_FOR_MS ? POLL_ACTIVE_MS : POLL_IDLE_MS;
+}
+
+// After changes could not be sent, the wait before trying again: 2 seconds, doubling to a minute, or longer when the
+// server says how long (its Retry-After, in seconds or as a date, up to ten minutes). A server that is struggling, or
+// on its daily allowance, is not made busier by every device that has something waiting.
+export const RETRY_FIRST_MS = 2000;
+export const RETRY_MOST_MS = 60000;
+const RETRY_ASKED_MOST_MS = 600000;
+export function retryDelay(failures, retryAfter = null, now = Date.now()) {
+  const backoff = Math.min(RETRY_MOST_MS, RETRY_FIRST_MS * 2 ** Math.max(0, failures - 1));
+  const text = String(retryAfter ?? '').trim();
+  const asked = !text ? NaN : /^\d+$/.test(text) ? Number(text) * 1000 : Date.parse(text) - now;
+  return Number.isFinite(asked) ? Math.min(RETRY_ASKED_MOST_MS, Math.max(backoff, asked)) : backoff;
+}
+
+// Runs `look` on that rhythm. `visible`, `online` and `failing` are asked each time, never cached.
+export function createPoller({ look, visible, online, failing = () => false, now = () => Date.now() }) {
+  let timer = null, lastTouch = 0, lastLook = -Infinity, running = false;
+  const lookNow = () => { lastLook = now(); look(); };
+  function plan() {
+    clearTimeout(timer); timer = null;
+    if (!running) return;
+    const delay = pollDelay({ visible: visible(), online: online(), idleFor: now() - lastTouch, failing: failing() });
+    if (delay != null) timer = setTimeout(() => { timer = null; lookNow(); plan(); }, delay);
+  }
+  // Back on screen, back online, or a push message arrived: look now, then carry on. Coming back to the app
+  // fires several of these together (focus and visibility); they share one look.
+  function wake() {
+    if (!running) return;
+    if (visible() && online() && now() - lastLook >= 1000) lookNow();
+    plan();
+  }
+  return {
+    wake,
+    refresh: plan,          // something the rhythm depends on has changed (the server started or stopped answering)
+    start() { running = true; lastTouch = now(); plan(); },
+    stop() { running = false; plan(); },
+    // A touch, a key or a click. The first one after a quiet minute looks at once, so what is on screen is current.
+    touched() {
+      const wasIdle = now() - lastTouch >= ACTIVE_FOR_MS;
+      lastTouch = now();
+      if (running && wasIdle) wake();
+    },
+  };
+}
 
 export async function api(method, path, body, headers = {}) {
   const response = await fetch(path, {
@@ -20,16 +76,27 @@ export async function api(method, path, body, headers = {}) {
   if (response.status !== 304 && (response.headers.get('content-type') || '').includes('json')) {
     try { data = await response.json(); } catch { /* treated as no data */ }
   }
-  return { status: response.status, ok: response.ok, data };
+  return { status: response.status, ok: response.ok, data, retryAfter: response.headers.get('retry-after') };
 }
 
-export function createAccountSync({ storage, onChange, onStatus }) {
+// `onSignedOut` is called when the server itself refuses this device's session (a 401 to one of its own requests),
+// with `{ otherAccount: true }` when the browser's session turned out to be a different account's.
+export function createAccountSync({ storage, onChange, onStatus, onSignedOut = () => {} }) {
   let username = null, base = null, version = 0, queue = [];
-  let held = false, sending = false, online = true, signedOut = false, poll = 0, retry = 0;
+  let held = false, sending = false, online = true, signedOut = false, retry = 0;
+  // Sends in a row that did not get through, and the moment before which the server is not sent to again after it
+  // answered "busy" or failed (only a request someone makes on purpose goes sooner).
+  let failures = 0, pauseUntil = 0;
 
   const persist = () => { try { storage.setItem(CACHE_KEY, JSON.stringify({ username, version, base, queue })); } catch { /* cache only */ } };
   const report = () => onStatus({ username, pending: queue.length, online, signedOut, sending });
+  // Whether the last request got through. The polling rhythm depends on it, so it is told when this flips.
+  const reached = ok => { if (online !== ok) { online = ok; poller.refresh(); } };
   const active = () => !!username && !!base;
+  const refused = data => { signedOut = true; onSignedOut({ otherAccount: data?.otherAccount === true }); };
+  // Every sync request says whose lists it is about, so a session that belongs to someone else is refused
+  // instead of answered with (or changed by) the wrong account's lists.
+  const whose = () => ({ 'x-quiet-user': username });
 
   function current() {
     const doc = structuredClone(base);
@@ -40,27 +107,31 @@ export function createAccountSync({ storage, onChange, onStatus }) {
   async function pull() {
     if (!username || sending || signedOut) return;
     try {
-      const result = await api('GET', '/api/state', undefined, base ? { 'if-none-match': `"${version}"` } : {});
-      online = true;
-      if (result.status === 401) signedOut = true;
+      const result = await api('GET', '/api/state', undefined, { ...whose(), ...(base ? { 'if-none-match': `"${version}"` } : {}) });
+      reached(true);
+      if (result.status === 401) refused(result.data);
       else if (result.status === 200 && result.data?.doc && !sending && result.data.version >= version) {   // never step back to an older copy
         base = result.data.doc; version = result.data.version;
         persist(); onChange();
       }
-    } catch { online = false; }
+    } catch { reached(false); }
     report();
   }
 
-  async function flush() {
+  // Sends the waiting changes. `eager` is for a request someone makes on purpose (signing out, sharing a list): one
+  // request, so it goes even while the server has asked for a pause.
+  async function flush({ eager = false } = {}) {
     clearTimeout(retry);
     if (sending || held || !queue.length || !active() || signedOut) return;
+    if (!eager && Date.now() < pauseUntil) { later(pauseUntil - Date.now()); return; }
     sending = true; report();
     const batch = queue.slice(0, 100);
     const sent = new Set(batch.map(entry => entry.opId));
+    let missed = null;                       // why it did not get through: the server's answer, or {} for no answer at all
     try {
-      const result = await api('POST', '/api/ops', { ops: batch });
-      online = true;
-      if (result.status === 401) signedOut = true;
+      const result = await api('POST', '/api/ops', { ops: batch }, whose());
+      reached(true);
+      if (result.status === 401) refused(result.data);
       else if (result.ok && result.data?.doc) {
         queue = queue.filter(entry => !sent.has(entry.opId));
         base = result.data.doc; version = result.data.version;
@@ -68,22 +139,40 @@ export function createAccountSync({ storage, onChange, onStatus }) {
       } else if (result.status >= 400 && result.status < 500 && ![408, 409, 429].includes(result.status)) {
         queue = queue.filter(entry => !sent.has(entry.opId));   // the server will never accept these; do not wedge the queue
         persist(); onChange();
-      }
-    } catch { online = false; }
+      } else missed = result;                                    // busy, or failing: these are tried again, later
+    } catch { reached(false); missed = {}; }
     sending = false; report();
-    if (queue.length && !held && !signedOut) retry = setTimeout(flush, online ? 50 : 5000);
+    const more = queue.length && !held && !signedOut;
+    if (missed) {
+      const wait = retryDelay(++failures, missed.retryAfter);
+      if (missed.status) pauseUntil = Date.now() + wait;      // no answer at all is different: coming back online sends at once
+      if (more) later(wait);
+    } else {
+      failures = pauseUntil = 0;
+      if (more) retry = setTimeout(flush, 50);               // more than one batch, or changes made meanwhile: straight on
+    }
   }
+  // A try after a failure waits for the app to be on screen: a hidden tab asks nothing, and showing it again wakes sync.
+  function later(wait) { if (visible()) retry = setTimeout(() => { if (visible()) flush(); }, wait); }
 
-  const wake = () => { if (document.visibilityState === 'visible') { flush(); pull(); } };
+  const visible = () => document.visibilityState === 'visible';
+  // While changes are waiting, sending them is what brings the newest copy back, so there is nothing to look for.
+  const poller = createPoller({ look: () => { if (!queue.length) pull(); }, visible, online: () => navigator.onLine !== false, failing: () => !online });
+  const wake = () => { if (visible()) flush(); poller.wake(); };
+  const touched = () => poller.touched();
+  const pushed = event => { if (event.data?.type === 'sync') poller.wake(); };       // the offline worker says a push message came in
   function listen(on) {
-    clearInterval(poll);
-    const change = on ? addEventListener : removeEventListener;
-    change('online', wake); change('focus', wake); document[on ? 'addEventListener' : 'removeEventListener']('visibilitychange', wake);
-    if (on) poll = setInterval(() => { if (document.visibilityState === 'visible' && !queue.length) pull(); }, POLL_MS);
+    const change = on ? 'addEventListener' : 'removeEventListener';
+    for (const type of ['online', 'focus']) window[change](type, wake);
+    document[change]('visibilitychange', wake);
+    for (const type of ['pointerdown', 'keydown', 'touchstart']) window[change](type, touched, { capture: true, passive: true });
+    navigator.serviceWorker?.[change]('message', pushed);
+    if (on) poller.start(); else poller.stop();
   }
 
   return {
-    current, pull, flush,
+    current, pull,
+    flush: () => flush({ eager: true }),
     pending: () => queue.length,
     username: () => username,
     isSignedOut: () => signedOut,
@@ -100,7 +189,7 @@ export function createAccountSync({ storage, onChange, onStatus }) {
     // Starts syncing as `name`. A cached copy that belongs to someone else is discarded.
     async begin(name) {
       if (username !== name) { username = name; base = null; version = 0; queue = []; }
-      signedOut = false;
+      signedOut = false; failures = pauseUntil = 0;
       listen(true);
       await pull();
       if (base) flush();
@@ -120,7 +209,7 @@ export function createAccountSync({ storage, onChange, onStatus }) {
     stop({ forget = false } = {}) {
       listen(false); clearTimeout(retry);
       if (forget) { try { storage.removeItem(CACHE_KEY); } catch { /* nothing to clear */ } }
-      username = null; base = null; queue = []; version = 0; signedOut = false; held = false;
+      username = null; base = null; queue = []; version = 0; signedOut = false; held = false; failures = pauseUntil = 0;
     },
   };
 }

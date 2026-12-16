@@ -1,8 +1,13 @@
 // Offline shell for the installed app. Caches only the app's own static files; never
 // requests to /api, /oauth or /mcp, so no list data or sign-in traffic is stored here.
 const CACHE = 'quiet-list-shell-v9';
-const SHELL = ['./', 'style.css', 'app.js', 'model.js', 'store.js', 'sync.js', 'sound.js', 'manifest.webmanifest',
+const SHELL = ['./', 'style.css', 'app.js', 'model.js', 'store.js', 'sync.js', 'sound.js', 'account.js', 'manifest.webmanifest',
+  'privacy.html', 'support.html', 'delete-account.html', 'pages.css', 'pages.js',
   'fonts/bricolage-grotesque-latin.woff2', 'icons/icon-192.png', 'icons/icon-512.png', 'icons/apple-touch-icon.png'];
+// Some hosts answer privacy.html by redirecting to /privacy. A stored answer that arrived through a redirect
+// cannot be handed to a page load as it is; a plain copy of it can.
+const plain = response => (response?.redirected
+  ? new Response(response.body, { status: response.status, statusText: response.statusText, headers: response.headers }) : response);
 
 self.addEventListener('install', event => {
   event.waitUntil(caches.open(CACHE).then(cache => cache.addAll(SHELL)).then(() => self.skipWaiting()));
@@ -22,7 +27,7 @@ self.addEventListener('fetch', event => {
       if (fresh.ok) cache.put(event.request, fresh.clone());
       return fresh;
     } catch {
-      return (await cache.match(event.request, { ignoreSearch: true })) || (event.request.mode === 'navigate' ? cache.match('./') : Response.error());
+      return plain(await cache.match(event.request, { ignoreSearch: true })) || (event.request.mode === 'navigate' ? cache.match('./') : Response.error());
     }
   })());
 });
@@ -32,11 +37,15 @@ self.addEventListener('push', event => {
   let data = {};
   try { data = event.data ? event.data.json() : {}; } catch { data = { body: event.data?.text() ?? '' }; }
   const title = data.title || 'Quiet List';
-  event.waitUntil(self.registration.showNotification(title, {
-    body: data.body || '', tag: data.taskId || 'quiet-list', renotify: !!data.taskId,
-    icon: 'icons/icon-192.png', badge: 'icons/icon-192.png',
-    data: { listId: data.listId || null, taskId: data.taskId || null },
-  }));
+  event.waitUntil(Promise.all([
+    self.registration.showNotification(title, {
+      body: data.body || '', tag: data.taskId || 'quiet-list', renotify: !!data.taskId,
+      icon: 'icons/icon-192.png', badge: 'icons/icon-192.png',
+      data: { listId: data.listId || null, taskId: data.taskId || null },
+    }),
+    // An open app takes this as a cue to fetch the latest lists straight away.
+    self.clients.matchAll({ type: 'window' }).then(windows => { for (const client of windows) client.postMessage({ type: 'sync' }); }),
+  ]));
 });
 // Tapping it opens the app on that task: an open window is reused, otherwise a new one starts there.
 self.addEventListener('notificationclick', event => {

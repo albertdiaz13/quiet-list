@@ -1,0 +1,121 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; font-src 'self'; img-src 'self' data:; connect-src 'self'; base-uri 'none'; form-action 'none'">
+<meta name="color-scheme" content="dark light">
+<meta name="theme-color" content="#09081c">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<link rel="icon" href="icons/icon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
+<link rel="stylesheet" href="pages.css">
+<script src="pages.js"></script>
+<title>Privacy · Quiet List</title>
+<meta name="description" content="What Quiet List stores, where it is kept, who else is involved, and how to delete it.">
+</head>
+<body>
+<header class="top">
+  <a class="back" href="./" data-back aria-label="Back to Quiet List"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M14.5 5.5L8 12l6.5 6.5" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/></svg><img src="icons/icon.svg" alt="" width="28" height="28">Quiet List</a>
+</header>
+<main>
+  <h1>Privacy</h1>
+  <p class="lede">Quiet List keeps to itself. Your lists stay on your device unless you choose to make an account, and nothing in the app watches what you do.</p>
+
+  <section class="card" aria-labelledby="short">
+    <h2 id="short">The short version</h2>
+    <ul>
+      <li>No ads, no analytics, no tracking. Nothing is sold, and nothing is shared for marketing.</li>
+      <li>Without an account, your lists never leave your device.</li>
+      <li>With an account, your lists are kept on the Quiet List server so they can sync between your devices.</li>
+      <li>You can delete your account, and everything stored with it, from inside the app at any time.</li>
+    </ul>
+  </section>
+
+  <h2>On your device</h2>
+  <p>Quiet List keeps these in the app’s storage on the device you are using (your browser’s storage for this site):</p>
+  <ul>
+    <li>your lists: their names, colours and emoji, tasks, steps, due dates, stars, Recently deleted, trophies and streak;</li>
+    <li>your settings, such as theme, sounds and text size;</li>
+    <li>while you are signed in: your username, a copy of your account’s lists so the app opens at once and works offline, and any changes still waiting to be sent.</li>
+  </ul>
+  <p>The app’s own files are also saved on the device so that it opens without a connection. While you are signed in, your browser holds one sign-in cookie, used only to keep you signed in. There are no other cookies.</p>
+  <p>Clearing this site’s data in your browser, or removing the app, erases everything in this section.</p>
+
+  <h2>If you make an account</h2>
+  <p>An account is optional. It needs a username you choose and a password; it does not ask for an email address, a phone number or your name. With an account, the server stores:</p>
+  <ul>
+    <li>your username, and the date the account was made;</li>
+    <li>your password and your recovery code, each only as a salted one-way hash, never as written;</li>
+    <li>your lists, as one document: the same names, tasks, steps, dates, stars, Recently deleted, trophies and streak that you see in the app;</li>
+    <li>a one-way hash of the sign-in token of each device you are signed in on. A sign-in lasts up to 60 days;</li>
+    <li>if you share a list: which list, and with which account. The person you invite sees that one list and your username, and you see theirs. An unused invitation link is stored as a hash and stops working after 7 days;</li>
+    <li>if you turn on reminders: the address your phone or browser provides for sending it notifications, and the times of the reminders you set;</li>
+    <li>if you connect an assistant: the name and return address the assistant app registered, what you allowed it to do, and one-way hashes of its access tokens.</li>
+  </ul>
+  <p>To slow down password guessing and abuse, the server also keeps a few short-lived counters:</p>
+  <ul>
+    <li>by username and by internet address: failed attempts to sign in or to use a recovery code;</li>
+    <li>by internet address only: failed attempts to make an account or open an invitation, new accounts while sign-up is open to everyone, and new assistant registrations;</li>
+    <li>by account: test notifications.</li>
+  </ul>
+  <p>“Internet address” means your IP address or, for the newer kind (IPv6), the network it belongs to. A counter lasts between 15 minutes and a day. After that it counts for nothing, and the server deletes it the next time it tidies up, which is at the latest the next time it counts anything.</p>
+  <p>The server does not record what is in your lists in any log.</p>
+
+  <h2>Reminders</h2>
+  <p>Reminders are off until you turn them on. When one is due, the server sends a notification through the service that delivers notifications for your phone or browser: Apple, Google or Mozilla. The notification’s text (the list’s name and the task) is encrypted for your device before it leaves the server, so that service carries it without being able to read it. Signing out switches reminders off for that device.</p>
+
+  <h2>Assistants</h2>
+  <p>You can let an AI assistant work with your own lists. Nothing is connected unless you set it up yourself, and each connection is approved by you on a Quiet List page that says what the assistant will be able to do. From then on the assistant’s provider receives the lists and tasks it reads and handles them under its own terms. Lists that someone else shares with you are never included. You can disconnect an assistant in Settings whenever you like.</p>
+
+  <h2>Who else is involved</h2>
+  <ul>
+    <li><b>Cloudflare</b> hosts the app and its database. Every request passes through Cloudflare’s network, so Cloudflare handles technical details such as your IP address, as any host does.</li>
+    <li><b>Apple, Google or Mozilla</b>, only if you turn on reminders, as described above.</li>
+    <li><b>The provider of an assistant</b>, only if you connect one.</li>
+  </ul>
+  <p>Nobody else. The app loads no third-party scripts, fonts or trackers, and your data is not sold or passed on.</p>
+
+  <h2>What Quiet List never does</h2>
+  <ul>
+    <li>It shows no advertising and builds no advertising profile.</li>
+    <li>It has no analytics and does not track how you use it.</li>
+    <li>It does not ask for your contacts, location, photos, camera or microphone.</li>
+  </ul>
+
+  <h2>How long things are kept</h2>
+  <ul>
+    <li>What is in your account stays until you delete it, or delete the account.</li>
+    <li>Tasks and lists you delete wait in Recently deleted so you can bring them back. Anything there for more than 30 days is cleared out the next time something is deleted, and “Empty now” clears it at once.</li>
+    <li>When you delete your account, everything listed under “If you make an account” is erased from the server straight away. One thing can outlast it: if another account connected the very same assistant app registration, that registration (a name and a return address, nothing of yours) stays for that account.</li>
+    <li>An assistant app’s registration that no account is connected to (never approved, or disconnected since) is tied to nobody. It is cleared out after a day, the next time an assistant registers.</li>
+    <li>The database host keeps automatic recovery backups for a limited time (up to 30 days). Deleted data drops out of them as they expire.</li>
+  </ul>
+
+  <h2>Deleting your data</h2>
+  <p>In the app: <span class="path">Settings&nbsp;› Account&nbsp;› Delete account…</span> erases your account and everything stored with it. The steps, and exactly what is removed, are on the <a href="delete-account.html" data-page>Delete account</a> page.</p>
+  <p>Without an account there is nothing on the server to delete. To clear a device, remove the lists in the app, clear this site’s data in your browser, or remove the app.</p>
+
+  <h2>Taking your lists with you</h2>
+  <p><span class="path">Settings&nbsp;› Backup&nbsp;› Download a backup file</span> saves all your own lists as one file in an open format (JSON). <span class="path">Copy backup as text</span> gives you the same thing to paste elsewhere.</p>
+
+  <h2>Children</h2>
+  <p>Quiet List is not directed at children under 13 and does not knowingly collect personal information from them. If you believe a child has made an account, please get in touch so it can be deleted.</p>
+
+  <h2>Changes to this policy</h2>
+  <p>This page always shows the current policy, and the date at the bottom changes whenever it does.</p>
+
+  <h2>Contact</h2>
+  <p data-contact>Contact details will be added before the public launch.</p>
+</main>
+<footer class="foot">
+  <nav aria-label="More about Quiet List">
+    <a href="privacy.html" data-page aria-current="page">Privacy</a>
+    <a href="support.html" data-page>Support</a>
+    <a href="delete-account.html" data-page>Delete account</a>
+  </nav>
+  <p>Last updated 16 December 2026.</p>
+</footer>
+</body>
+</html>

@@ -6,7 +6,7 @@
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; font-src 'self'; img-src 'self' data:; connect-src 'self'; manifest-src 'self'; worker-src 'self'; base-uri 'none'; form-action 'none'">
 <meta name="color-scheme" content="dark light">
 <title>Quiet List</title>
-<meta name="theme-color" content="#120a24">
+<meta name="theme-color" content="#09081c">
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-title" content="Quiet List">
@@ -562,7 +562,7 @@
       </section>
 
       <section id="account" aria-labelledby="account-title">
-        <h3 id="account-title">Account</h3>
+        <h3 id="account-title" tabindex="-1">Account</h3>
         <p id="account-none" class="note">This copy runs without a server, so lists stay in this browser on this device. Nothing syncs and no assistant can reach them.</p>
 
         <form id="login-form" hidden>
@@ -571,6 +571,8 @@
           <input id="login-name" class="field" type="text" autocomplete="username" autocapitalize="none" spellcheck="false" maxlength="80">
           <label for="login-password">Password</label>
           <input id="login-password" class="field" type="password" autocomplete="current-password" maxlength="200">
+          <button type="button" id="forgot-open" class="forgot">Forgot password?</button>
+          <p id="signup-hint" class="note" hidden>Pick any username and a password of at least 12 characters. No email needed.</p>
           <div id="setup-row" hidden>
             <label for="login-setup">Setup code</label>
             <input id="login-setup" class="field" type="password" autocomplete="off" maxlength="200">
@@ -584,6 +586,14 @@
           </div>
         </form>
 
+        <div id="account-out" hidden>
+          <p class="note">Not signing in again?</p>
+          <div class="stack">
+            <button type="button" id="account-keep" class="row-btn">Keep these lists on this device</button>
+            <button type="button" id="account-forget" class="row-btn">Remove them from this device</button>
+          </div>
+        </div>
+
         <div id="account-in" hidden>
           <p class="note">Signed in as <b id="account-name"></b>. <span id="account-sync"></span></p>
           <div id="migrate" class="confirm" hidden>
@@ -594,9 +604,16 @@
               <button type="button" id="migrate-yes" class="solid-btn">Copy to my account</button>
             </div>
           </div>
-          <div class="stack">
+          <div class="stack" id="migrate-stack">
             <button type="button" id="migrate-open" class="row-btn" hidden>Copy this browser’s own lists into my account</button>
+          </div>
+          <h3 id="manage-title">Manage account</h3>
+          <div class="stack manage" role="group" aria-labelledby="manage-title">
+            <button type="button" id="account-password" class="row-btn">Change password</button>
+            <button type="button" id="account-recovery" class="row-btn">Recovery code</button>
             <button type="button" id="logout" class="row-btn">Sign out on this device</button>
+            <button type="button" id="account-signout-all" class="row-btn">Sign out everywhere</button>
+            <button type="button" id="account-delete" class="row-btn risky">Delete account…</button>
           </div>
           <h3>Assistants</h3>
           <p class="note">To let an assistant work with your lists, give it this connector address. It will send you back here to approve it. It can add, edit, move and delete tasks and lists, but anything it deletes goes to Recently deleted, and it cannot change sharing or your account.</p>
@@ -645,12 +662,70 @@
           <dt>Zoom</dt><dd>Two-finger zoom is off over the rows so the spread gesture can insert there. It still works on the title area, your phone's own zoom still works, and Text size above makes everything larger.</dd>
         </dl>
       </details>
+
+      <section id="about" aria-labelledby="about-title">
+        <h3 id="about-title">About</h3>
+        <div class="stack" id="about-links">
+          <a id="about-privacy" class="row-btn row-link" href="privacy.html?from=settings">Privacy<svg aria-hidden="true"><use href="#i-back"/></svg></a>
+          <a id="about-support" class="row-btn row-link" href="support.html?from=settings">Support<svg aria-hidden="true"><use href="#i-back"/></svg></a>
+          <a id="about-delete" class="row-btn row-link" href="delete-account.html?from=settings" hidden>Delete account<svg aria-hidden="true"><use href="#i-back"/></svg></a>
+        </div>
+        <p class="note about-version">Quiet List, version <span id="about-version"></span></p>
+      </section>
     </div>
     <footer class="sheet-foot">
       <p id="settings-status" class="note" role="status" aria-live="polite"></p>
       <button type="button" id="settings-close" class="solid-btn">Done</button>
     </footer>
   </div>
+</dialog>
+
+<dialog id="account-dialog" class="sheet" aria-labelledby="acct-title" aria-describedby="acct-lead">
+  <form id="acct-form" class="sheet-frame" novalidate>
+    <header class="sheet-head">
+      <h2 id="acct-title">Account</h2>
+      <button type="button" id="acct-close" class="icon-btn" data-close aria-label="Close"><svg><use href="#i-close"/></svg></button>
+    </header>
+    <div class="sheet-body" id="acct-body" tabindex="-1">
+      <p id="acct-lead" class="lead"></p>
+      <ul id="acct-erased" class="erased" hidden>
+        <li>Your username, password and recovery code</li>
+        <li>Your synced lists and what is in Recently deleted</li>
+        <li>Sharing: lists you share stop being shared, and you leave lists shared with you</li>
+        <li>Reminders, on every device</li>
+        <li>Assistant connections</li>
+      </ul>
+      <p id="acct-kept" class="kept" hidden>Your own lists stay on this device as a local copy, with no account and no sync.</p>
+      <div id="acct-code" class="code-card" role="group" aria-label="Your recovery code" hidden><span></span><span></span><span></span><span></span></div>
+      <div data-field="user" hidden>
+        <label for="acct-user">Username</label>
+        <input id="acct-user" class="field" type="text" autocomplete="username" autocapitalize="none" spellcheck="false" maxlength="80">
+      </div>
+      <div data-field="code" hidden>
+        <label for="acct-code-in">Recovery code</label>
+        <input id="acct-code-in" class="field code-in" type="text" autocomplete="off" autocapitalize="characters" autocorrect="off" spellcheck="false" maxlength="40" placeholder="XXXXX-XXXXX-XXXXX-XXXXX">
+      </div>
+      <div data-field="current" hidden>
+        <label for="acct-current" id="acct-current-label">Password</label>
+        <input id="acct-current" class="field" type="password" autocomplete="current-password" maxlength="200">
+      </div>
+      <div data-field="next" hidden>
+        <label for="acct-next">New password</label>
+        <div class="peek-row">
+          <input id="acct-next" class="field" type="password" autocomplete="new-password" autocapitalize="none" spellcheck="false" maxlength="200" aria-describedby="acct-next-hint">
+          <button type="button" id="acct-next-show" class="peek" aria-label="Show the new password">Show</button>
+        </div>
+        <p id="acct-next-hint" class="note">At least 12 characters.</p>
+      </div>
+      <p id="acct-error" class="error" role="alert"></p>
+    </div>
+    <footer class="sheet-foot">
+      <span class="spacer"></span>
+      <button type="button" id="acct-cancel" class="quiet-btn" data-close>Cancel</button>
+      <button type="button" id="acct-copy" class="quiet-btn strong" hidden>Copy</button>
+      <button type="submit" id="acct-submit" class="solid-btn">Continue</button>
+    </footer>
+  </form>
 </dialog>
 
 <script type="module" src="app.js"></script>

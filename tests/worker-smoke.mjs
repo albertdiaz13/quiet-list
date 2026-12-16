@@ -29,6 +29,13 @@ res = await fetch(base + '/api/ops', { method: 'POST', headers: { ...json, cooki
 assert.equal((await res.json()).results[0].ok, true);
 assert.deepEqual((await state(tablet)).doc.lists[0].tasks.map(t => t.text), ['Buy stamps']);
 assert.equal((await fetch(base + '/api/state')).status, 401);
+// sync names the account it holds: asked for someone else's lists, this session is refused and nothing is changed
+res = await fetch(base + '/api/state', { headers: { cookie: phone, 'x-quiet-user': 'someone-else' } });
+assert.deepEqual([res.status, (await res.json()).otherAccount], [401, true]);
+res = await fetch(base + '/api/ops', { method: 'POST', headers: { ...json, cookie: phone, 'x-quiet-user': 'someone-else' }, body: JSON.stringify({ ops: [{ opId: randomUUID(), op: { type: 'add_item', listId: list.id, id: randomUUID(), text: 'Not for this account' } }] }) });
+assert.equal(res.status, 401);
+assert.equal((await fetch(base + '/api/state', { headers: { cookie: phone, 'x-quiet-user': name } })).status, 200);
+assert.deepEqual((await state(phone)).doc.lists[0].tasks.map(t => t.text), ['Buy stamps']);
 
 assert.equal((await fetch(base + '/mcp', { method: 'POST', headers: { 'content-type': 'application/json' }, body: '{}' })).status, 401);
 const redirectUri = 'https://assistant.example/callback';
@@ -102,6 +109,84 @@ if (key) {
 await new Promise(r => setTimeout(r, 2000));
 res = await fetch(base + '/__scheduled?cron=*+*+*+*+*');
 console.log(`reminder key configured: ${!!key}; scheduled handler answered ${res.status}`);
+
+// round 8: the public pages and routes, a recovery code, password change, recovery, and deleting an account
+// (the deletion is one D1 batch here, which only this runtime exercises)
+for (const page of ['/privacy.html', '/support.html', '/delete-account.html', '/privacy']) {
+  res = await fetch(base + page);                                 // the asset store may answer page.html by redirecting to /page
+  assert.equal(res.status, 200, page);
+  assert.match(res.headers.get('content-security-policy') || '', /default-src 'none'/, page);
+  assert.match(await res.text(), /data-back/, page);
+}
+for (const file of ['/account.js', '/pages.css', '/pages.js']) assert.equal((await fetch(base + file)).status, 200, file);
+res = await fetch(base + '/api/meta');
+assert.deepEqual(Object.keys(await res.json()).sort(), ['contact', 'signup']);
+assert.match(res.headers.get('cache-control') || '', /max-age=300/);
+const links = await fetch(base + '/.well-known/assetlinks.json');
+if (links.status === 200) assert.ok(Array.isArray(await links.json())); else assert.equal(links.status, 404);
+const session = await (await fetch(base + '/api/session')).json();
+assert.ok(['open', 'code', 'invite'].includes(session.signup) && session.signupOpen === (session.signup !== 'invite'));
+
+const leaver = 'smoke-leaver-' + randomBytes(4).toString('hex');
+res = await fetch(base + '/api/signup', { method: 'POST', headers: json, body: JSON.stringify({ username: leaver, password, setupCode }) });
+assert.equal(res.status, 201);
+let leaving = cookieOf(res);
+const firstCode = (await res.json()).recoveryCode;
+assert.match(firstCode, /^[A-Z2-9]{5}(-[A-Z2-9]{5}){3}$/);
+const leaverList = (await state(leaving)).doc.lists[0];
+await ops(leaving, { type: 'add_item', listId: leaverList.id, id: randomUUID(), text: 'Soon to be deleted' });
+const leaverShare = randomUUID();
+await ops(leaving, { type: 'add_list', id: leaverShare, name: 'Leaver shares this', color: 'sky' });
+const firstLink = await (await post(leaving, '/api/shares', { listId: leaverShare })).json();
+res = await post(leaving, '/api/shares', { listId: leaverShare });         // a fresh link replaces the unused one, in place
+assert.equal(res.status, 201);
+const leaverInvite = await res.json();
+assert.ok(leaverInvite.code !== firstLink.code && (await fetch(base + '/api/invites/' + firstLink.code)).status === 404, 'the first link no longer works');
+assert.equal((await post(phone, '/api/shares/accept', { code: leaverInvite.code })).status, 200);
+assert.equal((await state(phone)).doc.lists.some(l => l.id === leaverShare), true);
+// an account request naming a different account than the browser's session is refused, and changes nothing
+res = await fetch(base + '/api/account/delete', { method: 'POST', headers: { ...json, cookie: leaving, 'x-quiet-user': name }, body: JSON.stringify({ password }) });
+assert.deepEqual([res.status, (await res.json()).otherAccount], [401, true]);
+assert.equal((await fetch(base + '/api/state', { headers: { cookie: phone } })).status, 200, 'the account it named is untouched');
+assert.equal((await fetch(base + '/api/state', { headers: { cookie: leaving } })).status, 200, 'and so is the signed-in one');
+// an assistant connected by the leaver, and refreshed once: recovery will cut it off
+const form = { 'content-type': 'application/x-www-form-urlencoded' };
+const leaverVerifier = randomBytes(32).toString('base64url');
+const leaverParams = { ...params, code_challenge: createHash('sha256').update(leaverVerifier).digest('base64url') };
+const leaverConsent = await (await fetch(base + '/oauth/authorize?' + new URLSearchParams(leaverParams), { headers: { cookie: leaving } })).text();
+res = await fetch(base + '/oauth/authorize', { method: 'POST', redirect: 'manual', headers: { ...form, origin: new URL(base).origin, cookie: leaving },
+  body: new URLSearchParams({ ...leaverParams, csrf: leaverConsent.match(/name="csrf" value="([0-9a-f]+)"/)[1], decision: 'allow', allow_write: '1' }) });
+const leaverGrant = await (await fetch(base + '/oauth/token', { method: 'POST', headers: form, body: new URLSearchParams({ grant_type: 'authorization_code', code: new URL(res.headers.get('location')).searchParams.get('code'), client_id: reg.client_id, redirect_uri: redirectUri, code_verifier: leaverVerifier }) })).json();
+const refreshed = await (await fetch(base + '/oauth/token', { method: 'POST', headers: form, body: new URLSearchParams({ grant_type: 'refresh_token', refresh_token: leaverGrant.refresh_token, client_id: reg.client_id }) })).json();
+const asLeaverAssistant = token => fetch(base + '/mcp', { method: 'POST', headers: { 'content-type': 'application/json', authorization: `Bearer ${token}` }, body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'ping' }) });
+assert.equal((await asLeaverAssistant(refreshed.access_token)).status, 200, 'a refreshed token works');
+res = await post(leaving, '/api/account/password', { current: password, next: 'a second smoke passphrase' });
+assert.equal(res.status, 200);
+assert.equal((await fetch(base + '/api/login', { method: 'POST', headers: json, body: JSON.stringify({ username: leaver, password }) })).status, 401, 'the old password is dead');
+res = await fetch(base + '/api/recover', { method: 'POST', headers: json, body: JSON.stringify({ username: leaver, code: firstCode, newPassword: 'a third smoke passphrase' }) });
+assert.equal(res.status, 200);
+assert.equal((await fetch(base + '/api/state', { headers: { cookie: leaving } })).status, 401, 'recovery ends the earlier session');
+assert.equal((await asLeaverAssistant(refreshed.access_token)).status, 401, 'and the assistant connected before it');
+assert.equal((await fetch(base + '/oauth/token', { method: 'POST', headers: form, body: new URLSearchParams({ grant_type: 'refresh_token', refresh_token: refreshed.refresh_token, client_id: reg.client_id }) })).status, 400);
+assert.equal((await call('list_lists', {})).structuredContent.lists.length > 0, true, 'another account\'s assistant keeps working');
+leaving = cookieOf(res);
+assert.notEqual((await res.json()).recoveryCode, firstCode);
+assert.match((await (await post(leaving, '/api/account/recovery', { password: 'a third smoke passphrase' })).json()).recoveryCode, /^[A-Z2-9]{5}(-[A-Z2-9]{5}){3}$/);
+assert.equal((await fetch(base + '/api/recover', { method: 'POST', headers: json, body: JSON.stringify({ username: leaver, code: firstCode, newPassword: 'trying a spent code' }) })).status, 401);
+assert.equal((await post(leaving, '/api/account/delete', { password: 'not the password' })).status, 401);
+// a password or code that is not text is refused outright (400, never a 500, and never turned into text)
+assert.equal((await post(leaving, '/api/account/delete', { password: { toString: 1 } })).status, 400);
+assert.equal((await fetch(base + '/api/recover', { method: 'POST', headers: json, body: JSON.stringify({ username: leaver, code: { toString: 1 }, newPassword: 'never gets this far' }) })).status, 400);
+assert.equal((await fetch(base + '/api/state', { headers: { cookie: leaving } })).status, 200, 'a wrong password deletes nothing');
+res = await post(leaving, '/api/account/delete', { password: 'a third smoke passphrase' });
+assert.equal(res.status, 200);
+assert.deepEqual(await res.json(), { ok: true });
+assert.equal((await fetch(base + '/api/state', { headers: { cookie: leaving } })).status, 401);
+assert.equal((await fetch(base + '/api/login', { method: 'POST', headers: json, body: JSON.stringify({ username: leaver, password: 'a third smoke passphrase' }) })).status, 401, 'the account is gone');
+doc = (await state(phone)).doc;
+assert.equal(doc.lists.some(l => l.id === leaverShare), false, 'the list it shared is gone from the other account');
+assert.ok(doc.lists.some(l => l.id === privateId) && doc.lists.some(l => l.id === list.id), 'and that account\'s own lists are all still there');
+assert.equal((await fetch(base + '/api/state', { headers: { cookie: tablet } })).status, 200);
 
 const t0 = Date.now();
 await fetch(base + '/api/login', { method: 'POST', headers: json, body: JSON.stringify({ username: name, password }) });

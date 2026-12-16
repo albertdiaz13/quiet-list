@@ -1,0 +1,82 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; font-src 'self'; img-src 'self' data:; connect-src 'self'; base-uri 'none'; form-action 'none'">
+<meta name="color-scheme" content="dark light">
+<meta name="theme-color" content="#09081c">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<link rel="icon" href="icons/icon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
+<link rel="stylesheet" href="pages.css">
+<script src="pages.js"></script>
+<title>Support · Quiet List</title>
+<meta name="description" content="Help with Quiet List: accounts, forgotten passwords, backups, reminders and installing the app.">
+</head>
+<body>
+<header class="top">
+  <a class="back" href="./" data-back aria-label="Back to Quiet List"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M14.5 5.5L8 12l6.5 6.5" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/></svg><img src="icons/icon.svg" alt="" width="28" height="28">Quiet List</a>
+</header>
+<main>
+  <h1>Support</h1>
+  <p class="lede">Short answers to the things people ask most. Settings is the sliders button at the top of the Lists screen.</p>
+
+  <h2>Do I need an account?</h2>
+  <p>No. Quiet List works fully without one, and your lists stay on your device. An account adds sync between your devices, sharing a list with one other person, reminders, and connecting an assistant.</p>
+
+  <h2>Making an account and signing in</h2>
+  <p>Open <span class="path">Settings&nbsp;› Account</span>. To make an account, choose “Create an account”, then pick a username and a password of at least 12 characters. No email address is needed. You are shown a recovery code once: keep it somewhere safe.</p>
+  <p data-closed-signup hidden>New accounts are not open to everyone yet. For now an account needs a setup code from the person running this server, or an invitation to a shared list.</p>
+
+  <h2>I forgot my password</h2>
+  <p>On the sign-in form choose “Forgot password?”, then enter your username, your recovery code and a new password. You are signed in and given a new recovery code. Every other device is signed out, and any assistant you had connected is disconnected, in case someone else learned the old password; connect it again from the assistant if you want it back.</p>
+  <p>Without the recovery code a password cannot be reset, because Quiet List holds no email address or phone number to check that it is you. If you have lost both, the password cannot be recovered, but your lists need not be lost: on a device that is still signed in, <span class="path">Settings&nbsp;› Backup&nbsp;› Download a backup file</span> saves them, and they can be restored into a new account.</p>
+  <p>If you still know your password and only the code is lost, <span class="path">Settings&nbsp;› Account&nbsp;› Recovery code</span> makes a new one.</p>
+
+  <h2>Password, recovery code, signing out</h2>
+  <p>All under <span class="path">Settings&nbsp;› Account&nbsp;› Manage account</span>:</p>
+  <ul>
+    <li><b>Change password</b> also signs out your other devices. The new password can be checked with “Show” before you set it.</li>
+    <li><b>Recovery code</b> makes a new code and switches the old one off.</li>
+    <li><b>Sign out on this device</b> removes your account’s lists from this device only.</li>
+    <li><b>Sign out everywhere</b> signs out every device, including the one in your hand.</li>
+  </ul>
+  <p>Nothing can reach into another device and clear it. A device that was signed out from somewhere else (by a password change, “Sign out everywhere” or a deleted account) keeps showing the lists it had already downloaded. To clear them, open <span class="path">Settings&nbsp;› Account</span> on that device and choose “Remove them from this device”.</p>
+
+  <h2>It says I am signed out</h2>
+  <p>Your lists are still on the device, and changes you make are kept. Open <span class="path">Settings&nbsp;› Account</span> and sign in again to carry on syncing. If you are not going to sign in again, the same place offers “Keep these lists on this device”, which turns them into the device’s own lists with no account, and “Remove them from this device”.</p>
+
+  <h2>Deleting my account</h2>
+  <p><span class="path">Settings&nbsp;› Account&nbsp;› Delete account…</span> The <a href="delete-account.html" data-page>Delete account</a> page has the steps and says exactly what is removed.</p>
+
+  <h2>Backing up or moving my lists</h2>
+  <p><span class="path">Settings&nbsp;› Backup&nbsp;› Download a backup file</span> saves all your own lists as one file. “Restore from a backup file” loads one, on this device or another.</p>
+
+  <h2>I deleted something by mistake</h2>
+  <p>Tap Undo in the message that appears, or open <span class="path">Settings&nbsp;› Backup&nbsp;› Recently deleted</span>. Deleted tasks and lists can be brought back from there for 30 days.</p>
+
+  <h2>Putting the app on my phone</h2>
+  <ul>
+    <li><b>iPhone:</b> open Quiet List in Safari, tap Share, then “Add to Home Screen”.</li>
+    <li><b>Android:</b> open it in Chrome, tap the ⋮ menu, then “Install app” or “Add to Home screen”.</li>
+  </ul>
+
+  <h2>Reminders do not arrive</h2>
+  <p>Reminders need an account and must be turned on for each device under <span class="path">Settings&nbsp;› Reminders</span>, where you can also send a test. On iPhone they work only in the Home Screen app (iOS 16.4 or later). If nothing arrives, check that notifications are allowed for Quiet List in your phone’s settings.</p>
+
+  <h2>Still stuck?</h2>
+  <p data-contact>Contact details will be added before the public launch.</p>
+  <p>How your data is handled is on the <a href="privacy.html" data-page>Privacy</a> page.</p>
+</main>
+<footer class="foot">
+  <nav aria-label="More about Quiet List">
+    <a href="privacy.html" data-page>Privacy</a>
+    <a href="support.html" data-page aria-current="page">Support</a>
+    <a href="delete-account.html" data-page>Delete account</a>
+  </nav>
+  <p>Last updated 16 December 2026.</p>
+</footer>
+</body>
+</html>

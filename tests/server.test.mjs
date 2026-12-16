@@ -65,7 +65,8 @@ test('sign-up needs the setup code and a real password; sign-in works; secrets a
   assert.equal((await d.json('POST', '/api/signup', { username: 'sam', password: 'short', setupCode: SETUP })).status, 400);
   const made = await d.json('POST', '/api/signup', { username: 'Sam', password: 'correct horse battery', setupCode: SETUP });
   assert.equal(made.status, 201);
-  assert.deepEqual(made.body, { user: { username: 'sam' }, joined: null });
+  assert.match(made.body.recoveryCode, /^[A-Z2-9]{5}(-[A-Z2-9]{5}){3}$/);           // shown this once; tests/account.test.mjs covers it
+  assert.deepEqual(made.body, { user: { username: 'sam' }, joined: null, recoveryCode: made.body.recoveryCode });
   assert.match(made.headers.getSetCookie()[0], /HttpOnly; SameSite=Lax/);
   assert.equal((await d.json('POST', '/api/signup', { username: 'sam', password: 'correct horse battery', setupCode: SETUP })).status, 409);
   const other = new Browser();

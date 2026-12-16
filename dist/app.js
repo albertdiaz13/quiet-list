@@ -113,6 +113,7 @@ const current = () => state.lists.find(l => l.id === activeId) || state.lists[0]
 const wait = ms => new Promise(resolve => setTimeout(resolve, ms));
 // Runs once what has just been changed is on the screen: for work that would otherwise hold back the frame that answers a touch.
 const afterPaint = run => requestAnimationFrame(() => requestAnimationFrame(run));
+let unsettled = false;                     // a move has landed and left the room's colour and reach for later (settle)
 const plural = (n, word) => `${n} ${word}${n === 1 ? '' : 's'}`;
 
 function el(tag, className, text) {
@@ -252,6 +253,7 @@ function hideSoft(node, { quick = false } = {}) {
 }
 // `delay`: ms to wait before it shows (a sheet is still leaving over the place it lands).
 function showToast(message, before = null, { delay = 0 } = {}) {
+  settle();                                    // the toast wears the room's colour
   const words = $('toast-text'), up = !toast.hidden && !toast.hasAttribute('data-off');
   if (up && !calm.matches && words.textContent !== message) {
     // already there: the pill stays, and only its words change
@@ -628,7 +630,7 @@ function keptRow(task, index, openTasks) {
   return fresh;
 }
 let paintedListId = null;        // the list the header is showing
-function renderList() {
+function renderList({ landing = false } = {}) {
   const list = current();
   const openTasks = list.tasks.filter(t => !t.done);
   const doneTasks = list.tasks.filter(t => t.done);
@@ -685,7 +687,9 @@ function renderList() {
     }
   }
   for (const area of content.querySelectorAll('.edit-text')) autosize(area);
-  if (swapped) { void listPane.offsetWidth; listPane.classList.remove('swap'); }       // the new colours and the bar are in place before transitions are allowed again
+  // The new colours and the bar are in place before transitions are allowed again. A tile turning into this header
+  // reads the layout anyway, which puts them in place; the pane lets go of .swap (a restyle of all of it) once it has landed.
+  if (swapped && !landing) { void listPane.offsetWidth; listPane.classList.remove('swap'); }
 }
 let rollDelay = 0;               // ms a changed count waits before it rolls: the task that caused it is still on its way
 
@@ -837,7 +841,7 @@ function render({ flip = true, focus = null, landing = false, ...glide } = {}) {
   const had = flip && calm.matches && listOnShow() ? new Set(rowCache.keys()) : null;
   paintChrome(landing);
   if (homeOnShow()) { staleHome = false; renderHome(); } else staleHome = true;
-  if (listOnShow()) { staleList = false; renderList(); } else staleList = true;
+  if (listOnShow()) { staleList = false; renderList({ landing }); } else staleList = true;
   updateBadge();
   if (before) playFlip(before, glide);
   else if (had) appear([...content.querySelectorAll('.row:not(.entering)')].filter(row => row.dataset.id && !had.has(row.dataset.id)));
@@ -907,8 +911,8 @@ function arriveHome() {
 }
 // The list's own content arriving: the field, then the rows, one after another.
 function arriveList(delay = 0) {
-  riseIn([$('capture'), $('thought-when'), ...openEl.children, $('empty'), $('done-wrap')].filter(node => !node.hidden), { delay });
   relight($('fab'));
+  return riseIn([$('capture'), $('thought-when'), ...openEl.children, $('empty'), $('done-wrap')].filter(node => !node.hidden), { delay });
 }
 // The one primary button catches the light twice as its screen arrives, then rests (CSS: shimmer).
 const litAt = new Map([[$('fab'), performance.now()], [$('home-add'), performance.now()]]);
@@ -950,6 +954,26 @@ const faceAt = (transform, { bar, tile }) => {
   const m = new DOMMatrixReadOnly(transform);
   return `translate(${bar.left + m.m41 - tile.left}px, ${bar.top + m.m42 - tile.top}px)`;
 };
+// What a move leaves for later: the room takes the list's colour, and the screen that left goes out of reach. Each
+// restyles a whole screen, so it waits until nothing is moving; anything that would show it sooner (a sheet, the
+// toast) settles it first, and the next move takes it over.
+function settleSoon(arriving = []) {
+  if (unsettled) return;
+  unsettled = true;
+  const soon = () => { if (window.requestIdleCallback) requestIdleCallback(settle, { timeout: 150 }); else setTimeout(settle, 100); };
+  if (arriving.length) Promise.allSettled(arriving.map(move => move.finished)).then(soon); else soon();      // (rows still rising in: after them)
+}
+function settle() {
+  if (!unsettled) return;
+  unsettled = false;
+  reach();
+  tint(document.documentElement, current()?.color);
+  listPane.classList.remove('swap');
+  if (home.classList.contains('under') && !morph) {   // covered by the list: it goes without playing its own exit
+    home.classList.add('gone'); home.classList.remove('under');
+    afterPaint(() => home.classList.remove('gone'));
+  }
+}
 // Starts (or turns round) the move. `to`: 'list' (tile into header) or 'home' (header into tile).
 // `place`: a last change to the page (focus, scrolling the tile into view) made once both screens are held
 // still, so that the one layout the move reads also covers it.
@@ -957,6 +981,7 @@ const faceAt = (transform, { bar, tile }) => {
 // the move round, and it keeps the focus that Back puts on it.
 function runMorph(to, tileRow, place = null) {
   if (morph && morph.tileRow !== tileRow) morph.end();      // toward another tile: not a turn-round; the last move simply lands
+  unsettled = false;                                        // (this move settles when it lands)
   const was = morph, opening = to === 'list', title = $('title'), bar = $('list-bar');
   // the rest of the header, and the list below it, which come and go around the move
   const around = [bar.querySelector('.bar-row'), $('count'), bar.querySelector('.progress'), $('pager'), scroller];
@@ -1008,7 +1033,7 @@ function runMorph(to, tileRow, place = null) {
     if (!opening) moves.push(node.animate([{ opacity: shown ?? 1 }, { opacity: 0 }], { duration: 80, easing: MOTION.out, fill: 'both' }));
     else if (node !== scroller || was) moves.push(node.animate([{ opacity: shown ?? 0 }, { opacity: 1 }], { duration: MOTION.quick, delay: node === scroller ? 0 : 140, fill: 'backwards' }));
   });
-  if (opening && !was) arriveList(80);
+  const arriving = opening && !was ? arriveList(80) : [];
   let over = false;
   const stop = () => { over = true; for (const move of moves) move.cancel(); };
   const end = () => {                                 // the real header, or the real tile, takes over: the same pixels
@@ -1016,13 +1041,12 @@ function runMorph(to, tileRow, place = null) {
     stop();
     morph = null;
     plate.remove(); room.remove(); face.remove();
-    home.classList.remove('under');
+    if (!opening) home.classList.remove('under');     // (opening, the Lists screen stays as it is, covered, until the move settles)
     for (const node of listsEl.querySelectorAll('.is-source')) node.classList.remove('is-source');
     listPane.classList.add('gone');                   // (so the pane does not play its own exit now that the move has made it)
     listPane.classList.remove('morphing', 'folding');
     afterPaint(() => listPane.classList.remove('gone'));
-    reach();
-    tint(document.documentElement, current()?.color);
+    settleSoon(arriving);
     if (!opening) glint();
   };
   morph = { plate, room, face, tileRow, stop, end };
@@ -1178,13 +1202,18 @@ async function setDone(taskId, done, li, { speed = 0, listId = null, staged = fa
     const streak = streakOf(state);
     if (streak > streakBefore && STREAK_MARKS.includes(streak) && !cleared) setTimeout(() => { sound.play('streak'); showBanner(`${streak}-day streak`, STREAK_WORDS[STREAK_MARKS.indexOf(streak)]); }, 500);
   } else buzz(6);
-  // "N done" and the header's count answer once the task has gone into them; a reopened task travels up on top
-  rollDelay = done && li && !calm.matches ? wait + 140 : 0;
-  render({ focus: staged ? 'none' : done ? null : 'c:' + taskId, delay: wait, skip: done && li ? taskId : null, lift: done ? null : taskId });
-  if (done && li && doneOpen && !staged) riseIn([doneEl.querySelector(`.row[data-id="${CSS.escape(taskId)}"]`)], { delay: wait + 160, by: 6, duration: MOTION.move });       // with Done open it arrives there, in place
-  if (cleared && staged) pendingCheers.push({ list, reward });
-  else if (cleared) celebrate(list, reward);
-  if (done && !staged) thoughtOrNext();
+  // "N done" and the header's count answer once the task has gone into them; a reopened task travels up on top.
+  // A tapped tick is on its own for a beat (the copy covers the row meanwhile), so the redraw waits for the frame
+  // that shows the tick: that frame then carries only the tick, and the redraw keeps time with the copy.
+  const rest = (late = 0) => {
+    rollDelay = done && li && !calm.matches ? Math.max(0, wait + 140 - late) : 0;
+    render({ focus: staged ? 'none' : done ? null : 'c:' + taskId, delay: Math.max(0, wait - late), skip: done && li ? taskId : null, lift: done ? null : taskId });
+    if (done && li && doneOpen && !staged) riseIn([doneEl.querySelector(`.row[data-id="${CSS.escape(taskId)}"]`)], { delay: Math.max(0, wait + 160 - late), by: 6, duration: MOTION.move });       // with Done open it arrives there, in place
+    if (cleared && staged) pendingCheers.push({ list, reward });
+    else if (cleared) celebrate(list, reward);
+    if (done && !staged) thoughtOrNext();
+  };
+  if (wait) { const asked = performance.now(); afterPaint(() => rest(performance.now() - asked)); } else rest();
 }
 // A repeating task is never closed: it counts as done today and comes straight back on its next date.
 function rollRepeat(list, task, li, staged) {
@@ -2128,6 +2157,17 @@ thought.addEventListener('keydown', event => { if (event.key === 'Escape') thoug
 $('fab').addEventListener('click', () => { sound.play('pop'); focusCapture(); });
 
 /* ---------- list pane events ---------- */
+// A tap ticks the box the finger came down on. The rows close up fast as a task leaves, so a resting finger can have
+// the next task slide under it before it lifts, and the click would land on that task's box instead: it is put back.
+let pressedBox = null;
+content.addEventListener('pointerdown', event => { pressedBox = event.target.closest('.check')?.querySelector('input') ?? null; }, true);
+content.addEventListener('click', event => {
+  if (!event.pointerType) return;                     // a key, or the box's own click passed on by its label
+  const box = event.target.closest('.check')?.querySelector('input');
+  if (!box || box === pressedBox) return;
+  event.preventDefault();
+  if (pressedBox?.isConnected && !pressedBox.disabled) pressedBox.click();
+}, true);
 content.addEventListener('change', event => {
   const box = event.target.closest('.check input');
   if (!box) return;
@@ -2580,6 +2620,7 @@ function openSheet(dialog, { cue = 'sheet' } = {}) {
   dialog.style.transform = '';
   dialog.style.removeProperty('--dim');
   const nested = !!document.querySelector('dialog.sheet[open]');
+  settle();                                    // a sheet wears the room's colour (and opening one restyles everything anyway)
   dialog.showModal();
   restRoom();
   dialog.dataset.openedAt = String(performance.now());

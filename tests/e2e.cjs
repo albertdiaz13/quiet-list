@@ -3797,6 +3797,63 @@ const motionMouseSwipe = async page => {
   assert.equal(await shown(), 0, 'let go short of the stop: home again');
   assert.equal(await page.locator('#open .row[data-done]').count(), 0);
 };
+// A tap ticks the box the finger came down on. Tapping the next task while it closes up (it moves fast at first)
+// once ticked the task after it, which had slid under the resting finger by the time it lifted.
+const motionTickTarget = async page => {
+  for (const after of [60, 100, 140]) {
+    await page.reload(); await page.waitForSelector('#open .row'); await page.waitForTimeout(450);
+    const [first, second, third] = await page.$$eval('#open .row .t', n => n.slice(0, 3).map(x => x.textContent));
+    await tapNow(page, '#open .row:nth-child(1) .check'); await page.waitForTimeout(after);
+    // the next task, wherever it is drawn right now
+    const p = await page.evaluate(name => { const b = [...document.querySelectorAll('#open .row')].find(r => r.querySelector('.t').textContent === name).querySelector('.check').getBoundingClientRect(); return { x: b.x + b.width / 2, y: b.y + b.height / 2 }; }, second);
+    const cdp = await page.context().newCDPSession(page);
+    await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [p] }); await page.waitForTimeout(45);
+    await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] }); await cdp.detach();
+    await page.waitForTimeout(900);
+    const done = await page.$$eval('#done .row .t', n => n.map(x => x.textContent));
+    assert.ok(done.includes(first) && done.includes(second), `${after}ms: the task under the finger is ticked (${done})`);
+    assert.ok(!done.includes(third), `${after}ms: and not the one that slid under it (${done})`);
+    await page.evaluate(() => localStorage.removeItem('quiet-list-v1'));      // the next round starts from the same tasks
+  }
+};
+// Every everyday move at 4x, from Long Animation Frames (frames over 50ms): the frame that answers the touch (the
+// wait before anything moves, which holds the tap's own handler) and the worst other long frame while something is
+// still moving (a hitch). Both are reported for every move; the hitch is held to a bound. A long frame after the
+// motion has finished (work left for when nothing moves) is not a hitch and is reported apart.
+const motionFrameBudget = async page => {
+  const cdp = await page.context().newCDPSession(page);
+  await page.evaluate(() => { window.__loaf = []; new PerformanceObserver(list => { for (const e of list.getEntries()) window.__loaf.push({ start: e.startTime, end: e.startTime + e.duration, input: e.scripts.some(s => s.invokerType === 'event-listener' && /click|change|pointer|touch/.test(s.invoker)) }); }).observe({ type: 'long-animation-frame' }); });
+  await tapNow(page, '#pager'); await page.waitForTimeout(400);
+  await cdp.send('Emulation.setCPUThrottlingRate', { rate: 4 });
+  await page.waitForTimeout(400);
+  const moves = [['tick', '#open .row:nth-child(1) .check'], ['sheet open', '#list-more'], ['sheet close', '#list-cancel-x'], ['back', '#back'], ['open list', '#lists .tile-row:nth-child(2) .tile-open'], ['back again', '#back']];
+  const report = {};
+  try {
+    for (const [name, selector] of moves) {
+      await page.evaluate(() => {
+        // when a move was last seen running: everyday moves are 600ms or less (the room's drift, the button's shimmer
+        // and the tiles' light pass are slower ambient light, drawn on the compositor whatever the page is doing)
+        const moving = () => document.getAnimations().some(a => a.playState === 'running' && a.effect?.getComputedTiming().duration <= 600);
+        window.__loaf.length = 0; window.__movedUntil = 0; window.__clickAt = null;
+        addEventListener('click', () => { window.__clickAt ??= performance.now(); }, { capture: true, once: true });
+        const until = performance.now() + 1500;
+        const look = () => { if (moving()) window.__movedUntil = performance.now(); if (performance.now() < until) requestAnimationFrame(look); };
+        requestAnimationFrame(look);
+      });
+      await page.waitForTimeout(100);
+      await tapNow(page, selector);
+      await page.waitForTimeout(1500);
+      const { loaf, movedUntil, clickAt } = await page.evaluate(() => ({ loaf: window.__loaf.slice(), movedUntil: window.__movedUntil, clickAt: window.__clickAt }));
+      assert.ok(clickAt, `${name}: the tap landed`);
+      const ms = list => Math.round(Math.max(0, ...list.map(f => f.end - f.start)));
+      const answer = loaf.filter(f => f.input), rest = loaf.filter(f => !f.input && f.end > clickAt);
+      report[name] = { answer: ms(answer), hitch: ms(rest.filter(f => f.start < movedUntil)), afterwards: ms(rest.filter(f => f.start >= movedUntil)) };
+      if (process.env.FRAMES) console.log(name, Math.round(movedUntil - clickAt), JSON.stringify(loaf.map(f => [Math.round(f.start - clickAt), Math.round(f.end - f.start), f.input])));
+    }
+  } finally { await cdp.send('Emulation.setCPUThrottlingRate', { rate: 1 }); }
+  console.log('   long frames per move, CPU slowed 4x (ms; 0 = none over 50):', JSON.stringify(report));
+  for (const [name, r] of Object.entries(report)) assert.ok(r.hitch <= 75, `${name}: no frame over 75ms while it moves (${JSON.stringify(r)})`);
+};
 // On a narrow phone at every text size, each segmented control's thumb covers exactly the chosen option, and no
 // option's words spill out of its cell (the thumb once assumed equal cells while the words sized them).
 const motionSegmentThumb = async page => {
@@ -3932,6 +3989,8 @@ const motionSegmentThumb = async page => {
   await run('Motion: a short task swipe glides home (phone)', devices['iPhone 13'], motionSwipeHome);
   await run('Motion: a task card follows the mouse 1:1 (desktop)', desktop, motionMouseSwipe);
   await run('Motion: the segmented thumb sits on the chosen option, 320 wide, every text size', { ...devices['iPhone 13'], viewport: { width: 320, height: 568 } }, motionSegmentThumb);
+  await run('Motion: a tap ticks the task the finger came down on, while the rows close up', devices['iPhone 13'], motionTickTarget);
+  await run('Frame times per everyday move, CPU slowed 4x (Motion)', devices['Pixel 7'], motionFrameBudget);
   if (!process.env.ONLY || /account|sync/i.test(process.env.ONLY)) await accountFlows();
   running.server.close(); previewServer.close();
   for (const r of results) console.log(r.join('  '));

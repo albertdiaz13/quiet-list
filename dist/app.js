@@ -934,14 +934,36 @@ const titlePlace = ({ name, title, words }) =>
   `translate(${name.left - title.left - (words.left - title.left) * NAME_SCALE}px, ${name.top - title.top - (words.top - title.top) * NAME_SCALE}px) scale(${NAME_SCALE})`;
 // Everything the move needs to know about the header, read in one go while nothing is waiting to be laid out.
 const headerRects = () => ({ bar: $('list-bar').getBoundingClientRect(), title: $('title').getBoundingClientRect(), words: textBox($('title')) });
+// What the plate does not carry: the tile's ring, count and grip. A copy of the tile with only those painted rides
+// with the plate's corner (opening, they fade as the tile leaves; going back, they come up as it lands), so the
+// real tile takes over from the same pixels and never sits there blank.
+function morphFace(tileRow) {
+  const face = el('div', 'morph-face hue');
+  face.append(tileRow.querySelector('.tile').cloneNode(true));
+  for (const node of face.querySelectorAll('[data-fk], [data-pressed]')) { node.removeAttribute('data-fk'); node.removeAttribute('data-pressed'); }
+  face.inert = true;
+  face.setAttribute('aria-hidden', 'true');
+  return face;
+}
+// Where the plate's corner is drawn by `transform`, as a move of the face from the tile's own place.
+const faceAt = (transform, { bar, tile }) => {
+  const m = new DOMMatrixReadOnly(transform);
+  return `translate(${bar.left + m.m41 - tile.left}px, ${bar.top + m.m42 - tile.top}px)`;
+};
 // Starts (or turns round) the move. `to`: 'list' (tile into header) or 'home' (header into tile).
 // `place`: a last change to the page (focus, scrolling the tile into view) made once both screens are held
 // still, so that the one layout the move reads also covers it.
+// The tile being left or landed on is only unpainted (is-source), never hidden: it can still be tapped to turn
+// the move round, and it keeps the focus that Back puts on it.
 function runMorph(to, tileRow, place = null) {
+  if (morph && morph.tileRow !== tileRow) morph.end();      // toward another tile: not a turn-round; the last move simply lands
   const was = morph, opening = to === 'list', title = $('title'), bar = $('list-bar');
+  // the rest of the header, and the list below it, which come and go around the move
+  const around = [bar.querySelector('.bar-row'), $('count'), bar.querySelector('.progress'), $('pager'), scroller];
   // where things are drawn at this moment, if a move is being turned round
-  const now = was && { plate: shownTransform(was.plate), radius: getComputedStyle(was.plate).borderRadius, room: getComputedStyle(was.room).opacity, title: shownTransform(title) };
-  const plate = was?.plate ?? el('div', 'morph-plate hue'), room = was?.room ?? el('div', 'morph-room');
+  const now = was && { plate: shownTransform(was.plate), radius: getComputedStyle(was.plate).borderRadius, room: getComputedStyle(was.room).opacity, title: shownTransform(title), face: getComputedStyle(was.face).opacity,
+    around: around.map(node => getComputedStyle(node).opacity) };
+  const plate = was?.plate ?? el('div', 'morph-plate hue'), room = was?.room ?? el('div', 'morph-room'), face = was?.face ?? morphFace(tileRow);
   const skin = plate.firstChild ?? plate.appendChild(el('i'));
   const skinNow = was && getComputedStyle(skin).opacity;
   was?.stop();
@@ -954,50 +976,56 @@ function runMorph(to, tileRow, place = null) {
   const rects = { ...headerRects(), tile: tileRow.querySelector('.tile').getBoundingClientRect(), name: textBox(tileRow.querySelector('.tile-name')) };
   tileRow.classList.add('is-source');
   if (!was) {
-    tint(plate, current().color);
+    tint(plate, current().color); tint(face, current().color);
     Object.assign(plate.style, { width: `${rects.bar.width}px`, height: `${rects.bar.height}px` });
+    Object.assign(face.style, { left: `${rects.tile.left - rects.bar.left}px`, top: `${rects.tile.top - rects.bar.top}px`, width: `${rects.tile.width}px`, height: `${rects.tile.height}px` });
     listPane.prepend(room, plate);
+    listPane.append(face);
   }
   const atTile = tilePlace(rects.bar, rects.tile), atName = titlePlace(rects);
   const duration = opening ? MOTION.enter : MOTION.move, timing = { duration, easing: MOTION.drawer, fill: 'both' };
   const here = { transform: 'none', radius: '0px 0px 26px 26px', title: 'none' }, there = { transform: atTile.transform, radius: atTile.radius, title: atName };
   const from = opening ? there : here, goal = opening ? here : there;
+  const plateFrom = now?.plate ?? from.transform;
   const moves = [
-    plate.animate([{ transform: now?.plate ?? from.transform }, { transform: goal.transform }], timing),
+    plate.animate([{ transform: plateFrom }, { transform: goal.transform }], timing),
     plate.animate([{ borderRadius: now?.radius ?? from.radius }, { borderRadius: goal.radius }], timing),
     title.animate([{ transform: now?.title ?? from.title }, { transform: goal.title }], timing),
-    room.animate([{ opacity: now?.room ?? (opening ? 0 : 1) }, { opacity: opening ? 1 : 0 }], { duration: MOTION.quick, easing: opening ? MOTION.out : 'linear', fill: 'both' }),
+    // (going back, the room thins only once the rows on it have all but gone: never two texts at once)
+    opening ? room.animate([{ opacity: now?.room ?? 0 }, { opacity: 1 }], { duration: MOTION.quick, easing: MOTION.out, fill: 'both' })
+      : room.animate([{ opacity: now?.room ?? 1 }, { opacity: now?.room ?? 1, offset: 0.25 }, { opacity: 0 }], { duration: MOTION.quick + 40, fill: 'both' }),
     skin.animate([{ opacity: skinNow ?? (opening ? 1 : 0) }, { opacity: opening ? 0 : 1 }], { duration: opening ? 230 : duration, easing: opening ? 'linear' : MOTION.drawer, fill: 'both' }),
+    face.animate([{ transform: faceAt(plateFrom, rects) }, { transform: faceAt(goal.transform, rects) }], timing),
+    // opening: gone in the first few frames, while it is still over the tile; landing: up over the last half,
+    // while the plate's last few pixels settle, so it is all there the moment the plate stops
+    face.animate(opening ? [{ opacity: now?.face ?? 1 }, { opacity: 0 }] : [{ opacity: now?.face ?? 0 }, { opacity: now?.face ?? 0, offset: 0.4 }, { opacity: 1, offset: 0.85 }, { opacity: 1 }],
+      { duration: opening ? MOTION.press : duration, easing: opening ? MOTION.out : 'linear', fill: 'both' }),
   ];
-  // the rest of the header, and the list below it, come and go around the move
-  const chrome = [bar.querySelector('.bar-row'), $('count'), bar.querySelector('.progress'), $('pager')];
-  if (opening) {
-    for (const node of chrome) moves.push(node.animate([{ opacity: 0 }, { opacity: 1 }], { duration: MOTION.quick, delay: was ? 0 : 140, fill: 'backwards' }));
-    if (!was) arriveList(80);
-  } else {
-    for (const node of [...chrome, scroller]) moves.push(node.animate([{ opacity: 0 }], { duration: 100, fill: 'both' }));       // (from however visible each is now)
-  }
+  // Around it, each from however visible it is now: opening, the header's own words wait until the title is nearly
+  // home and the rows rise in (turned round, the list simply comes back); going back, they all go at once.
+  around.forEach((node, i) => {
+    const shown = now?.around[i];
+    if (!opening) moves.push(node.animate([{ opacity: shown ?? 1 }, { opacity: 0 }], { duration: 80, easing: MOTION.out, fill: 'both' }));
+    else if (node !== scroller || was) moves.push(node.animate([{ opacity: shown ?? 0 }, { opacity: 1 }], { duration: MOTION.quick, delay: node === scroller ? 0 : 140, fill: 'backwards' }));
+  });
+  if (opening && !was) arriveList(80);
   let over = false;
   const stop = () => { over = true; for (const move of moves) move.cancel(); };
   const end = () => {                                 // the real header, or the real tile, takes over: the same pixels
     if (over) return;
     stop();
     morph = null;
-    plate.remove(); room.remove();
+    plate.remove(); room.remove(); face.remove();
     home.classList.remove('under');
-    listsEl.querySelector('.is-source')?.classList.remove('is-source');
+    for (const node of listsEl.querySelectorAll('.is-source')) node.classList.remove('is-source');
     listPane.classList.add('gone');                   // (so the pane does not play its own exit now that the move has made it)
     listPane.classList.remove('morphing', 'folding');
     afterPaint(() => listPane.classList.remove('gone'));
     reach();
     tint(document.documentElement, current()?.color);
-    if (!opening) {
-      // the plate has become the tile; its ring and count, which did not travel, come up on it
-      for (const part of tileRow.querySelectorAll('.tile-mark, .tile-count')) part.animate([{ opacity: 0 }, { opacity: 1 }], { duration: MOTION.quick, easing: MOTION.out });
-      glint();
-    }
+    if (!opening) glint();
   };
-  morph = { plate, room, stop, end };
+  morph = { plate, room, face, tileRow, stop, end };
   afterMotion(moves[0], end);
 }
 function showHome({ focus = true, fold = false } = {}) {

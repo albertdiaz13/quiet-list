@@ -3506,7 +3506,13 @@ const listKeys = async page => {
 };
 
 /* ---------- round 8: motion and sound. States, order, interruption and what is left behind; never pixel timing ---------- */
-const leftovers = page => page.evaluate(() => document.querySelectorAll('.row-ghost, .row-copy, .leaving-copy, .sheen, .spark, .morph-plate, .morph-room, .is-source, .sheet-scrim, dialog.leaving, .look-veil, .pick-old').length);
+const leftovers = page => page.evaluate(() => document.querySelectorAll('.row-ghost, .row-copy, .leaving-copy, .sheen, .spark, .morph-plate, .morph-room, .morph-face, .is-source, .sheet-scrim, dialog.leaving, .look-veil, .pick-old').length);
+// A tap that does not wait for anything to settle first (Playwright's own tap waits for the element to hold still).
+const tapNow = async (page, selector) => {
+  const p = await center(page, selector), cdp = await page.context().newCDPSession(page);
+  await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [p] }); await page.waitForTimeout(20);
+  await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] }); await cdp.detach();
+};
 const cueNames = async page => (await cues(page)).map(c => c.replace(/:skipped$/, ''));
 
 // Sheets: the entrance belongs to opening, so a drag that is let go settles once and nothing replays; a sheet can be
@@ -3563,8 +3569,10 @@ const motionNavigation = async page => {
   const during = await page.evaluate(() => ({
     plate: document.querySelectorAll('#list > .morph-plate').length,
     clip: document.getElementById('list').getAnimations({ subtree: true }).some(a => a.effect?.getKeyframes().some(k => 'clipPath' in k)),
+    face: document.querySelectorAll('#list > .morph-face .tile-mark').length,
+    dot: getComputedStyle(document.getElementById('title'), '::before').opacity,
   }));
-  assert.deepEqual(during, { plate: 1, clip: false }, 'the tile grows into the header as a plate, and nothing is clipped');
+  assert.deepEqual(during, { plate: 1, clip: false, face: 1, dot: '0' }, 'the tile grows into the header as a plate, its ring rides with it, the title travels without the header\'s dot, and nothing is clipped');
   await page.waitForTimeout(700);
   assert.equal(await page.textContent('#title'), name);
   assert.equal(await leftovers(page), 0, 'landed: no plate, no room layer, no hidden tile');
@@ -3572,11 +3580,14 @@ const motionNavigation = async page => {
   assert.deepEqual(await cueNames(page), ['open']);
   // Back: from the first frame the Lists screen shows, every other tile is fully there, in every frame
   await page.evaluate(() => {
-    window.__tiles = [];
+    window.__tiles = []; window.__landing = [];
     const t0 = performance.now();
     const look = () => {
       const home = document.getElementById('home');
       if (getComputedStyle(home).visibility === 'visible') for (const row of document.querySelectorAll('#lists .tile-row:not(.is-source)')) window.__tiles.push(+getComputedStyle(row).opacity);
+      // the ring on the landing tile: on the copy riding the plate, then on the tile itself
+      const face = document.querySelector('#list > .morph-face'), row = document.querySelector('#lists .tile-row[aria-current="true"]');
+      window.__landing.push(face ? ['face', +getComputedStyle(face).opacity] : ['tile', +getComputedStyle(row.querySelector('.tile-mark')).opacity]);
       if (performance.now() - t0 < 700) requestAnimationFrame(look);
     };
     requestAnimationFrame(look);
@@ -3584,6 +3595,9 @@ const motionNavigation = async page => {
   await page.tap('#back'); await page.waitForTimeout(800);
   const seen = await page.evaluate(() => window.__tiles);
   assert.ok(seen.length > 8 && seen.every(o => o === 1), `the other tiles never fade or blink (${Math.min(...seen)})`);
+  const landing = await page.evaluate(() => window.__landing), handOver = landing.findIndex(([on], i) => i > 0 && on === 'tile' && landing[i - 1][0] === 'face');
+  assert.ok(handOver > 0, `the ring rides the plate and hands over to the tile (${JSON.stringify(landing)})`);
+  assert.ok(landing[handOver - 1][1] > 0.95 && landing.slice(handOver).every(([, o]) => o === 1), `the tile never lands blank: its ring is all there as the plate stops (${JSON.stringify(landing)})`);
   assert.equal(await leftovers(page), 0);
   assert.deepEqual(await cueNames(page), ['back']);
   // a tile tapped soon after landing: the other tiles do not replay anything
@@ -3713,6 +3727,45 @@ const motionCues = async page => {
   assert.deepEqual(await cueNames(page), ['star']);
 };
 
+// Back can be turned round by the tile it is folding into: that tile is only unpainted while it lands, so it still
+// takes a tap and keeps the focus Back gives it. Turned toward another tile, the first move lands and nothing of it
+// is left: no tile stays unpainted.
+const motionTurnRound = async page => {
+  await page.tap('#back'); await page.waitForTimeout(700);
+  await page.tap('#lists .tile-row:nth-child(2) .tile-open'); await page.waitForTimeout(700);
+  const second = await page.textContent('#title'), third = await page.textContent('#lists .tile-row:nth-child(3) .tile-name');
+  const duringFold = () => page.evaluate(() => {
+    window.__fold = null;
+    addEventListener('click', event => { if (event.target.closest('.tile-open')) window.__fold ??= document.getElementById('list').classList.contains('folding'); }, { capture: true });
+  });
+  const folding = () => page.waitForFunction(() => document.getElementById('list').classList.contains('folding'), null, { polling: 'raf' });
+  // the same tile, tapped while the header is still folding into it
+  await duringFold();
+  await tapNow(page, '#back'); await folding();
+  const hit = await page.evaluate(() => { const r = document.querySelector('#lists .tile-row.is-source .tile-name').getBoundingClientRect(); return document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2)?.closest('.tile-open') ? 'tile' : 'missed'; });
+  assert.equal(hit, 'tile', 'the tile being landed on still takes a touch');
+  await tapNow(page, '#lists .tile-row:nth-child(2) .tile-open'); await page.waitForTimeout(900);
+  assert.equal(await page.evaluate(() => window.__fold), true, '(the tap came while the fold was running)');
+  assert.equal(await page.getAttribute('#app', 'data-view'), 'list', 'a change of mind mid-fold opens the list again');
+  assert.equal(await page.textContent('#title'), second);
+  assert.equal(await leftovers(page), 0);
+  // another tile, tapped while the header is folding into this one
+  await duringFold();
+  await tapNow(page, '#back'); await folding();
+  await tapNow(page, '#lists .tile-row:nth-child(3) .tile-open'); await page.waitForTimeout(900);
+  assert.equal(await page.evaluate(() => window.__fold), true, '(the tap came while the fold was running)');
+  assert.equal(await page.textContent('#title'), third, 'the other list opens');
+  assert.equal(await leftovers(page), 0, 'no tile is left unpainted, no plate, no copy');
+  await page.tap('#back'); await page.waitForTimeout(800);
+  assert.deepEqual(await page.$$eval('#lists .tile-row', rows => rows.map(row => getComputedStyle(row).opacity)), (await page.$$eval('#lists .tile-row', rows => rows.map(() => '1'))), 'every tile is there and can be tapped');
+  // Back from the keyboard: the focus lands on the tile and stays there through the fold
+  await page.tap('#lists .tile-row:nth-child(2) .tile-open'); await page.waitForTimeout(800);
+  await page.focus('#back'); await page.keyboard.press('Enter');
+  const focused = [];
+  for (let i = 0; i < 6; i++) { focused.push(await page.evaluate(() => document.activeElement.closest('.tile-row')?.querySelector('.tile-name').textContent ?? document.activeElement.tagName)); await page.waitForTimeout(60); }
+  assert.deepEqual(focused, focused.map(() => second), `Back keeps the keyboard's place on the list's tile (${focused})`);
+};
+
 (async () => {
   const { startServer } = await import('../server/node.js');
   const pair = await crypto.subtle.generateKey({ name: 'ECDSA', namedCurve: 'P-256' }, true, ['sign']);
@@ -3801,6 +3854,7 @@ const motionCues = async page => {
   await run('Motion: rows kept across redraws, Done rides with its section, toast replaced in place, presses', devices['iPhone 13'], motionTasks);
   await run('Motion: launch in the saved look, on the saved screen', devices['iPhone 13'], motionLaunch);
   await run('Motion: one cue for each moment', devices['iPhone 13'], motionCues);
+  await run('Motion: Back turned round by a tap on either tile; focus kept on the tile', devices['iPhone 13'], motionTurnRound);
   if (!process.env.ONLY || /account|sync/i.test(process.env.ONLY)) await accountFlows();
   running.server.close(); previewServer.close();
   for (const r of results) console.log(r.join('  '));

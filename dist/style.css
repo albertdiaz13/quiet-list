@@ -1532,8 +1532,18 @@ dialog.stage::backdrop { background: var(--bg); animation: scrim-in var(--t-quic
   position: absolute; inset: 0;
   background: radial-gradient(120% 140% at 0% 0%, oklch(1 0 0 / 0.16), transparent 55%), linear-gradient(150deg, var(--tile), var(--tile2));
 }
-.tile-row.is-source { visibility: hidden; }
+/* the tile being left or landed on is unpainted, never hidden: it can still be tapped (which turns the move round)
+   and it keeps the focus Back gives it */
+.tile-row.is-source { opacity: 0; }
+/* the tile's ring, count and grip ride with the plate's corner (script: morphFace); the plate is their paint */
+.pane > .morph-face { position: absolute; z-index: 3; pointer-events: none; }
+.morph-face > .tile { height: 100%; background: none !important; border-color: transparent !important; box-shadow: none !important; }
+.morph-face > .tile::before, .morph-face > .tile::after, .morph-face .tile-name { visibility: hidden; }
 #title { transform-origin: 0 0; }
+/* the title's dot belongs to the header, not the tile: it is not carried across, and comes up once the header lands */
+.title::before { transition: opacity var(--t-quick) var(--ease-out); }
+.pane.morphing .title::before { opacity: 0; }
+.pane.morphing:not(.folding) .title::before { transition-duration: 0s; }
 
 /* Launch (boot.js sets data-boot before the first paint; app.js lifts it when the first screen is drawn).
    Until then only the room's colour shows: never a half-built header, never another theme. If the start

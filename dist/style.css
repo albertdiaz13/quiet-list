@@ -1520,6 +1520,10 @@ dialog.stage::backdrop { background: var(--bg); }
 .empty.settle .quiet-art g:nth-child(1) { animation: row-rest-a 2.2s var(--ease-out) backwards; }
 .empty.settle .quiet-art g:nth-child(3) { animation: row-rest-b 2.2s var(--ease-out) backwards; }
 .empty.settle :is(h2, p) { animation: fade-in 0.6s ease-out 0.5s backwards; }
+/* while a clean sweep's card is up, the rest behind it still shows the noise: the settling is kept for when it leaves */
+.empty.unsettled .quiet-art path { transform: scaleY(1); }
+.empty.unsettled .quiet-art g:is(:nth-child(1), :nth-child(3)) { opacity: 1; transform: none; }
+.empty.unsettled :is(h2, p) { opacity: 0; }
 @keyframes wave-rest { 0% { transform: scaleY(1); } 17% { transform: scaleY(-0.66); } 34% { transform: scaleY(0.42); } 51% { transform: scaleY(-0.24); } 68% { transform: scaleY(0.12); } 84% { transform: scaleY(-0.05); } 100% { transform: scaleY(0.02); } }
 @keyframes row-rest-a { 0%, 50% { opacity: 1; transform: none; } 88% { opacity: 0.5; } }
 @keyframes row-rest-b { 0%, 50% { opacity: 1; transform: none; } 88% { opacity: 0.5; } }
@@ -1578,7 +1582,7 @@ dialog.stage::backdrop { background: var(--bg); }
 #moment[data-face="sweep"] .moment-scrim { overflow: hidden; }
 #moment[data-face="sweep"] .moment-scrim::after {         /* a narrow band, so the layer that travels is small */
   content: ""; position: absolute; top: -10%; bottom: -10%; left: -70%; width: 60%; pointer-events: none;
-  background: linear-gradient(90deg, transparent, oklch(1 0 0 / 0.13) 50%, transparent);
+  background: linear-gradient(90deg, transparent, oklch(1 0 0 / 0.17) 50%, transparent);
   transform: translateX(310%) skewX(-14deg); animation: broom 0.85s cubic-bezier(0.3, 0, 0.2, 1) 0.05s backwards;      /* (at rest it is off to one side: with Reduce Motion it is never seen) */
 }
 @keyframes broom { from { transform: translateX(0) skewX(-14deg); } }
@@ -1587,14 +1591,28 @@ dialog.stage::backdrop { background: var(--bg); }
   display: flex; flex-direction: column; align-items: center; text-align: center;
   background: oklch(var(--surface-hi-lc) var(--room-hue, var(--h)) / max(var(--ca), 0.92)); color: var(--ink); border: 1px solid var(--edge); box-shadow: var(--lift);
   -webkit-backdrop-filter: var(--frost); backdrop-filter: var(--frost);
-  animation: card-in 0.5s var(--ease-out) backwards;
+  animation: card-fade 0.16s ease-out backwards, card-rise 0.5s var(--ease-out) backwards;
 }
-#sweep-card { animation: card-in 0.56s var(--spring) backwards; }                           /* the big one lands with a little weight */
-@keyframes card-in { from { opacity: 0; transform: translateY(20px) scale(0.9); } }
+/* The big one lands with a little weight, just after the dimming has begun. It is opaque almost at once and then
+   finishes its rise: a card that fades in slowly shows the screen behind it through its words. */
+#sweep-card { animation: card-fade 0.13s ease-out 0.06s backwards, card-rise 0.62s var(--spring) 0.06s backwards; }
+@keyframes card-fade { from { opacity: 0; } }
+@keyframes card-rise { from { transform: translateY(24px) scale(0.92); } }
+/* On the chord a light comes up behind the card, as if the room's one lamp were on it: a soft white glow swells
+   out from the card and settles, and stays while the card does. White, not the list's colour: a warm colour this dim
+   would read as brown. (One layer, opacity and transform only; with Reduce Motion it is simply there.) */
+.moment-bloom { position: absolute; width: 0; height: 0; left: 50%; top: 45%; pointer-events: none; transition: opacity 0.3s ease-out; }
+.moment-bloom::before {
+  content: ""; position: absolute; left: -340px; top: -340px; width: 680px; height: 680px; border-radius: 50%; opacity: 0; transform: scale(0.5);
+  background: radial-gradient(closest-side, oklch(1 0 0 / 0.2), oklch(1 0 0 / 0.13) 45%, oklch(1 0 0 / 0.045) 72%, transparent);
+}
+.moment-bloom.on::before { opacity: 1; transform: none; animation: bloom 1.6s cubic-bezier(0.16, 1, 0.3, 1) backwards; }
+@keyframes bloom { from { opacity: 0; transform: scale(0.45); } 18% { opacity: 1; } }
+#moment:not([data-face="sweep"]) .moment-bloom, #moment.leaving .moment-bloom { opacity: 0; }
 .moment-card.turning { animation: card-turn 0.3s var(--ease-out) backwards; }               /* one card follows the other: it never shows the screen between them */
 @keyframes card-turn { from { transform: scale(0.955); } }
 #moment.leaving { pointer-events: none; }
-#moment.leaving .moment-scrim { opacity: 0; transition: opacity 0.2s ease-out; }
+#moment.leaving .moment-scrim, #moment.leaving .moment-bloom { opacity: 0; transition: opacity 0.2s ease-out; }
 #moment.leaving .moment-card { opacity: 0; transform: scale(0.96); transition: opacity 0.16s ease-out, transform 0.2s var(--ease-in); }
 #moment[data-face="sweep"] { cursor: pointer; }
 .moment-title { font: 800 2.25rem/1.05 var(--font-display); letter-spacing: -0.03em; text-wrap: balance; overflow-wrap: anywhere; }
@@ -1603,6 +1621,9 @@ dialog.stage::backdrop { background: var(--bg); }
 @keyframes title-sweep { from { clip-path: inset(-10% 100% -10% 0); opacity: 0.4; } to { clip-path: inset(-10% -4% -10% 0); } }
 .moment-plus { margin-top: 12px; display: flex; align-items: center; gap: 8px; font-weight: 700; color: var(--muted); }
 #sweep-next { margin-top: 10px; }
+/* the "+N" is not there until it is earned: it pops in on the chord, counting */
+#sweep-card .moment-plus { opacity: 0; transform: translateY(6px) scale(0.9); transition: opacity 0.18s ease-out, transform 0.45s var(--spring); }
+#sweep-card.landed .moment-plus { opacity: 1; transform: none; }
 .moment-plus b {
   min-width: 46px; padding: 3px 11px; border-radius: 14px; background: var(--jewel); color: var(--on-tile); font-weight: 800; font-variant-numeric: tabular-nums;
   box-shadow: inset 0 1px 0 oklch(1 0 0 / 0.3);

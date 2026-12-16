@@ -496,7 +496,7 @@ function renderList() {
   $('empty').hidden = openTasks.length > 0 || !!draft;
   [$('empty-title').textContent, $('empty-text').textContent] = emptyWords(list);
   const rest = emptyKind(list);
-  if ($('empty').dataset.kind !== rest) { $('empty').dataset.kind = rest; $('empty').classList.remove('settle'); $('empty-art').replaceChildren(emptyArt(rest)); }
+  if ($('empty').dataset.kind !== rest) { $('empty').dataset.kind = rest; $('empty').classList.remove('settle', 'unsettled'); $('empty-art').replaceChildren(emptyArt(rest)); }
 
   $('done-wrap').hidden = !doneTasks.length;
   $('done-toggle').textContent = `${doneTasks.length} done`;
@@ -1822,6 +1822,8 @@ function sweepDone(listId, { tile = null, pill = false } = {}) {
   const total = sweptOf(state);
   if (!pill) sweepCue(count, clean);                                  // (a pull has already answered, at the moment it was let go)
   render({ flip: false });
+  // swept clean: until its card has been and gone, the list's rest shows the noise (three rows of waves) that will settle
+  if (clean && !calm.matches && list === current()) $('empty').classList.add('unsettled');
   if (onShow) leave?.(settleContent(was, CLOSE));
   if (tile) closeSwept(listId, tile);
   const won = { count, clean, before, total, counted: total > before, unlocked: earnedBetween(before, total), star: starsAt(total) > starsAt(before), sweeps: cleanSweepsOf(state) };
@@ -3305,6 +3307,8 @@ function allDoneMoment(list) {
 /* What a sweep shows. `won`: { count, clean, before, total, counted, unlocked (rungs reached), star, sweeps }. */
 const tallyPill = $('tally'), momentEl = $('moment'), sweepCard = $('sweep-card'), unlockCard = $('unlock-card');
 const CHORD = 360;                   // ms from here to the moment the clean-sweep sound lands on its held chord: the card's count, ring and finale start on it
+const ENTER = 140;                   // ms the clean-sweep card waits, so the swept rows are seen leaving before the room dims
+const bloom = momentEl.querySelector('.moment-bloom');
 let momentTimers = [];               // everything a celebration has still to do, so a touch, a new sweep or Undo can call it off
 let pendingUnlock = null;            // rungs whose card follows the clean-sweep card
 let shownUnlock = null;              // rungs on the unlock card now
@@ -3330,6 +3334,7 @@ function clearMoments() {
   pendingUnlock = shownUnlock = null;
   momentEl.hidden = tallyPill.hidden = true;
   momentEl.classList.remove('leaving');
+  bloom.classList.remove('on');
   for (const fly of document.querySelectorAll('.plus-fly')) fly.remove();
   stopFinale($('finale'));
   settleChip();
@@ -3344,7 +3349,7 @@ function takeBackRewards() {
 // Called a frame after the person's own sweep has redrawn the list. `from`: where its "+N" sets out from.
 function celebrateSweep(list, won, from) {
   clearMoments();
-  if (!won.counted) return;               // a guest's sweep tidies; there is nothing to show for it
+  if (!won.counted) { $('empty').classList.remove('unsettled'); return; }        // a guest's sweep tidies; there is nothing to show for it
   usedNow.clear();
   if (!calm.matches) {                      // the count on the Lists screen answers, gently, and counts up with the rest
     const chip = $('tally-chip');
@@ -3352,7 +3357,7 @@ function celebrateSweep(list, won, from) {
     playOnce(chip, 'swept', 1000);
     chip.animate([{ transform: 'none' }, { transform: 'scale(1.07)', offset: 0.3 }, { transform: 'none' }], { duration: 900, easing: 'cubic-bezier(0.16, 1, 0.3, 1)' });
   }
-  if (won.clean) showCleanSweep(list, won); else showTally(won, from);
+  if (won.clean) showCleanSweep(list, won); else showTally(won, from, list);
 }
 // The count on the Lists screen goes up together with the pill's or the card's, not ahead of it; and a celebration
 // cut short never leaves it part-way.
@@ -3364,7 +3369,7 @@ function settleChip() {
 }
 // A sweep with tasks still open: quick, small, and out of the way. A pill above the toast shows the total; the
 // "+N" travels to it from where the done tasks were, and the number counts up. Tapping it opens Rewards.
-function showTally(won, from) {
+function showTally(won, from, list) {
   const was = progressTo(won.before), now = progressTo(won.total), reached = won.unlocked.length > 0;
   const news = reached ? `${won.unlocked.at(-1).name} unlocked` : won.star ? STAR_WORDS : toNext(won.total);
   const words = total => `${fmt(total)} cleared`, share = reached || won.star ? 1 : now.share;
@@ -3389,15 +3394,17 @@ function showTally(won, from) {
   else {
     const to = tallyPill.querySelector('.tally-ring').getBoundingClientRect();      // (measured before the pill's own entrance moves it)
     void tallyPill.offsetWidth; tallyPill.classList.add('in');
-    later(from ? flyPlus(`+${fmt(won.count)}`, from, { x: to.left + to.width / 2, y: to.top + to.height / 2 }) : 140, land);
+    later(from ? flyPlus(`+${fmt(won.count)}`, list, from, { x: to.left + to.width / 2, y: to.top + to.height / 2 }) : 140, land);
   }
   if (reached) later(1300, () => showUnlock(won.unlocked));
   later(calm.matches ? 4200 : 3400, () => { tallyPill.classList.add('leaving'); later(calm.matches ? 0 : 240, () => { tallyPill.hidden = true; }); });
 }
-// The "+N" of a sweep travels on a low arc from where the done tasks were to the counter. Returns how long it takes.
-function flyPlus(text, from, to) {
-  const frame = app.getBoundingClientRect(), fly = el('span', 'plus-fly'), chip = el('b', '', text);
+// The "+N" of a sweep travels on a low arc from where the done tasks were to the counter, in the swept list's own
+// colour (from the Lists screen that is not the open list's). Returns how long it takes.
+function flyPlus(text, list, from, to) {
+  const frame = app.getBoundingClientRect(), fly = el('span', 'plus-fly'), chip = el('b', 'hue', text);
   fly.setAttribute('aria-hidden', 'true');
+  tint(chip, list.color);
   fly.style.left = `${from.x - frame.left}px`; fly.style.top = `${from.y - frame.top}px`;
   fly.append(chip);
   app.append(fly);
@@ -3420,25 +3427,26 @@ function openMoment(card) {
 }
 function closeMoment() {
   if (momentEl.hidden) return;
-  const wasSweep = momentEl.dataset.face === 'sweep';
   for (const timer of momentTimers) clearTimeout(timer);
   momentTimers = [];
   pendingUnlock = null;
   settleChip();
   momentEl.classList.add('leaving');
-  later(calm.matches ? 0 : 200, () => { momentEl.hidden = true; momentEl.classList.remove('leaving'); });
-  // the noise turned down: as the clean-sweep card leaves, the rows behind it are seen settling to a still line
-  if (wasSweep && !calm.matches && $('empty').dataset.kind === 'quiet' && !$('empty').hidden) {
-    $('empty').classList.add('settle');
-    setTimeout(() => $('empty').classList.remove('settle'), 2600);
+  later(calm.matches ? 0 : 200, () => { momentEl.hidden = true; momentEl.classList.remove('leaving'); bloom.classList.remove('on'); });
+  // the noise turned down: as the last card of a clean sweep leaves, the rows behind it are seen settling to a still line
+  const rest = $('empty');
+  if (rest.classList.contains('unsettled')) {
+    rest.classList.remove('unsettled');
+    playOnce(rest, 'settle', 2600);
   }
 }
 // A touch on the clean-sweep card moves things along: to the unlock card if one is waiting, or out of the way.
 function nextMoment() {
   if (pendingUnlock) showUnlock(pendingUnlock); else closeMoment();
 }
-// A clean sweep: the big moment. A calm card arrives with the sound; on its held chord the count goes up, the
-// ring closes on the next reward and the chosen finale plays over everything. It leaves by itself, or at a touch.
+// A clean sweep: the big moment. The swept rows are seen leaving, then the room dims and a calm card arrives with
+// the sound; on its held chord the count goes up, the ring closes on the next reward, a light comes up behind the
+// card and the chosen finale plays over everything. It leaves by itself, or at a touch.
 function showCleanSweep(list, won) {
   const was = progressTo(won.before), now = progressTo(won.total), reached = won.unlocked.length > 0;
   const share = reached || won.star ? 1 : now.share, plus = n => `+${fmt(n)}`;
@@ -3447,23 +3455,29 @@ function showCleanSweep(list, won) {
   $('sweep-count').textContent = won.sweeps === 1 ? 'Your first clean sweep' : `${fmt(won.sweeps)} clean sweeps`;
   sweepCard.toggleAttribute('data-star', won.star);
   sweepCard.classList.remove('landed');
+  tint($('sweep-plus'), list.color);
+  const open = () => {
+    openMoment(sweepCard);
+    document.dispatchEvent(new CustomEvent('quiet:moment', { detail: { kind: 'cleansweep', count: won.count, total: won.total, sweeps: won.sweeps, star: won.star } }));
+  };
   const land = () => {
     sweepCard.classList.add('landed');
     roll($('sweep-plus'), 0, won.count, plus, 620);
     roll($('sweep-total'), won.before, won.total, fmt, 760);
     setShare($('sweep-arc'), share);
     rollChip(won);
-    // the finale opens from the ring, as if closing it set it off
+    // a light comes up behind the card, and the finale opens from the ring, as if closing it set it off
+    const card = sweepCard.getBoundingClientRect(), stage = momentEl.getBoundingClientRect();
+    Object.assign(bloom.style, { left: `${card.left + card.width / 2 - stage.left}px`, top: `${card.top + card.height / 2 - stage.top}px` });
+    bloom.classList.remove('on'); void bloom.offsetWidth; bloom.classList.add('on');
     const ring = sweepCard.querySelector('.moment-ring').getBoundingClientRect(), frame = app.getBoundingClientRect();
     runFinale(finaleChoice(), hueOf(list), $('finale'), { x: ring.left - frame.left + ring.width / 2, y: ring.top - frame.top + ring.height / 2 });
   };
   $('sweep-plus').textContent = plus(0); $('sweep-total').textContent = fmt(won.before);
   setShare($('sweep-arc'), was.next === now.next || reached ? was.share : 0);
   pendingUnlock = reached ? won.unlocked : null;
-  openMoment(sweepCard);
   announce(`Clean sweep. ${clearedWords(won.count)}, ${fmt(won.total)} in all. ${$('sweep-next').textContent}.`);
-  document.dispatchEvent(new CustomEvent('quiet:moment', { detail: { kind: 'cleansweep', count: won.count, total: won.total, sweeps: won.sweeps, star: won.star } }));
-  if (calm.matches) land(); else later(CHORD, land);
+  if (calm.matches) { open(); land(); } else { later(ENTER, open); later(CHORD, land); }
   later(reached ? 2700 : calm.matches ? 5200 : 4400, nextMoment);
 }
 const UNLOCK_WORDS = { finale: 'A new finale for your clean sweeps.', theme: 'A new look for the whole app.', sounds: 'A new voice for every sound.' };

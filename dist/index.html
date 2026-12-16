@@ -150,13 +150,14 @@
   </button>
   <div id="moment" hidden>
     <div class="moment-scrim"></div>
+    <div class="moment-bloom" aria-hidden="true"></div>
     <section id="sweep-card" class="moment-card" aria-hidden="true" hidden>
       <div class="moment-ring">
         <svg class="ring" viewBox="0 0 120 120" aria-hidden="true"><circle class="ring-track" cx="60" cy="60" r="52" pathLength="100"/><circle id="sweep-arc" class="ring-arc" cx="60" cy="60" r="52" pathLength="100"/></svg>
         <span class="moment-total"><b id="sweep-total"></b><small>cleared</small></span>
       </div>
       <h2 class="moment-title">Clean sweep</h2>
-      <p class="moment-plus"><b id="sweep-plus"></b><span>cleared</span></p>
+      <p class="moment-plus"><b id="sweep-plus" class="hue"></b><span>cleared</span></p>
       <p id="sweep-next" class="moment-next"></p>
       <p id="sweep-count" class="moment-foot"></p>
     </section>

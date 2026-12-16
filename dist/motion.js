@@ -107,9 +107,9 @@ export function writeCount(node, text, { roll = false, delay = 0 } = {}) {
 // A box whose height has just changed is shown growing (or closing) to its new size: it is clipped from
 // its old lower edge to its new one, in step with whatever is gliding below it. `extra` is how much taller
 // it became (negative: shorter, in which case the caller keeps the old content on show while it closes).
-export function growClip(node, extra, { duration = MOTION.move, easing = MOTION.ease, radius = '16px' } = {}) {
+// `spill`: how far its ring and shadow reach outside it, so the clip never cuts them off (and they never pop in).
+export function growClip(node, extra, { duration = MOTION.move, easing = MOTION.ease, radius = 16, spill = 6 } = {}) {
   if (stillMotion.matches || !node?.isConnected || Math.abs(extra) < 1) return null;
-  const from = extra > 0 ? `inset(0 0 ${extra}px 0 round ${radius})` : `inset(0 0 0 0 round ${radius})`;
-  const to = extra > 0 ? `inset(0 0 0 0 round ${radius})` : `inset(0 0 ${-extra}px 0 round ${radius})`;
-  return node.animate([{ clipPath: from }, { clipPath: to }], { duration, easing });
+  const edge = (bottom) => `inset(${-spill}px ${-spill}px ${bottom}px ${-spill}px round ${radius + spill}px)`;
+  return node.animate([{ clipPath: edge(extra > 0 ? extra : -spill) }, { clipPath: edge(extra > 0 ? -spill : -extra) }], { duration, easing });
 }

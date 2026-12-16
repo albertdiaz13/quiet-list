@@ -701,8 +701,6 @@ kbd { font: 600 0.8em var(--font-body); padding: 1px 6px; border-radius: 6px; ba
 @keyframes ring { from { transform: scale(1); opacity: 0.85; } to { transform: scale(2.4); opacity: 0; } }
 .row-ghost { z-index: 4; pointer-events: none; margin: 0; list-style: none; display: block; }
 .row-ghost .card { background: var(--surface-hi); }
-.capture.pulse { animation: pulse 0.45s var(--ease-out); }
-@keyframes pulse { from { box-shadow: 0 0 0 0 oklch(var(--accent-lc) var(--accent-h, var(--h)) / 0.55); } to { box-shadow: 0 0 0 14px oklch(var(--accent-lc) var(--accent-h, var(--h)) / 0); } }
 .text {
   text-align: left; padding: 16px 2px 16px 0; min-height: 58px; width: 100%; border-radius: 8px;
   font-size: 1.125rem; font-weight: 550; line-height: 1.32; letter-spacing: -0.005em; color: var(--ink);
@@ -717,6 +715,10 @@ kbd { font: 600 0.8em var(--font-body); padding: 1px 6px; border-radius: 6px; ba
 .row .handle { height: 58px; width: 44px; }
 /* a new task drops into place */
 .row.entering { animation: arrive var(--t-move) var(--ease-out); }
+/* a draft opened in place (tap below, Insert, spread) grows out of its own top edge, opaque almost at once, so
+   nothing behind it can be read through it */
+.row.draft.entering { position: relative; z-index: 2; animation: draft-in 200ms var(--ease-out); transform-origin: 50% 0; }
+@keyframes draft-in { from { opacity: 0.85; transform: scale(0.96); } 30% { opacity: 1; } }
 /* spread-to-insert: the rows part and a slot appears */
 .spreading > li { transition: transform 0.12s linear; }
 .spread-slot {
@@ -1585,6 +1587,18 @@ dialog.stage::backdrop { background: var(--bg); animation: scrim-in var(--t-quic
   #banner:not(.trophy), #release-hint { opacity: 0; transform: translate(-50%, -12px) scale(0.96); }
 }
 #toast-undo { transition: transform var(--t-quick) var(--spring-snap), background-color var(--t-quick); }
+/* copies that stand in for a moment: a card closing up (row-copy), a tile or the Today tile leaving (leaving-copy) */
+.row-copy, .leaving-copy { z-index: 4; pointer-events: none; list-style: none; }
+.row-copy { margin: 0; display: block; }
+/* a repeating task done for now: its circle ticks, holds, and clears again (script adds the class for one pass) */
+.row.rolling-over .check input { animation: tick-hold 440ms var(--ease-out); }
+.row.rolling-over .check input::after { animation: tick-mark-hold 440ms var(--ease-out); }
+@keyframes tick-hold {
+  0% { transform: scale(0.86); }
+  14% { transform: scale(1.16); background: var(--jewel); border-color: transparent; }
+  32%, 70% { transform: none; background: var(--jewel); border-color: transparent; }
+}
+@keyframes tick-mark-hold { 0% { clip-path: inset(0 100% 0 0); } 30%, 70% { clip-path: inset(0 0 0 0); } 100% { clip-path: inset(0 0 0 100%); } }
 .pick-old { position: absolute; left: 22px; right: 22px; pointer-events: none; }       /* the pick that is leaving, over the one coming in */
 /* A choice card is pressed, lit or scaled as a layer of its own; the real radio button stays the top layer, so the
    touch always lands on it (it is invisible and covers the whole card). */

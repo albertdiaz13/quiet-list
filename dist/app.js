@@ -338,7 +338,7 @@ function playFlip(before, { delay = 0, skip = null, lift = null, from = 0, quick
   nodes.forEach((node, i) => {
     const was = before.get(gliderKey(node)), row = node.classList.contains('row');
     if (node.classList.contains('entering')) return;
-    if (!was) { if (row) arriving.push(node); return; }
+    if (!was) { if (row || node.classList.contains('tile-row') || node.id === 'due-open') arriving.push(node); return; }
     // rows inside Done ride on their section, which glides as a whole: only the difference is theirs to make up
     const dy = was.top - now[i].top - (node.parentElement === doneEl && Math.abs(wrapBy) > 1 ? wrapBy : 0);
     if (Math.abs(dy) <= 1) return;
@@ -358,9 +358,59 @@ function appear(rows, { delay = 0, from = 0 } = {}) {
   if (!rows.length || document.querySelector('.swept-away')) return;          // (not through a sweep that is still leaving)
   rows.forEach((row, i) => {
     if (calm.matches) { row.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 120 }); return; }
+    // (a beat after the rows making room for it have started to move, so it never shows through them)
     row.animate([{ opacity: 0, transform: from ? `translateX(${from}px)` : 'scale(0.97)' }, { opacity: 1, transform: 'none' }],
-      { duration: MOTION.move, delay: delay + Math.min(i, 7) * 40, easing: MOTION.out, fill: 'backwards' });
+      { duration: MOTION.move, delay: delay + 80 + Math.min(i, 7) * 40, easing: MOTION.out, fill: 'backwards' });
   });
+}
+// Grow and collapse (the edit tools, steps): the card whose height changed moves its lower edge in step with the
+// rows gliding below it, so no row ever covers it and no bare gap opens between them.
+const rowOf = taskId => content.querySelector(`.row[data-id="${CSS.escape(taskId)}"]`);
+// A card that grew: it is shown opening from its old lower edge to its new one, and what it gained fades in a beat later.
+function grewRow(taskId, was, gained = []) {
+  const li = rowOf(taskId), card = li?.querySelector(':scope > .card');
+  if (!card || was == null || calm.matches) return;
+  growClip(card, li.offsetHeight - was);
+  for (const part of gained) card.querySelector(part)?.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 120, delay: 40, easing: 'linear', fill: 'backwards' });
+}
+// A card about to become shorter: a copy of it as it is now is kept over the new one while its lower edge closes up
+// with the rows, and hands over to the real card in the last part of the move. Call before the redraw; the function
+// it returns is called with the row that took its place.
+function shrinkingRow(li) {
+  if (!li?.isConnected || calm.matches) return () => {};
+  const from = li.getBoundingClientRect(), frame = app.getBoundingClientRect();
+  const copy = li.cloneNode(true);
+  copy.classList.add('row-copy');
+  copy.classList.remove('entering', 'travelling');
+  copy.removeAttribute('data-id');
+  copy.inert = true; copy.setAttribute('aria-hidden', 'true');
+  for (const node of copy.querySelectorAll('[data-fk], [id], [data-pressed]')) { node.removeAttribute('data-fk'); node.removeAttribute('id'); node.removeAttribute('data-pressed'); }
+  Object.assign(copy.style, { position: 'absolute', left: `${from.left - frame.left}px`, top: `${from.top - frame.top}px`, width: `${from.width}px`, height: `${from.height}px` });
+  return now => {
+    if (!now?.isConnected) return;
+    app.append(copy);
+    const less = Math.max(0, from.height - now.offsetHeight), hand = { duration: MOTION.move, easing: MOTION.ease };
+    afterMotion(copy.animate([{ clipPath: 'inset(0 0 0 0 round 16px)', opacity: 1 }, { opacity: 1, offset: 0.55 }, { clipPath: `inset(0 0 ${less}px 0 round 16px)`, opacity: 0 }], { ...hand, fill: 'forwards' }), () => copy.remove());
+    now.querySelector(':scope > .card')?.animate([{ opacity: 0 }, { opacity: 0, offset: 0.55 }, { opacity: 1 }], hand);
+  };
+}
+// Something that has gone from the screen leaves as a copy that fades and shrinks a little where it was
+// (a deleted list's tile, the Today tile once nothing is due).
+function leaveAsCopy(node) {
+  if (!node?.isConnected || node.hidden || calm.matches) return;
+  const from = node.getBoundingClientRect(), frame = app.getBoundingClientRect();
+  if (!from.height) return;
+  const copy = node.cloneNode(true);
+  copy.inert = true; copy.setAttribute('aria-hidden', 'true'); copy.removeAttribute('id'); copy.removeAttribute('data-id');
+  copy.classList.add('leaving-copy');
+  Object.assign(copy.style, { position: 'absolute', left: `${from.left - frame.left}px`, top: `${from.top - frame.top}px`, width: `${from.width}px`, height: `${from.height}px`, margin: '0' });
+  app.append(copy);
+  afterMotion(copy.animate([{ opacity: 1, transform: 'none' }, { opacity: 0, transform: 'scale(0.96)' }], { duration: MOTION.quick, easing: MOTION.out, fill: 'forwards' }), () => copy.remove());
+}
+// A field that has just taken something in gives a soft ring of the accent colour (re-startable: no class to re-add).
+function ring(node) {
+  if (calm.matches || !node) return;
+  node.animate([{ boxShadow: '0 0 0 0 oklch(var(--accent-lc) var(--accent-h, var(--h)) / 0.55)' }, { boxShadow: '0 0 0 14px oklch(var(--accent-lc) var(--accent-h, var(--h)) / 0)' }], { duration: 450, easing: MOTION.out });
 }
 // Puts `nodes` into `parent` in this order, moving only what is out of place and dropping whatever else was there.
 function arrange(parent, nodes) {
@@ -668,6 +718,7 @@ function renderPulse() {
 // Today: a tile above the lists with what is due today or overdue, across every list.
 function renderToday(due = dueSummary()) {
   const tile = $('due-open'), count = due.today + due.overdue;
+  if (!count && !tile.hidden && homeOnShow()) leaveAsCopy(tile);
   tile.hidden = !count;
   if (!count) return;
   const now = new Date();
@@ -769,7 +820,7 @@ function catchUp() {
 }
 function render({ flip = true, focus = null, landing = false, ...glide } = {}) {
   const key = focus ?? document.activeElement?.dataset?.fk;
-  const before = flip && !calm.matches ? measure() : null;
+  const before = glide.before ?? (flip && !calm.matches ? measure() : null);
   const had = flip && calm.matches && listOnShow() ? new Set(rowCache.keys()) : null;
   paintChrome(landing);
   if (homeOnShow()) { staleHome = false; renderHome(); } else staleHome = true;
@@ -1103,9 +1154,17 @@ function rollRepeat(list, task, li, staged) {
   if (li) sparks(li);
   const streak = streakOf(state);
   if (streak > streakBefore && STREAK_MARKS.includes(streak)) setTimeout(() => { sound.play('streak'); showBanner(`${streak}-day streak`, STREAK_WORDS[STREAK_MARKS.indexOf(streak)]); }, 500);
+  const said = li?.querySelector('.due-chip > span')?.textContent;
   render({ flip: false, focus: staged ? 'none' : 'c:' + task.id });
-  const chip = openEl.querySelector(`.row[data-id="${CSS.escape(task.id)}"] .due-chip`);
-  if (chip && !calm.matches) chip.animate([{ transform: 'rotate(-8deg) scale(0.6)', opacity: 0.2 }, { transform: 'rotate(4deg) scale(1.1)', opacity: 1, offset: 0.6 }, { transform: 'none' }], { duration: 520, easing: 'ease-out' });
+  // Done for now, back for next time: the circle ticks, holds a moment and clears; the task never leaves. In the chip
+  // the old date rolls up and out as the next comes in, and the repeat arrow turns once. The chip itself stays put.
+  const row = openEl.querySelector(`.row[data-id="${CSS.escape(task.id)}"]`);
+  if (!row || calm.matches) return;
+  row.classList.add('rolling-over');
+  afterMotion(row.querySelector('.check input').animate([{ opacity: 1 }, { opacity: 1 }], { duration: 440 }), () => row.classList.remove('rolling-over'));
+  const words = row.querySelector('.due-chip > span');
+  if (words && said && said !== words.textContent) { words.classList.add('num'); rollText(words, said, words.textContent, { delay: 160 }); }
+  row.querySelector('.due-chip .again')?.animate([{ transform: 'rotate(0turn)' }, { transform: 'rotate(1turn)' }], { duration: 400, delay: 120, easing: MOTION.ease });
 }
 // A star pins a task: it moves to the top of its list, glows, and is offered first in Focus.
 function toggleStar(taskId) {
@@ -1225,8 +1284,10 @@ function cheer() {
 
 /* ---------- editing in place ---------- */
 function startEdit(taskId) {
+  const was = rowOf(taskId)?.offsetHeight;
   editingId = taskId;
-  render({ flip: false, focus: 'e:' + taskId });
+  render({ focus: 'e:' + taskId });                   // the rows below glide down as the card opens over them
+  grewRow(taskId, was, ['.edit-tools']);
   const area = content.querySelector('.edit-text');
   if (area) { area.setSelectionRange(area.value.length, area.value.length); autosize(area); }
 }
@@ -1250,7 +1311,13 @@ function finishEdit({ save = true, refocus = true } = {}) {
   const li = content.querySelector(`.row[data-id="${CSS.escape(taskId)}"]`);
   const open = current().tasks.filter(t => !t.done);
   const index = open.findIndex(t => t.id === taskId);
-  if (li && index >= 0) li.replaceWith(keptRow(open[index], index, open)); else render({ flip: false });
+  if (li && index >= 0) {
+    // the card closes up with the rows gliding back beneath it
+    const before = calm.matches || !listOnShow() ? null : measure(), hand = shrinkingRow(li), now = keptRow(open[index], index, open);
+    li.replaceWith(now);
+    if (before) playFlip(before);
+    hand(now);
+  } else render({ flip: false });
   if (homeOnShow()) renderHome(); else staleHome = true;
   if (refocus) document.querySelector(`[data-fk="t:${CSS.escape(taskId)}"]`)?.focus({ preventScroll: true });
 }
@@ -1913,11 +1980,27 @@ function handOnTap(made, event) {
 // While typing, a chip under the field shows the date it has read ("Fri 3:00 PM"). Tapping the chip keeps the
 // words as typed instead. On add, the date words leave the task and become its due date.
 function smartDates(input, chip) {
-  let off = false, found = null;
+  let off = false, found = null, leaving = null;
+  // The chip arriving or leaving moves what is below it: on a list the rows glide; in a sheet the sheet grows.
+  const room = change => {
+    const sheet = chip.closest('dialog');
+    if (sheet) { growSheet(sheet, change); return; }
+    const before = calm.matches || !listOnShow() ? null : measure();
+    change();
+    if (before) playFlip(before);
+  };
+  const place = on => {
+    if (leaving) { leaving.cancel(); leaving = null; }                 // turned round as it left: it is still there
+    if (chip.hidden === !on) return;
+    if (on || calm.matches) { room(() => { chip.hidden = !on; }); return; }
+    // leaving: it shrinks and fades where it is, then the space it took closes
+    const exit = leaving = chip.animate([{ opacity: 1, transform: 'none' }, { opacity: 0, transform: 'scale(0.9)' }], { duration: 120, easing: MOTION.out, fill: 'forwards' });
+    exit.finished.then(() => { if (leaving !== exit) return; leaving = null; room(() => { chip.hidden = true; }); exit.cancel(); }, () => {});
+  };
   const paint = () => {
     if (!input.value.trim()) off = false;
     found = off ? null : parseWhen(input.value);
-    chip.hidden = !found;
+    place(!!found);
     if (!found) return;
     const label = dueLabel(found);
     chip.querySelector('.when-text').textContent = label;
@@ -1927,8 +2010,8 @@ function smartDates(input, chip) {
   chip.addEventListener('pointerdown', event => event.preventDefault());       // keep the keyboard up
   chip.addEventListener('click', () => { off = true; paint(); sound.play('tick'); input.focus({ preventScroll: true }); announce('Date ignored. The words stay in the task.'); });
   return {
-    take() { const got = found; off = false; found = null; chip.hidden = true; return got; },
-    reset() { off = false; found = null; chip.hidden = true; },
+    take() { const got = found; off = false; found = null; leaving?.cancel(); leaving = null; chip.hidden = true; return got; },
+    reset() { off = false; found = null; leaving?.cancel(); leaving = null; chip.hidden = true; },
   };
 }
 function dueFromWords(found) {
@@ -1961,6 +2044,8 @@ $('capture').addEventListener('submit', event => {
   event.preventDefault();
   if (!thought.value.trim()) return;
   const list = current();
+  if (scroller.scrollTop) scroller.scrollTop = 0;
+  const before = calm.matches ? null : measure();          // (before the date chip goes, so the rows glide for both)
   const when = thoughtWhen.take();
   const id = addTyped(list.id, thought.value, when, { top: true });
   if (!id) return;
@@ -1968,11 +2053,10 @@ $('capture').addEventListener('submit', event => {
   enteringId = id;
   thought.value = '';
   syncCapture();
-  render();
-  scroller.scrollTop = 0;
+  render({ before });
   thought.focus({ preventScroll: true });
   buzz(8); sound.play('add');
-  const field = $('capture'); field.classList.remove('pulse'); void field.offsetWidth; field.classList.add('pulse');
+  ring($('capture'));
   announce('Added: ' + task.text);
 });
 // Pasting a note of several lines opens Smart paste: the split is shown, and can be edited, before anything is added.
@@ -2081,7 +2165,23 @@ content.addEventListener('focusout', event => {
   addEventListener('pointercancel', lifted);
 });
 
-$('done-toggle').addEventListener('click', () => { doneOpen = !doneOpen; sound.play('tick'); savePrefs(); render({ flip: false }); });
+$('done-toggle').addEventListener('click', () => { doneOpen = !doneOpen; sound.play('tick'); savePrefs(); if (doneOpen) revealDone(); else foldDone(); });
+// The Done section opens from its top edge down, its first rows rising a little one after another; it closes back up
+// before it is hidden. Turned round part-way, either starts from where the edge is drawn.
+function revealDone() {
+  const from = doneEl.folding ? getComputedStyle(doneEl).clipPath : 'inset(0px 0px 100% 0px)';
+  doneEl.folding?.cancel(); doneEl.folding = null;
+  render({ flip: false });
+  if (calm.matches || doneEl.hidden) return;
+  doneEl.animate([{ clipPath: from }, { clipPath: 'inset(0px 0px 0% 0px)' }], { duration: MOTION.move, easing: MOTION.ease });
+  riseIn([...doneEl.children].slice(0, 8), { by: 6, duration: MOTION.move });
+}
+function foldDone() {
+  $('done-toggle').setAttribute('aria-expanded', 'false');
+  if (calm.matches || doneEl.hidden || doneEl.folding) { if (!doneEl.folding) render({ flip: false }); return; }
+  const fold = doneEl.folding = doneEl.animate([{ clipPath: 'inset(0px 0px 0% 0px)' }, { clipPath: 'inset(0px 0px 100% 0px)' }], { duration: MOTION.quick, easing: MOTION.out, fill: 'forwards' });
+  fold.finished.then(() => { if (doneEl.folding !== fold) return; doneEl.folding = null; render({ flip: false }); fold.cancel(); }, () => {});
+}
 $('clear-done').addEventListener('click', () => { if (sweepDone(current().id)) $('title').focus({ preventScroll: true }); });
 
 // Clearing a list's done tasks away. On your own lists each sweep that removes something counts
@@ -2457,6 +2557,20 @@ function leaveSheet(dialog, { speed = 0 } = {}) {
     fade.finished.catch(() => {});
   };
 }
+// A sheet whose content changes height (a confirm block, a date chip, an answer from the server) takes its new
+// height in one move: its top edge glides there and its buttons stay where the thumb is. A small sheet only (a
+// tall one keeps its height and scrolls), so following its height costs one small layout per frame.
+function growSheet(dialog, change) {
+  if (!dialog?.open || calm.matches || dialog.classList.contains('tall') || dialog.classList.contains('dragging')) { change(); return; }
+  const running = dialog.sizing;
+  const was = running ? dialog.getBoundingClientRect().height : dialog.offsetHeight;     // (turned round part-way: from the height on show)
+  running?.cancel();
+  change();
+  const now = dialog.offsetHeight;
+  if (Math.abs(now - was) < 2) return;
+  const size = dialog.sizing = dialog.animate([{ height: `${was}px` }, { height: `${now}px` }], { duration: MOTION.move, easing: MOTION.drawer });
+  afterMotion(size, () => { if (dialog.sizing === size) dialog.sizing = null; });
+}
 // A sheet under a finger: it follows from wherever it is (caught mid-entrance, it carries on from there), gives
 // less and less upward, lifts its dimming as it comes down, and when let go either leaves at the finger's speed
 // or springs home. Where the speed would carry it decides, not only where it was let go.
@@ -2578,8 +2692,10 @@ function deleteListNow(listId) {
   const list = state.lists.find(l => l.id === listId);
   if (!list) return false;
   const index = state.lists.indexOf(list);
+  const tile = homeOnShow() ? listsEl.querySelector(`.tile-row[data-id="${CSS.escape(listId)}"]`) : null;
   if (!act({ type: 'delete_list', listId }, { toast: `Deleted “${list.name}”`, undo: true })) return false;
   sound.play('delete'); buzz(10);
+  leaveAsCopy(tile);
   if (activeId === listId) {
     activeId = state.lists[Math.min(index, state.lists.length - 1)].id;
     savePrefs();
@@ -2603,7 +2719,7 @@ function openQuickAdd(listId) {
   $('quick-title').textContent = `Add to ${list.name}`;
   $('quick-text').value = '';
   quickWhen.reset();
-  $('quick-status').textContent = 'Press Enter to add, and keep going.';
+  writeCount($('quick-status'), 'Press Enter to add, and keep going.');
   openSheet(quickDialog);
   $('quick-text').focus();
 }
@@ -2616,7 +2732,8 @@ $('quick-form').addEventListener('submit', event => {
     addTyped(quickListId, input.value, quickWhen.take(), { top: true, throws: true });
     quickCount += 1;
     input.value = '';
-    $('quick-status').textContent = `Added ${plural(quickCount, 'thought')}. Keep going, or tap Done.`;
+    writeCount($('quick-status'), `Added ${plural(quickCount, 'thought')}. Keep going, or tap Done.`, { roll: true });
+    ring(input);
     sound.play('add'); buzz(8);
     render({ flip: false, focus: 'none' });
   } catch (error) { $('quick-status').textContent = error.message; refuse(); }
@@ -3810,6 +3927,7 @@ function toggleSteps(taskId, { open, from = 0, focusNew = false } = {}) {
   const task = list.tasks.find(t => t.id === taskId && !t.done);
   if (!task) return;
   const want = open ?? expandedId !== taskId;
+  const was = rowOf(taskId), tall = was?.offsetHeight, closing = !want && expandedId === taskId ? shrinkingRow(was) : null;
   expandedId = want ? taskId : null;
   sound.play(want ? 'spread' : 'tick');
   const room = stepsOf(task).length < STEP_MAX;
@@ -3817,8 +3935,9 @@ function toggleSteps(taskId, { open, from = 0, focusNew = false } = {}) {
   render({ focus: want && room && (focusNew || !stepsOf(task).length) ? 'sn:' + taskId : want || stepsOf(task).length ? 'k:' + taskId : 't:' + taskId });
   const row = content.querySelector(`.row[data-id="${CSS.escape(taskId)}"]`);
   if (!row) return;
+  if (want && was !== row) grewRow(taskId, tall, ['.steps']); else if (closing) closing(row);
   // Opened by a swipe: the card carries on from where the finger left it.
-  if (from && !calm.matches) row.querySelector('.card')?.animate([{ transform: `translateX(${from}px)` }, { transform: 'translateX(0)' }], { duration: 320, easing: 'cubic-bezier(0.16, 1, 0.3, 1)' });
+  if (from && !calm.matches) row.querySelector('.card')?.animate([{ transform: `translateX(${from}px)` }, { transform: 'translateX(0)' }], { duration: MOTION.snapFor, easing: MOTION.out });
   if (want) row.scrollIntoView({ block: 'nearest', behavior: calm.matches ? 'auto' : 'smooth' });
   announce(want ? (stepsOf(task).length ? `Steps shown, ${stepsOf(task).filter(s => s.done).length} of ${stepsOf(task).length} done.` : 'Steps open. Type the first step.') : 'Steps hidden.');
 }
@@ -3977,8 +4096,8 @@ $('paste-form').addEventListener('submit', event => {
   catch (error) { $('paste-error').textContent = error.message; render(); return; }
   pasteDialog.close();
   sound.play('add'); buzz(8);
-  render();
-  scroller.scrollTop = 0;
+  if (scroller.scrollTop) scroller.scrollTop = 0;
+  render({ delay: calm.matches ? 0 : 120 });          // (they arrive one after another as the sheet clears; the rest make room)
 });
 $('paste-open').addEventListener('click', () => { listDialog.close(); openPaste(''); });
 

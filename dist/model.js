@@ -103,14 +103,17 @@ export function validate(data) {
       if ('steps' in task) { task.steps = cleanSteps(task.steps); if (!task.steps.length) delete task.steps; }
       if ('due' in task) { const due = cleanDue(task.due); if (due) task.due = due; else delete task.due; }
       if ('star' in task && task.star !== true) delete task.star;
+      if ('swept' in task && task.swept !== true) delete task.swept;
     }
   }
   // Optional extras. Anything malformed in them is dropped rather than refusing the whole document.
+  // (`fresh` is a marker from earlier versions. Nothing reads or writes it now; a document that carries it keeps it.)
   for (const list of data.lists) if ('fresh' in list && list.fresh !== false) delete list.fresh;
   for (const list of data.lists) { if ('link' in list && (typeof list.link !== 'string' || !list.link)) delete list.link; }
   if ('trash' in data) data.trash = cleanTrash(data.trash);
   if ('proposals' in data) { data.proposals = cleanProposals(data.proposals); if (!data.proposals.length) delete data.proposals; }
   if ('stats' in data) data.stats = cleanStats(data);
+  if ('tally' in data) data.tally = cleanTally(data);
   data.version = SCHEMA_VERSION;
   return data;
 }
@@ -283,9 +286,31 @@ function cleanDays(days) {
   const keys = Object.keys(days).filter(k => DATE.test(k) && Number.isInteger(days[k]) && days[k] > 0 && days[k] <= 100000).sort().slice(-DAYS_KEPT);
   return Object.fromEntries(keys.map(k => [k, days[k]]));
 }
-function cleanStats(doc) {
-  const out = { cleared: clearedOf(doc) };
-  const days = cleanDays(doc.stats?.days);
+// ---- the tallies: done tasks swept away, and clean sweeps (a sweep that leaves nothing open) ----
+// They live in `tally` ({ swept, sweeps, lists }), beside `stats` rather than in it: earlier versions rebuild
+// `stats` from the fields they know every time they write it, so a tab or a cached phone still running one would
+// wipe anything new kept there, while they leave a top-level field they do not know alone.
+// `stats.cleared` is from before sweeping counted tasks: whole lists cleared, still worth something. `tally.lists`
+// holds it as it stood when the first sweep was counted, and from then on is the value read: an earlier version
+// still open in another tab goes on adding to `stats.cleared`, and that must not add to tasks cleared.
+const TALLY_MAX = 1_000_000;
+const tally = n => (Number.isInteger(n) && n >= 0 ? Math.min(n, TALLY_MAX) : 0);
+export const clearedOf = state => tally(state.stats?.cleared);
+const isTally = t => !!t && typeof t === 'object' && !Array.isArray(t);
+const listsOf = state => (isTally(state.tally) && Number.isInteger(state.tally.lists) ? tally(state.tally.lists) : clearedOf(state));
+// Tasks cleared, the one number rewards unlock at. A list cleared the old way counts as five tasks.
+export const sweptOf = state => (isTally(state.tally) ? tally(state.tally.swept) : 0) + 5 * listsOf(state);
+export const cleanSweepsOf = state => (isTally(state.tally) ? tally(state.tally.sweeps) : 0) + listsOf(state);
+// The one place the tallies are written: every field kept (repaired if need be), the old lists frozen; `change` holds the new values.
+function cleanTally(doc, change = {}) {
+  const was = isTally(doc.tally) ? doc.tally : {};
+  return { swept: tally(change.swept ?? was.swept), sweeps: tally(change.sweeps ?? was.sweeps), lists: listsOf(doc) };
+}
+// The one place stats are written (the streak's days, and the old count of lists cleared, as they always were).
+function cleanStats(doc, change = {}) {
+  const stats = { ...doc.stats, ...change };
+  const out = { cleared: tally(stats.cleared) };
+  const days = cleanDays(stats.days);
   if (Object.keys(days).length) out.days = days;
   return out;
 }
@@ -337,7 +362,7 @@ export function proposalFits(state, p) {
   return p.order.filter(id => open.has(id)).length >= 2;
 }
 
-// ---- recently deleted, and the tally of cleared lists ----
+// ---- recently deleted ----
 // Deleted tasks and lists wait here for TRASH_DAYS before they are dropped for good. The day number
 // is housekeeping only; it is never shown, and lists and tasks themselves still carry no dates.
 export const TRASH_DAYS = 30;
@@ -361,10 +386,6 @@ function cleanTrash(trash) {
   }).slice(0, TRASH_MAX);
 }
 export const trashOf = state => (Array.isArray(state.trash) ? state.trash : []);
-export const clearedOf = state => {
-  const n = state.stats?.cleared;
-  return Number.isInteger(n) && n >= 0 ? Math.min(n, 1_000_000) : 0;
-};
 function toTrash(state, entry, now) {
   const today = Math.floor(now / DAY);
   // The entry id comes from the deleted thing's own id, so the device and the server agree on it.
@@ -374,9 +395,9 @@ function toTrash(state, entry, now) {
 // A task coming back from the bin or a backup: fresh id if its old one is taken, steps kept if they are sound.
 function revive(state, task) {
   const steps = cleanSteps(task.steps), due = cleanDue(task.due);
-  return { id: hasId(state, task.id) ? id() : task.id, text: task.text.trim(), done: task.done, rev: 1, ...(steps.length ? { steps } : {}), ...(due ? { due } : {}) };
+  return { id: hasId(state, task.id) ? id() : task.id, text: task.text.trim(), done: task.done, rev: 1, ...(steps.length ? { steps } : {}), ...(due ? { due } : {}), ...(task.swept === true ? { swept: true } : {}) };
 }
-const plainTask = task => ({ id: task.id, text: task.text, done: task.done, ...(stepsOf(task).length ? { steps: stepsOf(task).map(s => ({ ...s })) } : {}), ...(dueOf(task) ? { due: { ...task.due } } : {}), ...(task.star === true ? { star: true } : {}) });
+const plainTask = task => ({ id: task.id, text: task.text, done: task.done, ...(stepsOf(task).length ? { steps: stepsOf(task).map(s => ({ ...s })) } : {}), ...(dueOf(task) ? { due: { ...task.due } } : {}), ...(task.star === true ? { star: true } : {}), ...(task.swept === true ? { swept: true } : {}) });
 
 function cleanName(name) {
   name = String(name ?? '').trim();
@@ -521,7 +542,6 @@ export function applyOp(state, op, now = Date.now()) {
       if (typeof op.id === 'string' && target.tasks.some(t => t.id === op.id)) return state;  // already applied
       const made = addTask(target, op.text, { top: op.top === true, id: op.id, state });
       if (op.beforeId != null && target.tasks.some(t => t.id === op.beforeId)) placeBefore(target.tasks, made, op.beforeId, 'Task not found.');
-      delete target.fresh;                 // something new to finish: clearing this list can earn again
       return state;
     }
     case 'update_item': updateTask(list(), op.itemId, patchOf(op, { text: 'string', done: 'boolean', star: 'boolean' })); return state;
@@ -539,7 +559,6 @@ export function applyOp(state, op, now = Date.now()) {
       const moving = deleteTask(from, op.itemId);
       moving.rev += 1;
       to.tasks.unshift(moving);
-      delete to.fresh;
       return state;
     }
     case 'move_item': moveTask(list(), op.itemId, before()); return state;
@@ -558,7 +577,6 @@ export function applyOp(state, op, now = Date.now()) {
         const home = state.lists.find(l => l.id === entry.listId) ?? state.lists[0];
         if (home.tasks.length >= LIMITS.tasks) throw Error('That list is full.');
         home.tasks.unshift(revive(state, entry.task));
-        if (!entry.task.done) delete home.fresh;
       } else {
         if (state.lists.length >= LIMITS.lists) throw Error(`This prototype supports ${LIMITS.lists} lists.`);
         const back = newList(entry.list.name.trim(), COLORS.includes(entry.list.color) ? entry.list.color : COLORS[0], hasId(state, entry.list.id) ? id() : entry.list.id);
@@ -591,8 +609,7 @@ export function applyOp(state, op, now = Date.now()) {
       if (typeof op.day !== 'string' || !DATE.test(op.day)) throw Error('Invalid change.');
       const days = daysOf(state);
       days[op.day] = Math.max(0, (days[op.day] ?? 0) + (op.undo === true ? -1 : 1));
-      const kept = cleanDays(days);
-      state.stats = { cleared: clearedOf(state), ...(Object.keys(kept).length ? { days: kept } : {}) };
+      state.stats = cleanStats(state, { days });
       return state;
     }
     case 'unlink_list': state.lists = state.lists.filter(l => !(l.id === op.listId && l.link)); return state;
@@ -659,22 +676,21 @@ export function applyOp(state, op, now = Date.now()) {
       if (rest.length) state.proposals = rest; else delete state.proposals;
       return state;
     }
-    // Counts a cleared list, once per "fill": the list must have tasks, all done, and something
-    // must have been added since it last counted. Anything else is quietly ignored.
-    case 'award_clear': {
-      const target = list();
-      if (target.fresh === false || !target.tasks.length || target.tasks.some(t => !t.done)) return state;
-      state.stats = { ...cleanStats(state), cleared: clearedOf(state) + 1 };
-      target.fresh = false;
-      return state;
-    }
-    // Counts clearing a list's done tasks away, once per sweep that removes something. A list that
-    // already counted when its last task was ticked (and has nothing new) does not count twice.
+    // From before sweeping counted tasks: a whole list cleared. Versions of the app still cached on phones
+    // send it; it is accepted and changes nothing.
+    case 'award_clear': list(); return state;
+    // Counts the done tasks about to be swept from a list (the app sends this just before clear_done, in the
+    // same batch): each one is a task cleared, and a sweep that leaves nothing open is a clean sweep. Nothing
+    // done, nothing counted; and never on a list that is only shared with this person. Each task counts once:
+    // it is marked `swept`, and the mark goes with it to Recently deleted and back, so a task restored from there
+    // and swept again is tidied away without being counted a second time.
     case 'award_sweep': {
       const target = list();
-      if (!target.tasks.some(t => t.done)) return state;
-      if (target.fresh === false && !target.tasks.some(t => !t.done)) return state;
-      state.stats = { ...cleanStats(state), cleared: clearedOf(state) + 1 };
+      const counting = target.tasks.filter(t => t.done && t.swept !== true);
+      if (!counting.length || target.link || target.shared?.role === 'member') return state;
+      const clean = target.tasks.every(t => t.done);
+      for (const task of counting) task.swept = true;
+      state.tally = cleanTally(state, { swept: tally(state.tally?.swept) + counting.length, ...(clean ? { sweeps: tally(state.tally?.sweeps) + 1 } : {}) });
       return state;
     }
     case 'import_lists': {
@@ -698,6 +714,7 @@ export function applyOp(state, op, now = Date.now()) {
       state.lists = doc.lists;
       if ('trash' in doc) state.trash = doc.trash;
       if ('stats' in doc) state.stats = doc.stats;
+      if ('tally' in doc) state.tally = doc.tally;
       delete state.proposals;
       return state;
     }

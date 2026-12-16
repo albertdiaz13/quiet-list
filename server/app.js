@@ -1022,7 +1022,7 @@ ${wantsWrite ? '<label class="check"><input type="checkbox" name="allow_write" v
   /* ---------- MCP (streamable HTTP, stateless, JSON responses) ---------- */
   // The assistant has the owner's everyday powers over the owner's OWN lists, made through the same changes the
   // app sends. It never empties Recently deleted, shares or unshares, touches the account, approves its own
-  // suggestions, awards trophies or counts the streak, and it never reaches a list someone else shared with the owner.
+  // suggestions, earns rewards or counts the streak, and it never reaches a list someone else shared with the owner.
   const text = { type: 'string', minLength: 1, maxLength: LIMITS.text, description: 'The task, in the owner\'s words.' };
   const idField = description => ({ type: 'string', minLength: 1, maxLength: 64, description });
   const listIdField = idField('Id from list_lists.');

@@ -7,7 +7,7 @@ import assert from 'node:assert/strict';
 
 const NOTE = name => 440 * 2 ** (name / 12);
 const ORIGINAL_CUES = ['tick', 'add', 'done', 'undone', 'delete', 'undo', 'lift', 'drop', 'nav', 'open', 'back', 'pop', 'close', 'nope',
-  'spread', 'move', 'step', 'focus', 'streak', 'due', 'pick', 'sweep', 'trophy', 'clear'];
+  'spread', 'move', 'step', 'focus', 'streak', 'due', 'pick', 'sweep', 'clear'];      // (trophy went with the trophies)
 const NEW_CUES = ['sweep', 'cleansweep', 'unlock', 'arm', 'sheet', 'dismiss', 'toggle', 'theme'];
 
 class Param {

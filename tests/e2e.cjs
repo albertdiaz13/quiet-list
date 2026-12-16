@@ -19,6 +19,7 @@ let previewBase;
 // Every look in Settings ("Match phone" resolves to one of these).
 const THEMES = ['jewel', 'noir', 'neon', 'aurora', 'deepsea', 'blossom', 'moonstone', 'gilt', 'sunset', 'light'];
 const results = [];
+let sample;                // the app's own sample lists (dist/model.js), loaded before the scenarios run
 // Collects which sound cues the app asked for, and whether the engine accepted them.
 const CUE_RECORDER = () => {
   window.__cues = []; window.__finales = [];
@@ -184,14 +185,14 @@ const touchFlows = async page => {
   await page.waitForTimeout(450);
   assert.equal(await page.textContent('#title'), 'Gift ideas');
 
-  // finishing the only item shows the cleared state
+  // finishing the only item shows the all-done state
   await page.tap('#thought');
   await page.keyboard.type('A candle');
   await page.keyboard.press('Enter');
   await page.waitForTimeout(400);
   await page.tap('#open .check');
   await page.waitForTimeout(900);
-  assert.equal(await page.textContent('#empty-title'), 'All clear');
+  assert.equal(await page.textContent('#empty-title'), 'All done');
   assert.match(await page.textContent('#done-toggle'), /1 done/);
 
   // survives a reload, in this browser
@@ -348,10 +349,16 @@ const reducedMotion = async page => {
   await page.waitForTimeout(80);
   assert.equal((await openTexts(page)).length, 3, 'swipe still works');
   while (await page.locator('#open .row').count()) { await page.click('#open .row:nth-child(1) .check'); await page.waitForTimeout(80); }
+  assert.deepEqual(await page.evaluate(() => window.__finales), [], 'finishing the list plays no finale');
+  assert.equal(await page.textContent('#empty-title'), 'All done');
+  // the clean sweep: its finale is not animated, and what was earned is given as a still card, numbers already in place
+  await page.click('#clear-done'); await page.waitForTimeout(200);
   assert.deepEqual(await page.evaluate(() => window.__finales), ['confetti:still'], 'the finale is not animated');
   assert.equal(await page.isVisible('#finale'), false);
-  assert.equal(await page.textContent('#banner-title'), 'Trophy: First Sweep', 'the reward is still given, in words');
+  assert.equal(await page.isVisible('#sweep-card'), true, 'the reward is still given, in words');
+  assert.deepEqual(await page.evaluate(() => ['sweep-plus', 'sweep-total', 'sweep-next', 'sweep-count'].map(id => document.getElementById(id).textContent)), ['+6', '6', 'Fireworks unlocked', 'Your first clean sweep']);
   assert.equal(await moving(), 0);
+  assert.equal(await page.locator('.plus-fly, .spark').count(), 0);
 };
 
 const previewBundle = async page => {
@@ -514,7 +521,7 @@ async function accountFlows() {
       await waitFor(async () => /Synced to your account/.test(await B.textContent('#sync-line')), 'synced again');
     });
 
-    await step('Insert-at-position, move, Recently deleted and the trophy tally all sync', async () => {
+    await step('Insert-at-position, move, Recently deleted and tasks cleared all sync', async () => {
       await A.waitForTimeout(600);
       await B.tap('#lists .tile-row:nth-child(2) .tile-open'); await B.waitForTimeout(500);     // phone 2 was on the Lists screen
       await A.focus('#open .row:nth-child(1) button.text'); await A.keyboard.press('+');
@@ -537,15 +544,20 @@ async function accountFlows() {
       await B.tap('#trash-list li:nth-child(1) button');
       await waitFor(async () => (await openTexts(A))[0] === gone, 'phone 1 gets the restored task back');
       await B.evaluate(() => { document.getElementById('trash-dialog').close(); document.getElementById('settings-dialog').close(); });
-      // clear a list on phone 2; the trophy tally arrives on phone 1 without a sound there
+      // finish and sweep a list on phone 2: a clean sweep there; on phone 1 the count arrives without a card, a finale or a sound
       await B.tap('#lists .tile-row:nth-child(5) .tile-open'); await B.waitForTimeout(400);
       await addThought(B, 'One small thing');
-      await B.tap('#title'); await B.tap('#open .row:nth-child(1) .check'); await B.waitForTimeout(1200);
-      assert.equal(await B.textContent('#banner-title'), 'Trophy: First Sweep');
-      await A.evaluate(() => { window.__cues.splice(0); window.__finales.splice(0); });
+      await B.tap('#title'); await B.tap('#open .row:nth-child(1) .check'); await B.waitForTimeout(900);
+      assert.equal(await B.textContent('#empty-title'), 'All done');
+      await A.evaluate(() => { window.__cues.splice(0); window.__finales.splice(0); window.__moments = []; document.addEventListener('quiet:moment', e => window.__moments.push(e.detail.kind)); });
       await A.evaluate(() => document.getElementById('back').click()); await A.waitForTimeout(400);
-      await waitFor(async () => { await A.evaluate(() => document.getElementById('open-trophies').click()); const n = await A.textContent('#tally-count'); await A.evaluate(() => document.getElementById('trophy-dialog').close()); return n === '1'; }, 'phone 1 shows the same tally');
-      assert.deepEqual(await A.evaluate(() => window.__finales), [], 'no finale plays on the other phone');
+      assert.equal(await A.textContent('#tally-chip'), 'Rewards', 'nothing cleared yet on phone 1');
+      await B.tap('#clear-done'); await B.waitForTimeout(1200);
+      assert.equal(await B.isVisible('#sweep-card'), true, 'phone 2, whose sweep it was, gets the clean-sweep card');
+      assert.deepEqual(await B.evaluate(() => window.__finales.splice(0)), ['confetti']);
+      await B.tap('#sweep-card'); await B.waitForTimeout(400);
+      await waitFor(async () => (await A.textContent('#tally-chip')) === '1 cleared', 'phone 1 shows the same count (after the Undo window)', 25000);
+      assert.deepEqual(await A.evaluate(() => [window.__finales, window.__moments, window.__cues.filter(c => /sweep|unlock|clear/.test(c)), document.getElementById('moment').hidden, document.getElementById('tally').hidden]), [[], [], [], true, true], 'nothing is celebrated on the other phone');
       await A.tap('#lists .tile-row:nth-child(2) .tile-open'); await A.waitForTimeout(400);
       await B.evaluate(() => document.getElementById('back').click()); await B.waitForTimeout(400);
     });
@@ -1019,10 +1031,10 @@ const settingsSheet = keyboardOpen => async page => {
   await page.tap('#open-settings'); await page.waitForTimeout(300); await page.tap('#settings-close-x'); await page.waitForTimeout(300);
   assert.equal(await page.isVisible('#settings-dialog'), false);
   if (!keyboardOpen) {
-    await page.tap('#open-trophies'); await page.waitForTimeout(600);
-    const sheetTop = (await page.locator('#trophy-dialog').boundingBox()).y;
-    if (sheetTop > 30) { await page.touchscreen.tap(20, Math.floor(sheetTop / 2)); await page.waitForTimeout(350); assert.equal(await page.isVisible('#trophy-dialog'), false, 'tap outside closes'); }
-    else await page.tap('#trophy-dialog .sheet-head [data-close]');
+    await page.tap('#open-rewards'); await page.waitForTimeout(600);
+    const sheetTop = (await page.locator('#rewards-dialog').boundingBox()).y;
+    if (sheetTop > 30) { await page.touchscreen.tap(20, Math.floor(sheetTop / 2)); await page.waitForTimeout(350); assert.equal(await page.isVisible('#rewards-dialog'), false, 'tap outside closes'); }
+    else await page.tap('#rewards-dialog .sheet-head [data-close]');
     await page.waitForTimeout(300);
     // appearance: light theme applies, persists, and keeps text readable
     await page.tap('#open-settings'); await page.waitForTimeout(300);
@@ -1191,47 +1203,52 @@ const runsAndRewards = async page => {
   assert.equal(await page.isVisible('#combo'), false, 'the counter leaves after a pause');
   await tick();
   assert.deepEqual(await page.evaluate(() => window.__steps.splice(0)), [0], 'a pause resets the run');
-  // clearing a whole list: finale, banner, trophy, and the tally
-  const clearList = async (n, text) => {
-    await page.tap('#back'); await page.waitForTimeout(450); await page.tap(`#lists .tile-row:nth-child(${n}) .tile-open`); await page.waitForTimeout(500);
-    if (text) { await page.tap('#fab'); await page.keyboard.type(text); await page.keyboard.press('Enter'); await page.waitForTimeout(300); await page.tap('#title'); }
-    while (await page.locator('#open .row').count()) { await page.tap('#open .row:nth-child(1) .check'); await page.waitForTimeout(760); }
-    await page.waitForTimeout(300);
-  };
-  await page.evaluate(() => window.__finales.splice(0));
-  await clearList(4, 'A candle');
-  assert.deepEqual(await page.evaluate(() => window.__finales.splice(0)), ['confetti']);
-  assert.equal(await page.textContent('#banner-title'), 'Trophy: First Sweep');
-  assert.match(await page.textContent('#banner-text'), /^1 clear$/);
-  assert.ok((await cues(page)).includes('trophy'));
-  assert.equal(await page.textContent('#empty-title'), 'All clear');
-  // un-ticking and re-ticking the same task does not count again
+  // finishing a whole list: a small moment and an invitation; no finale, nothing earned. Sweeping it is what counts.
+  await page.addInitScript(() => { window.__moments = []; document.addEventListener('quiet:moment', e => window.__moments.push(e.detail.kind)); });
+  await page.reload(); await page.waitForSelector('#open .row');
+  const stats = () => page.evaluate(() => JSON.parse(localStorage.getItem('quiet-list-v1')).tally ?? null);
+  const earned = async () => { const s = await stats(); return [s?.swept ?? 0, s?.sweeps ?? 0]; };
+  await page.tap('#back'); await page.waitForTimeout(450); await page.tap('#lists .tile-row:nth-child(4) .tile-open'); await page.waitForTimeout(500);
+  await page.tap('#fab'); await page.keyboard.type('A candle'); await page.keyboard.press('Enter'); await page.waitForTimeout(300); await page.tap('#title');
+  await page.evaluate(() => { window.__finales.splice(0); window.__cues.splice(0); window.__moments.splice(0); });
+  await page.tap('#open .row:nth-child(1) .check'); await page.waitForTimeout(900);
+  assert.deepEqual(await page.evaluate(() => [window.__finales.splice(0), window.__moments.splice(0)]), [[], ['alldone']], 'no finale: its own small moment');
+  let heard = await cues(page);
+  assert.ok(heard.includes('clear') && !heard.includes('cleansweep') && !heard.includes('unlock'), 'the all-done sound, not the clean-sweep one: ' + heard);
+  assert.equal(await page.textContent('#empty-title'), 'All done');
+  assert.equal(await page.textContent('#empty-text'), 'Pull up to sweep clean');
+  assert.equal(await page.textContent('#count'), 'All done');
+  assert.deepEqual(await page.evaluate(() => { const b = document.getElementById('clear-done'); return [b.hasAttribute('data-ready'), b.textContent.trim(), b.getAttribute('aria-label')]; }), [true, 'Sweep clean', 'Sweep 1 done task'], 'the Sweep button steps forward');
+  assert.deepEqual(await earned(), [0, 0], 'finishing a list earns nothing by itself');
+  // un-ticking and re-ticking the same task still earns nothing
   await page.tap('#done-toggle'); await page.tap('#done .row:nth-child(1) .check'); await page.waitForTimeout(500);
+  assert.equal(await page.evaluate(() => document.getElementById('clear-done').hasAttribute('data-ready')), false, 'with something open again, Sweep is an ordinary button (and hidden, with nothing done)');
   await page.tap('#open .row:nth-child(1) .check'); await page.waitForTimeout(1000);
+  assert.deepEqual(await earned(), [0, 0]);
+  // the sweep: one task cleared, one clean sweep, the chosen finale, and afterwards the list is all quiet
+  await page.evaluate(() => { window.__finales.splice(0); window.__cues.splice(0); window.__moments.splice(0); });
+  await page.tap('#clear-done'); await page.waitForTimeout(1200);
+  assert.deepEqual(await page.evaluate(() => [window.__finales.splice(0), window.__moments.splice(0)]), [['confetti'], ['cleansweep']]);
+  assert.ok((await cues(page)).includes('cleansweep'));
+  assert.deepEqual(await earned(), [1, 1]);
+  assert.deepEqual(await page.evaluate(() => ['sweep-plus', 'sweep-total', 'sweep-next', 'sweep-count'].map(id => document.getElementById(id).textContent)), ['+1', '1', '4 to Fireworks', 'Your first clean sweep']);
+  await page.tap('#sweep-card'); await page.waitForTimeout(500);
+  assert.equal(await page.isVisible('#moment'), false, 'a touch sends the card away');
+  assert.equal(await page.textContent('#empty-title'), 'All quiet');
+  assert.equal(await page.textContent('#count'), 'All quiet');
   await page.tap('#back'); await page.waitForTimeout(450);
-  await page.tap('#open-trophies'); await page.waitForTimeout(400);
-  assert.equal(await page.textContent('#tally-count'), '1');
-  assert.equal(await page.locator('.trophy.earned').count(), 1);
-  assert.equal(await page.isDisabled('#finale-fireworks'), true, 'Fireworks is locked until 3');
-  assert.ok(await inView(page, '#trophy-dialog [data-close].solid-btn'));
-  await page.tap('#trophy-dialog [data-close].solid-btn'); await page.waitForTimeout(300);
-  await page.tap('#lists .tile-row:nth-child(1) .tile-open'); await page.waitForTimeout(400);
-  // two more clears unlock a finale
-  await clearList(2); assert.match(await page.textContent('#banner-title'), /“Weekend” cleared/);
-  await clearList(3); assert.equal(await page.textContent('#banner-title'), 'New finale: Fireworks');
-  await page.tap('#back'); await page.waitForTimeout(450);
-  await page.tap('#open-trophies'); await page.waitForTimeout(400);
-  assert.equal(await page.textContent('#tally-count'), '3');
-  assert.equal(await page.isDisabled('#finale-fireworks'), false);
-  await page.check('#finale-fireworks', { force: true });
-  assert.deepEqual(await page.evaluate(() => window.__finales.splice(0)).then(f => f.at(-1)), 'fireworks', 'choosing a finale previews it');
+  assert.equal(await page.textContent('#tally-chip'), '1 cleared');
+  await page.tap('#tally-chip'); await page.waitForTimeout(400);
+  assert.equal(await page.textContent('#rw-total'), '1');
+  assert.deepEqual(await page.evaluate(() => { const row = document.querySelector('#rw-path .rung[data-id="fireworks"]'); return [row.dataset.state, row.querySelector('small').textContent, row.querySelector('.rung-main').getAttribute('aria-disabled')]; }), ['next', 'Locked. Finale · 5 cleared · 4 to go', ''], 'Fireworks is next, at 5');
+  assert.ok(await inView(page, '#rewards-dialog [data-close].solid-btn'));
+  await page.tap('#rewards-dialog [data-close].solid-btn'); await page.waitForTimeout(300);
   await page.reload(); await page.waitForSelector('#lists .tile-row');          // the app reopens on the Lists screen it was left on
   assert.equal(await page.getAttribute('#app', 'data-view'), 'home');
-  await page.waitForTimeout(450); await page.tap('#open-trophies'); await page.waitForTimeout(400);
-  assert.equal(await page.textContent('#tally-count'), '3', 'the tally survives a reload');
-  assert.equal(await page.isChecked('#finale-fireworks'), true, 'so does the chosen finale');
+  await page.waitForTimeout(450);
+  assert.equal(await page.textContent('#tally-chip'), '1 cleared', 'the count survives a reload');
+  assert.equal(await page.textContent('#lists .tile-row:nth-child(4) .tile-count'), 'All quiet', 'and so does the swept list\'s rest');
 };
-
 const searchMovePickBin = async page => {
   const start = await openTexts(page);
   // pick one for me
@@ -1424,8 +1441,8 @@ const safeAreas = async page => {
   await check('Settings', '#settings-dialog', { closeBy: () => page.tap('#settings-close-x') });
   await page.tap('#open-settings');
   await check('Settings again', '#settings-dialog', { closeBy: () => page.tap('#settings-close') });
-  await page.tap('#open-trophies');
-  await check('Trophies', '#trophy-dialog', { closeBy: () => page.tap('#trophy-dialog .sheet-foot [data-close]') });
+  await page.tap('#open-rewards');
+  await check('Rewards', '#rewards-dialog', { closeBy: () => page.tap('#rewards-dialog .sheet-foot [data-close]') });
   await page.tap('#new-list');
   await check('New list', '#list-dialog', { closeBy: () => page.keyboard.press('Escape') });
   await page.focus('#lists .tile-row:nth-child(2) .tile-open'); await page.keyboard.press('+');
@@ -1823,7 +1840,15 @@ const focusFlow = (calm = false) => async page => {
 
 const topEdgeSwipe = async page => {
   await withInsets(page);
-  // (runs on the 21-list fixture: its first list is long, so there is real scrolling to protect)
+  // (runs on the 21-list fixture: its first list is long, so there is real scrolling to protect, and has done tasks, so a
+  // pull-up sweep could go off by mistake: none may, so every sweep and every sweep stage of the pull-up is recorded)
+  await page.evaluate(() => { window.__swept = []; document.addEventListener('quiet:sweep', e => window.__swept.push('sweep ' + e.detail.listId)); document.addEventListener('quiet:push', e => { if (e.detail.stage === 'sweep') window.__swept.push(e.detail.stage); }); });
+  const doneCounts = () => page.evaluate(() => JSON.parse(localStorage.getItem('quiet-list-v1') ?? 'null')?.lists.map(l => l.tasks.filter(t => t.done).length) ?? null);
+  const doneBefore = await doneCounts();
+  const noSweep = async gesture => {
+    assert.deepEqual(await page.evaluate(() => window.__swept), [], `${gesture}: no pull-up sweep went off`);
+    assert.deepEqual(await doneCounts(), doneBefore, `${gesture}: no done task was swept away`);
+  };
   const scrollTop = () => page.evaluate(() => document.getElementById('scroller').scrollTop);
   const hint = () => page.isVisible('#release-hint');
   const view = () => page.getAttribute('#app', 'data-view');
@@ -1835,6 +1860,7 @@ const topEdgeSwipe = async page => {
   await f.up();
   assert.ok(await scrollTop() > 150, 'the list scrolled as usual');
   assert.equal(await view(), 'list');
+  await noSweep('an ordinary scroll');
   // 2. all the way to the top edge: the hint appears only there; coming back down cancels
   f = await liveFinger(page);
   await f.down({ x, y: low }); await f.to({ x, y: 200 }, 16);
@@ -1849,6 +1875,7 @@ const topEdgeSwipe = async page => {
   assert.equal(await hint(), false, 'moving back hides it');
   await f.up();
   assert.equal(await view(), 'list', 'released after moving back: nothing happens');
+  await noSweep('to the edge and back');
   // 3. to the edge and released there: back to all lists
   await page.evaluate(() => window.__cues.splice(0));
   f = await liveFinger(page);
@@ -1860,6 +1887,7 @@ const topEdgeSwipe = async page => {
   assert.equal(await view(), 'home');
   assert.ok((await cues(page)).includes('back'));
   assert.equal(await hint(), false);
+  await noSweep('to the edge and released');
   await page.tap('#lists .tile-row:nth-child(1) .tile-open'); await page.waitForTimeout(600);
   // 4. things that must not trigger it
   f = await liveFinger(page);                                   // starts in the upper part of the screen
@@ -1871,6 +1899,7 @@ const topEdgeSwipe = async page => {
   assert.equal(await hint(), false, 'a slanted drag is not the gesture');
   await f.up();
   await page.waitForTimeout(400);
+  await noSweep('a short reach, and a slanted drag');
   if (await view() !== 'list') { await page.tap('#lists .tile-row:nth-child(1) .tile-open'); await page.waitForTimeout(600); }
   await page.evaluate(() => { document.getElementById('scroller').scrollTop = 0; });
   // with a sheet open the gesture is off
@@ -1881,6 +1910,7 @@ const topEdgeSwipe = async page => {
   await f.up();
   await page.evaluate(() => document.getElementById('list-dialog').close()); await page.waitForTimeout(300);
   assert.equal(await view(), 'list');
+  await noSweep('with a sheet open');
   // 5. the neighbours still work: pull to add, swipe to complete, paging
   const top = await center(page, '#open .row:nth-child(2) .text');
   await finger(page, [top, { x: top.x, y: top.y + 190 }]);
@@ -2035,7 +2065,7 @@ const surfaces = async page => {
         const root = document.documentElement.style, banner = document.getElementById('banner');
         window.__header = ['--cl', '--cc', '--h', '--h2'].map(name => [name, root.getPropertyValue(name)]);
         for (const [name, value] of [['--cl', 0.36], ['--cc', 0.12], ['--h', 265], ['--h2', 279]]) root.setProperty(name, value);
-        document.getElementById('banner-title').textContent = 'Sample list cleared'; document.getElementById('banner-text').textContent = '10 clears so far. 15 more for the next.';
+        document.getElementById('banner-title').textContent = '7-day streak'; document.getElementById('banner-text').textContent = 'A whole week. Look at you go.';
         banner.style.pointerEvents = 'auto'; banner.hidden = false;      // (it ignores touches; the probe needs to find it)
       });
       await page.waitForTimeout(520);
@@ -2059,52 +2089,6 @@ const surfaces = async page => {
 };
 
 const goHome = async page => { if (await page.isVisible('#back')) { await page.click('#back'); await page.waitForTimeout(400); } };
-const rewardPreviews = (calm = false) => async page => {
-  await goHome(page);
-  await page.click('#open-trophies'); await page.waitForTimeout(450);
-  assert.equal(await page.textContent('#tally-count'), '0');
-  assert.equal(await page.locator('#trophy-grid .trophy.locked').count(), 6);
-  assert.equal(await page.locator('#trophy-grid .trophy.locked .lock-tag').count(), 6, 'each locked trophy says so in words');
-  assert.equal(await page.locator('#trophy-grid .preview-btn').count(), 0, 'trophies themselves are not previewed');
-  assert.equal(await page.locator('#finale-choice .preview-btn').count(), 7, 'every finale can be previewed');
-  assert.equal(await page.locator('#finale-choice input:disabled').count(), 6, 'six finales are still locked');
-  assert.equal(await page.isVisible('#reward-preview'), false);
-  await layoutChecks(page);
-  const before = await page.evaluate(() => [localStorage.getItem('quiet-list-v1'), JSON.parse(localStorage.getItem('quiet-list-ui') ?? '{}').finale ?? null]);
-  await page.evaluate(() => { window.__cues.splice(0); window.__finales.splice(0); });
-  // a locked finale
-  await page.click('#finale-choice .choice-row:nth-child(4) .preview-btn'); await page.waitForTimeout(300);
-  assert.equal(await page.textContent('#reward-preview-title'), 'Preview: Petal storm');
-  assert.match(await page.textContent('#reward-preview-text'), /^Locked\. Unlocks at 10 clears, 10 to go\./);
-  assert.deepEqual(await page.evaluate(() => window.__finales.splice(0)), [calm ? 'petals:still' : 'petals']);
-  assert.equal(await page.isVisible('#trophy-canvas'), !calm, calm ? 'Reduce Motion: described, not animated' : 'played inside the sheet');
-  if (calm) assert.match(await page.textContent('#reward-preview-text'), /Reduce Motion is on/);
-  assert.equal(await page.isVisible('#finale'), false, 'never on the main screen');
-  assert.equal(await page.isVisible('#banner'), false, 'no real trophy banner');
-  // the one already yours
-  await page.click('#finale-choice .choice-row:nth-child(1) .preview-btn'); await page.waitForTimeout(300);
-  assert.match(await page.textContent('#reward-preview-text'), /^Your finale\./);
-  // nothing was earned, chosen or counted
-  assert.equal(await page.locator('#trophy-grid .trophy.locked').count(), 6);
-  assert.equal(await page.locator('#finale-choice input:disabled').count(), 6);
-  assert.equal(await page.isChecked('#finale-confetti'), true);
-  assert.equal(await page.textContent('#tally-count'), '0');
-  assert.deepEqual(await page.evaluate(() => [localStorage.getItem('quiet-list-v1'), JSON.parse(localStorage.getItem('quiet-list-ui') ?? '{}').finale ?? null]), before);
-  await page.evaluate(() => document.getElementById('trophy-dialog').close()); await page.waitForTimeout(300);
-  // the unlock rules are the old ones: clearing one list earns the first trophy and nothing more
-  await page.click('#lists .tile-row:nth-child(4) .tile-open'); await page.waitForTimeout(450);
-  await page.fill('#thought', 'A candle'); await page.keyboard.press('Enter'); await page.waitForTimeout(300);
-  await page.evaluate(() => { document.activeElement.blur(); window.__finales.splice(0); });
-  await page.click('#open .row:nth-child(1) .check'); await page.waitForTimeout(1100);
-  assert.deepEqual(await page.evaluate(() => window.__finales.splice(0)), [calm ? 'confetti:still' : 'confetti'], 'a real clear still plays the finale that is really chosen');
-  await goHome(page);
-  await page.click('#open-trophies'); await page.waitForTimeout(450);
-  assert.equal(await page.textContent('#tally-count'), '1');
-  assert.equal(await page.locator('#trophy-grid .trophy.earned').count(), 1);
-  assert.equal(await page.locator('#trophy-grid .trophy.earned .lock-tag').count(), 0, 'earned ones are not marked locked');
-  assert.equal(await page.locator('#finale-choice input:disabled').count(), 6, 'finales unlock at 3, 5, 10, 15, 25 and 50');
-};
-
 const shortcuts = async page => {
   const manifest = await page.evaluate(async () => (await fetch(document.querySelector('link[rel=manifest]').href)).json());
   assert.deepEqual(manifest.shortcuts.map(s => [s.name, s.url]), [['Add to Brain dump', './?shortcut=add'], ['Open pinned list', './?shortcut=pinned']]);
@@ -2160,11 +2144,13 @@ const existingDataFlow = async page => {
   const counts = await page.$$eval('#lists .tile-count', n => n.map(c => c.textContent.trim()));
   const expectCount = l => { const open = l.tasks.filter(t => !t.done).length, done = l.tasks.length - open; return !l.tasks.length ? 'Empty' : open ? `${open} open` : 'All done'; };
   for (const [i, l] of old.lists.entries()) assert.ok(counts[i].startsWith(expectCount(l).split(' ')[0]), `list ${i + 1}: "${counts[i]}" should start like "${expectCount(l)}"`);
-  await page.click('#open-trophies'); await page.waitForTimeout(400);
-  assert.equal(await page.textContent('#tally-count'), '9', 'the cleared tally is the same');
-  assert.equal(await page.locator('#trophy-grid .trophy.earned').count(), 2, 'trophies at 1 and 5 are still earned');
-  assert.equal(await page.locator('#finale-choice input:disabled').count(), 4, 'finales earned at 0, 3 and 5 are open; 10 and up still locked');
-  await page.evaluate(() => document.getElementById('trophy-dialog').close());
+  assert.equal(await page.textContent('#tally-chip'), '45 cleared', 'nine lists cleared before this version count as 45 tasks cleared');
+  await page.click('#open-rewards'); await page.waitForTimeout(400);
+  assert.deepEqual(await page.evaluate(() => ['rw-total', 'rw-next', 'rw-left', 'rw-sweeps'].map(id => document.getElementById(id).textContent)), ['45', 'Next: Petal storm', '5 to go', '9 clean sweeps']);
+  assert.deepEqual(await page.$$eval('#rw-path .rung', rows => rows.map(r => `${r.dataset.id}:${r.dataset.state}`).slice(0, 6)), ['confetti:use', 'fireworks:open', 'glass:open', 'neon:open', 'petals:next', 'wood:locked'], 'what 45 reaches is unlocked; the rest of the path is ahead');
+  assert.equal(await page.locator('#rw-path .rung[data-state="locked"]').count(), 11);
+  await page.evaluate(() => document.getElementById('rewards-dialog').close());
+  assert.equal(await page.evaluate(() => localStorage.getItem('quiet-list-v1')), before, 'and looking changes nothing that is stored');
   await page.click('#open-settings'); await page.waitForTimeout(400);
   assert.equal(await page.textContent('#open-trash'), 'Recently deleted (3)');
   await page.evaluate(() => document.getElementById('settings-dialog').close()); await page.waitForTimeout(250);
@@ -2214,7 +2200,7 @@ const topBar = async page => {
     const t = await page.evaluate(() => { const a = document.getElementById('fab').getBoundingClientRect(), t = document.getElementById('title').getBoundingClientRect(); return { fabBottom: a.bottom, titleTop: t.top }; });
     assert.ok(t.titleTop >= t.fabBottom - 2);
     await page.tap('#back'); await page.waitForTimeout(500);
-    const home = await page.evaluate(() => ['home-search', 'open-trophies', 'open-settings', 'home-add'].every(id => document.querySelector('#home .bar').contains(document.getElementById(id))));
+    const home = await page.evaluate(() => ['home-search', 'open-rewards', 'open-settings', 'home-add'].every(id => document.querySelector('#home .bar').contains(document.getElementById(id))));
     assert.equal(home, true, 'Home actions are in its top bar');
   }
   await layoutChecks(page);
@@ -2406,11 +2392,11 @@ const roundSix = async page => {
 };
 
 // Round 7: rename by holding the name, tap under the last task to add, sweep done tasks (two-tier swipe,
-// pull up), sweeps counted toward trophies, and finale previews only.
+// pull up), swept tasks counted toward rewards, and finale previews.
 const roundSeven = async page => {
   const saved = () => page.evaluate(() => JSON.parse(localStorage.getItem('quiet-list-v1')));
   const byName = async name => (await saved()).lists.find(l => l.name === name);
-  const tally = async () => (await saved()).stats?.cleared ?? 0;
+  const tally = async () => (await saved()).tally?.swept ?? 0;
   await page.waitForSelector('#open .row');
   // 1. hold the title of the open list: it turns into a field, already selected
   const head = await center(page, '#title');
@@ -2453,13 +2439,14 @@ const roundSeven = async page => {
   await pull.down(from); await pull.to({ x: from.x, y: from.y - 260 }, 16); await page.waitForTimeout(200); await pull.up();
   list = await byName('Sample inbox');
   assert.equal(list.tasks.filter(t => t.done).length, 0, 'done tasks cleared');
-  assert.equal(await tally(), before + 1, 'and it counts toward trophies');
+  assert.equal(await tally(), before + doneBefore, 'and every one of them counts toward rewards');
   assert.match(await page.textContent('#toast-text'), new RegExp(`^Swept ${doneBefore} done tasks$`));
-  assert.deepEqual(await page.evaluate(() => window.__finales.splice(0)), ['sweep']);
-  assert.equal(await page.isVisible('#banner'), true);
+  assert.deepEqual(await page.evaluate(() => window.__finales.splice(0)), [], 'tasks are still open: no finale');
+  assert.deepEqual([await page.isVisible('#tally'), await page.isVisible('#banner'), await page.isVisible('#moment')], [true, false, false], 'a small pill says what it added up to');
   // Undo takes the count back too
   await page.tap('#toast-undo'); await page.waitForTimeout(400);
   assert.equal(await tally(), before);
+  assert.equal(await page.isVisible('#tally'), false);
   assert.equal((await byName('Sample inbox')).tasks.filter(t => t.done).length, doneBefore);
   // 4. Lists screen: hold a list's name to rename it; holding elsewhere on the card still picks it up
   await page.tap('#back'); await page.waitForTimeout(600);
@@ -2481,7 +2468,7 @@ const roundSeven = async page => {
   await finger(page, [tile, { x: tile.x - 150, y: tile.y }]); await page.waitForTimeout(400);
   assert.equal(await page.isVisible('#confirm-dialog'), false, 'the first stop does not delete');
   assert.equal((await byName('Sample inbox')).tasks.filter(t => t.done).length, 0);
-  assert.equal(await tally(), before + 1);
+  assert.equal(await tally(), before + doneBefore);
   assert.equal(await page.locator('#lists .tile-row:nth-child(1)[data-can-sweep]').count(), 0, 'nothing left to sweep');
   await finger(page, [tile, { x: tile.x - 150, y: tile.y }]); await page.waitForTimeout(300);
   assert.equal(await page.isVisible('#confirm-dialog'), true, 'with nothing done, the swipe is the delete one');
@@ -2493,19 +2480,21 @@ const roundSeven = async page => {
   await finger(page, [t2, { x: t2.x - 300, y: t2.y }], { steps: 14 }); await page.waitForTimeout(300);
   assert.equal(await page.isVisible('#confirm-dialog'), true, 'the far stop still deletes, after asking');
   await page.tap('#confirm-no'); await page.waitForTimeout(300);
-  // 6. Trophies: finales can all be previewed; trophies themselves are not previewed
-  await page.tap('#open-trophies'); await page.waitForTimeout(500);
-  assert.match(await page.textContent('#tally-text'), /clears?/);
-  assert.equal(await page.locator('#trophy-grid .preview-btn').count(), 0, 'no trophy previews');
-  assert.equal(await page.locator('#finale-choice .preview-btn').count(), 7, 'every finale can be previewed');
+  // 6. Rewards: every rung can be previewed, finales play inside the sheet, and previewing chooses nothing
+  await page.tap('#open-rewards'); await page.waitForTimeout(500);
+  assert.equal(await page.textContent('#rw-total'), String(await tally()));
+  assert.equal(await page.locator('#rw-path .rung').count(), 16);
+  assert.equal(await page.locator('#rw-path .preview-btn').count(), 16, 'every reward can be previewed');
+  assert.equal(await page.locator('#rw-path .rung[data-id="balloons"]').count(), 0, 'Balloons is gone');
   const ui = await page.evaluate(() => localStorage.getItem('quiet-list-ui'));
-  for (const kind of ['balloons', 'petals', 'poppers', 'stars', 'supernova']) {
-    await page.evaluate(k => document.querySelector(`#finale-choice .preview-btn[data-id="${k}"]`).click(), kind); await page.waitForTimeout(200);
+  for (const kind of ['fireworks', 'petals', 'poppers', 'stars', 'supernova']) {
+    await page.evaluate(k => document.querySelector(`#rw-path .rung[data-id="${k}"] .preview-btn`).click(), kind); await page.waitForTimeout(200);
     assert.equal(await page.evaluate(() => window.__finales.at(-1)), kind);
+    assert.deepEqual([await page.isVisible('#rewards-canvas'), await page.isVisible('#finale')], [true, false], 'inside the sheet, never on the main screen');
   }
   assert.equal(await page.evaluate(() => localStorage.getItem('quiet-list-ui')), ui, 'previewing chooses nothing');
-  await page.waitForTimeout(3300);
-  assert.equal(await page.isVisible('#trophy-canvas'), false, 'the preview cleans up after itself');
+  await page.waitForTimeout(3400);
+  assert.equal(await page.isVisible('#rewards-canvas'), false, 'the preview cleans up after itself');
   await layoutChecks(page);
 };
 
@@ -2730,7 +2719,7 @@ function gestureData() {
     { id: gid('f', 2), name: 'Sample short', color: 'gold', icon: '🌱', rev: 1, tasks: [...many(2, 'Sample short task', false), ...many(3, 'Sample short done', true)] },
     { id: gid('f', 3), name: 'Sample nothing done, with a name long enough to wrap', color: 'rose', rev: 1, tasks: many(3, 'Sample open task', false) },
     { id: gid('f', 4), name: 'Sample long nothing done', color: 'navy', rev: 1, tasks: many(18, 'Sample plain task', false) },
-  ] };
+  ], tally: { swept: 2000, sweeps: 0, lists: 0 } };            // well up the reward ladder: every theme can be chosen, and no sweep here reaches a reward (those have scenarios of their own)
 }
 const savedLists = page => page.evaluate(() => JSON.parse(localStorage.getItem('quiet-list-v1')).lists);
 const doneCounts = async page => (await savedLists(page)).map(l => l.tasks.filter(t => t.done).length);
@@ -2915,9 +2904,18 @@ const pullUpSweep = calmMode => async page => {
   assert.ok(now.box.bottom <= vh && now.box.top > vh * 0.6 && now.box.left >= 8 && now.box.right <= 382, 'the pill sits at the bottom edge, fully on screen');
   assert.deepEqual(await buzzes(), [10], 'one tick of the phone at the moment it arms');
   await cues(page);
+  await page.evaluate(() => {                                              // (where the "+6" sets out from)
+    window.__flew = [];
+    new MutationObserver(changes => { for (const change of changes) for (const node of change.addedNodes) if (node.classList?.contains('plus-fly')) window.__flew.push(parseFloat(node.style.top) + document.getElementById('app').getBoundingClientRect().top); })
+      .observe(document.getElementById('app'), { childList: true });
+  });
   await f.up();
   assert.deepEqual(await stages(), ['sweep']);
   assert.deepEqual(await doneCounts(page), [0, 3, 0, 0], 'the done tasks are swept');
+  await page.waitForTimeout(200);
+  const flew = await page.evaluate(() => window.__flew);
+  if (calmMode) assert.deepEqual(flew, [], 'with Reduce Motion nothing travels');
+  else assert.ok(flew.length === 1 && flew[0] > vh * 0.6, `the "+6" sets out from the pill that was let go, at the bottom, never from the header the list scrolls under (${flew})`);
   assert.match(await page.textContent('#toast-text'), /^Swept 6 done tasks$/);
   assert.ok((await cues(page)).includes('sweep'));
   await atRest();
@@ -2972,7 +2970,7 @@ const pullUpSweep = calmMode => async page => {
   assert.deepEqual(await stages(), ['armed']);
   if (!calmMode) { const up = await lifted(); assert.ok(up > 60 && up < 144, `and firmer the further it goes (${up}px for 144px)`); }
   assert.deepEqual(await buzzes(), [10]);
-  assert.deepEqual((await cues(page)).filter(c => c.startsWith('tick')), ['tick'], 'and one soft tick');
+  assert.deepEqual((await cues(page)).filter(c => /^(tick|arm)/.test(c)), ['arm'], 'and one soft tick: the arming cue');
   await f.to({ x, y: low - 240 }, 8);
   assert.deepEqual(await stages(), [], 'pulling further changes nothing');
   await f.to({ x, y: low - 45 }, 12);
@@ -3139,7 +3137,7 @@ const pullOrScroll = async page => {
     assert.ok(!seen.includes('armed') && !seen.includes('sweep'), `${label}: neither armed nor swept (${seen.join(', ') || 'no pull at all'})`);
     assert.deepEqual(await doneCounts(page), [6, 3, 0, 0], label);
     assert.equal(await page.isVisible('#toast'), false, `${label}: no toast`);
-    assert.deepEqual((await cues(page)).filter(cue => /tick|sweep|trophy/.test(cue)), [], `${label}: no sound`);
+    assert.deepEqual((await cues(page)).filter(cue => /tick|arm|sweep|unlock/.test(cue)), [], `${label}: no sound`);
     assert.deepEqual(await page.evaluate(() => [document.getElementById('content').style.transform, document.getElementById('list').className, +getComputedStyle(document.getElementById('push')).opacity]), ['', 'pane', 0], `${label}: everything is back at rest`);
   };
   const swept = async (label, counts) => {
@@ -3362,7 +3360,7 @@ const listSwipeStops = async page => {
   assert.ok(s.x <= -(near + 26), `the card is drawn on to the stop, ahead of the finger (${s.x})`);
   assert.notEqual(s.paint, quiet, 'the strip takes the stop\'s colour');
   assert.deepEqual(await buzzes(), [5]);
-  assert.deepEqual((await cues(page)).filter(c => c.startsWith('tick')), ['tick']);
+  assert.deepEqual((await cues(page)).filter(c => /^(tick|arm)/.test(c)), ['arm'], 'the sweep stop arms with the arming cue');
   const held = s.x;
   await f.to({ x: t.x - near - 74, y: t.y }, 8); await page.waitForTimeout(450);
   s = await state(1);
@@ -4208,8 +4206,780 @@ const storePages = async page => {
   await page.unroute('**/api/meta');
 };
 
+/* ---------- round 8: rewards. Tasks cleared, the moments a sweep earns, the Rewards sheet, locks in Settings ---------- */
+// Invented lists for the reward scenarios. The first is the one on show: `open` open tasks and `done` done ones, in a
+// warm colour (the hardest one for contrast). The others: a partly done list, a finished one, and one with nothing done.
+// `stats` as the app keeps them, with the tallies (swept, sweeps) given among them for short; they are stored in `tally`.
+function rewardData({ open = 3, done = 4, stats = null } = {}) {
+  let n = 0;
+  const rid = (kind, k) => `${kind}0000000-0000-4000-8000-${String(k).padStart(12, '0')}`;
+  const task = (text, isDone = false) => ({ id: rid('h', ++n), text, done: isDone, rev: 1 });
+  const many = (count, words, isDone) => Array.from({ length: count }, (_, i) => task(`${words} ${i + 1}`, isDone));
+  return { version: 2, lists: [
+    { id: rid('g', 1), name: 'Sample today', color: 'marigold', rev: 1, tasks: [...many(open, 'Sample open task', false), ...many(done, 'Sample done task', true)] },
+    { id: rid('g', 2), name: 'Sample errands', color: 'teal', rev: 1, tasks: [...many(2, 'Sample errand', false), ...many(2, 'Sample errand done', true)] },
+    { id: rid('g', 3), name: 'Sample garden', color: 'green', rev: 1, tasks: many(3, 'Sample garden job', true) },
+    { id: rid('g', 4), name: 'Sample someday', color: 'rose', rev: 1, tasks: many(2, 'Sample someday idea', false) },
+  ], ...tallied(stats) };
+}
+const tallied = stats => {
+  if (!stats) return {};
+  const { swept, sweeps, ...rest } = stats;
+  return { ...(Object.keys(rest).length ? { stats: rest } : {}), ...(swept != null || sweeps != null ? { tally: { swept: swept ?? 0, sweeps: sweeps ?? 0, lists: rest.cleared ?? 0 } } : {}) };
+};
+// A document with every reward earned (for scenarios that walk through all the themes or sound packs).
+const earned = doc => ({ ...doc, tally: { swept: 2000, sweeps: 0, lists: doc.stats?.cleared ?? 0 } });
+const tallies = async page => { const t = (await stored(page)).tally ?? {}; return [t.swept ?? 0, t.sweeps ?? 0]; };
+const uiPrefs = page => page.evaluate(() => JSON.parse(localStorage.getItem('quiet-list-ui') ?? '{}'));
+const texts = (page, ...ids) => page.evaluate(ids => ids.map(id => document.getElementById(id).textContent), ids);
+// What the app said happened, in order: every reward moment, finale and cue since the last time this was asked.
+const WATCH_MOMENTS = () => { window.__moments = []; document.addEventListener('quiet:moment', e => window.__moments.push(e.detail)); window.__buzz = []; navigator.vibrate = pattern => { window.__buzz.push(pattern); return true; }; };
+const heard = page => page.evaluate(() => ({ moments: window.__moments.splice(0).map(m => m.kind), finales: window.__finales.splice(0), cues: window.__cues.splice(0), buzz: window.__buzz.splice(0) }));
+const watched = body => async page => { await page.addInitScript(WATCH_MOMENTS); await page.reload(); await page.waitForSelector('#app[data-view]'); await page.waitForTimeout(450); await body(page); };
+const boxOf = (page, selector) => page.evaluate(sel => { const r = document.querySelector(sel).getBoundingClientRect(); return { top: r.top, bottom: r.bottom, left: r.left, right: r.right, width: r.width, height: r.height }; }, selector);
+// How much of its ring's width a total takes: the figures are drawn smaller the more there are, so they stay inside the arc.
+const ringShare = (page, total, ring) => page.evaluate(([t, r]) => document.querySelector(t).getBoundingClientRect().width / document.querySelector(r).getBoundingClientRect().width, [total, ring]);
+
+// 1. A sweep that leaves tasks open: quick and small. The "+N" lands in a pill above the toast, which counts up from the old
+//    total; no finale, no card. The pill opens Rewards, goes by itself, and Undo takes the count back.
+const partialSweep = watched(async page => {
+  assert.deepEqual(await tallies(page), [130, 0]);
+  await page.evaluate(() => { window.__first = null; document.addEventListener('quiet:moment', () => { window.__first = document.getElementById('tally-total').textContent; }, { once: true }); });
+  await page.tap('#clear-done'); await page.waitForTimeout(1400);
+  let said = await heard(page);
+  assert.deepEqual([said.moments, said.finales], [['tally'], []], 'the pill, and no full-screen finale');
+  assert.ok(said.cues.includes('sweep') && !said.cues.some(c => /cleansweep|unlock/.test(c)), 'the everyday sweep sound: ' + said.cues);
+  assert.deepEqual(said.buzz, [22], 'one medium tap');
+  assert.equal(await page.evaluate(() => window.__first), '130 cleared', 'the pill arrives showing the total before');
+  assert.deepEqual(await texts(page, 'tally-total', 'tally-next', 'tally-plus'), ['134 cleared', '36 to Party poppers', '+4'], 'and counts up to the new one');
+  assert.equal(await page.getAttribute('#tally', 'aria-label'), '134 tasks cleared. 36 to Party poppers. Open Rewards.');
+  assert.equal(await page.textContent('#live'), '134 tasks cleared. 36 to Party poppers.', 'and said: the toast tells what was swept, this what it came to');
+  assert.deepEqual([await page.isVisible('#tally'), await page.isVisible('#moment'), await page.isVisible('#finale'), await page.isVisible('#banner')], [true, false, false, false]);
+  const pill = await boxOf(page, '#tally'), toast = await boxOf(page, '#toast'), vw = page.viewportSize().width;
+  assert.ok(pill.bottom <= toast.top - 4 && pill.left >= 8 && pill.right <= vw - 8 && pill.height >= 44, `the pill sits above the toast, clear of it and fully on screen (${JSON.stringify(pill)})`);
+  assert.equal(await page.locator('.plus-fly').count(), 0, 'the "+4" has landed and gone');
+  assert.deepEqual(await tallies(page), [134, 0], 'four tasks cleared; tasks are still open, so no clean sweep');
+  assert.match(await page.textContent('#count'), /^3 open$/);
+  // Undo: tasks, count and pill
+  await page.tap('#toast-undo'); await page.waitForTimeout(400);
+  assert.deepEqual(await tallies(page), [130, 0]);
+  assert.deepEqual([await page.isVisible('#tally'), (await stored(page)).lists[0].tasks.filter(t => t.done).length], [false, 4]);
+  // again: the pill is a way in to Rewards
+  await page.tap('#clear-done'); await page.waitForTimeout(900);
+  await page.tap('#tally'); await page.waitForTimeout(500);
+  assert.equal(await isOpen(page, 'rewards-dialog'), true);
+  assert.deepEqual(await texts(page, 'rw-total', 'rw-next', 'rw-left'), ['134', 'Next: Party poppers', '36 to go']);
+  await page.evaluate(() => document.getElementById('rewards-dialog').close()); await page.waitForTimeout(300);
+  assert.equal(await page.isVisible('#tally'), false);
+  // and left alone it goes by itself, well before it could be in the way
+  await page.tap('#toast-undo'); await page.waitForTimeout(400);
+  await page.tap('#clear-done'); await page.waitForTimeout(3900);
+  assert.equal(await page.isVisible('#tally'), false, 'gone within four seconds');
+  // a new pull at the end of the list takes its place at once
+  await page.tap('#toast-undo'); await page.waitForTimeout(400);
+  await page.tap('#clear-done'); await page.waitForTimeout(600);
+  await page.tap('#toast-undo'); await page.waitForTimeout(300);
+  await layoutChecks(page);
+});
+
+// 2. A clean sweep: the card (the count, the ring's total, what is next, how many clean sweeps), the chosen finale, its own
+//    sound and pattern; the toast and its Undo stay in reach above it; then the list is All quiet. Undo puts everything back.
+const cleanSweep = watched(async page => {
+  // the last open task first: a small moment and the invitation, and nothing earned. (How much of the all-done mark shows
+  // while the finished row is still sliding off over it: it comes up as the row clears it, not under it.)
+  await page.evaluate(() => {
+    window.__under = 0; const t0 = performance.now();
+    const look = () => {
+      const row = document.querySelector('.row-ghost .card'), art = document.getElementById('empty-art');
+      if (row && !document.getElementById('empty').hidden) {
+        const a = row.getBoundingClientRect(), b = art.getBoundingClientRect();
+        if (a.left < b.right && a.right > b.left && a.top < b.bottom && a.bottom > b.top) window.__under = Math.max(window.__under, +getComputedStyle(art).opacity);
+      }
+      if (performance.now() - t0 < 1200) requestAnimationFrame(look);
+    };
+    requestAnimationFrame(look);
+  });
+  await page.tap('#open .row:nth-child(1) .check'); await page.waitForTimeout(900);
+  const first = await heard(page);
+  assert.deepEqual([first.moments, first.finales, first.buzz, await tallies(page)], [['alldone'], [], [12], [131, 11]], 'one light tap, as for any task; no finale; nothing counted');
+  assert.ok(first.cues.includes('clear') && !first.cues.includes('cleansweep'));
+  assert.deepEqual([await page.textContent('#empty-title'), await page.textContent('#empty-text'), await page.textContent('#clear-done')], ['All done', 'Pull up to sweep clean', 'Sweep clean']);
+  const under = await page.evaluate(() => window.__under);
+  assert.ok(under < 0.5, `the mark is hardly there while the finished row still crosses it (opacity ${under})`);
+  assert.equal(await page.evaluate(() => getComputedStyle(document.getElementById('clear-done'), '::after').animationIterationCount), '3', 'the button beckons a few times, then rests');
+  // (when the sweep happened, and when the room began to dim, in the page's own time)
+  await page.evaluate(() => {
+    document.addEventListener('quiet:sweep', () => { window.__sweptAt = performance.now(); }, { once: true });
+    document.addEventListener('quiet:finale', () => { window.__finaleAt = performance.now(); }, { once: true });
+    const watch = new MutationObserver(() => {
+      if (document.getElementById('moment').hidden) return;
+      window.__dimmedAt = performance.now(); watch.disconnect();
+      const card = document.getElementById('sweep-card');
+      window.__firstSeen = [getComputedStyle(card).opacity, card.querySelector('.moment-title').textContent, document.getElementById('sweep-plus').textContent, getComputedStyle(document.querySelector('#moment .moment-scrim')).opacity];
+    });
+    watch.observe(document.getElementById('moment'), { attributes: true, attributeFilter: ['hidden'] });
+  });
+  await page.tap('#clear-done'); await page.waitForTimeout(1300);
+  const dimmed = await page.evaluate(() => window.__dimmedAt - window.__sweptAt);
+  assert.ok(dimmed >= 110 && dimmed < 700, `the swept rows are seen leaving before the room dims, and the card is not long in coming (${Math.round(dimmed)}ms)`);
+  assert.deepEqual(await page.evaluate(() => window.__firstSeen), ['1', 'Clean sweep', '+6', '1'],
+    'the card is solid and whole from its first frame (nothing shows through it, nothing is filled in late); the dimming does not fade in as a whole, which would bring the colour and the dark in together');
+  const counted = await page.evaluate(() => window.__finaleAt - window.__dimmedAt);
+  assert.ok(counted >= 650, `the finale waits for the count to land, so nothing is thrown over the number while it counts (${Math.round(counted)}ms after the card)`);
+  assert.deepEqual(await page.evaluate(() => { const scrim = getComputedStyle(document.querySelector('#moment .moment-scrim')); return [document.getElementById('moment').classList.contains('clean'), /saturate/.test(scrim.backdropFilter || scrim.webkitBackdropFilter), document.querySelector('.moment-bloom').classList.contains('on')]; }),
+    [true, true, true], 'the room is turned down and its colour drained, and a light has come up behind the card');
+  assert.deepEqual(await page.evaluate(() => { const rest = document.getElementById('empty'); return [rest.classList.contains('unsettled'), +getComputedStyle(document.getElementById('empty-title')).opacity]; }), [true, 0],
+    'behind the card the list\'s rest still shows the noise: its words wait for the settling');
+  const said = await heard(page);
+  assert.deepEqual([said.moments, said.finales], [['cleansweep'], ['confetti']], 'the card and the chosen finale, at full size');
+  assert.ok(said.cues.includes('cleansweep') && !said.cues.includes('sweep'), 'its own sound: ' + said.cues);
+  assert.deepEqual(said.buzz, [[14, 70, 14, 70, 34]], 'and its own pattern');
+  assert.deepEqual([await page.isVisible('#sweep-card'), await page.isVisible('#finale'), await page.isVisible('#tally'), await page.isVisible('#unlock-card')], [true, true, false, false]);
+  assert.equal(await page.textContent('#sweep-card .moment-title'), 'Clean sweep');
+  assert.deepEqual(await texts(page, 'sweep-plus', 'sweep-total', 'sweep-next', 'sweep-count'), ['+6', '137', '33 to Party poppers', '12 clean sweeps']);
+  assert.equal(await page.evaluate(() => getComputedStyle(document.getElementById('sweep-arc')).getPropertyValue('--p').trim()), '34', 'the ring stands at the share of the way to the next reward (17 of 50)');
+  assert.deepEqual(await tallies(page), [137, 12]);
+  const card = await boxOf(page, '#sweep-card'), toast = await boxOf(page, '#toast'), size = page.viewportSize();
+  assert.ok(card.top >= 0 && card.bottom <= toast.top - 8 && card.left >= 8 && card.right <= size.width - 8, `the card is whole, and clear of the toast (${JSON.stringify(card)})`);
+  assert.equal(await page.evaluate(() => { const r = document.getElementById('toast-undo').getBoundingClientRect(); return document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2)?.id; }), 'toast-undo', 'Undo is above the dimming, in reach');
+  // a touch sends it away; the list is all quiet, here and on the Lists screen
+  await page.tap('#sweep-card'); await page.waitForTimeout(500);
+  assert.equal(await page.isVisible('#moment'), false);
+  assert.deepEqual([await page.textContent('#empty-title'), await page.textContent('#count'), await page.locator('#empty .quiet-art path').count(), await page.getAttribute('#empty', 'data-kind')], ['All quiet', 'All quiet', 3, 'quiet']);
+  assert.deepEqual(await page.evaluate(() => ['unsettled', 'settle'].map(name => document.getElementById('empty').classList.contains(name))), [false, true], 'as the card leaves, the waves are seen settling to one still line');
+  assert.equal(await page.isVisible('#done-wrap'), false);
+  // Undo: the tasks, both counts, and the list's state
+  await page.tap('#toast-undo'); await page.waitForTimeout(500);
+  assert.deepEqual(await tallies(page), [131, 11]);
+  assert.deepEqual([(await stored(page)).lists[0].tasks.length, await page.textContent('#empty-title')], [6, 'All done']);
+  // Undo while the card is up: the card and the finale go quietly with it
+  await page.tap('#clear-done'); await page.waitForTimeout(800);
+  assert.equal(await page.isVisible('#sweep-card'), true);
+  await page.tap('#toast-undo'); await page.waitForTimeout(350);
+  assert.deepEqual([await page.isVisible('#moment'), await page.isVisible('#finale'), await page.isVisible('#tally')], [false, false, false], 'Undo dismisses the celebration');
+  assert.deepEqual(await tallies(page), [131, 11]);
+  // left alone, the card goes by itself; Escape sends it away too
+  await heard(page);
+  await page.tap('#clear-done'); await page.waitForTimeout(5300);
+  assert.equal(await page.isVisible('#moment'), false, 'it never stays in the way');
+  assert.deepEqual(await tallies(page), [137, 12]);
+  await page.tap('#back'); await page.waitForTimeout(500);
+  assert.deepEqual([await page.textContent('#lists .tile-row:nth-child(1) .tile-count'), await page.textContent('#tally-chip')], ['All quiet', '137 cleared']);
+  await layoutChecks(page);
+});
+
+// 3. A sweep that reaches a reward is followed by its unlock card. "Use it now" applies it at once; Later leaves it for the
+//    Rewards sheet; Undo takes the sweep back and, with it, what was put to use.
+const unlockOne = watched(async page => {
+  assert.equal(await page.getAttribute('html', 'data-theme'), 'jewel');
+  await page.tap('#open .row:nth-child(1) .check'); await page.waitForTimeout(800);
+  await heard(page);
+  const toUnlock = async () => {       // a clean sweep from 226 to 232: past Deep Sea at 230. A touch on its card moves on to the unlock card.
+    await page.tap('#clear-done'); await page.waitForTimeout(900);
+    assert.equal(await page.textContent('#sweep-next'), 'Deep Sea unlocked');
+    assert.equal(await page.evaluate(() => getComputedStyle(document.getElementById('sweep-arc')).getPropertyValue('--p').trim()), '100', 'the ring closes on the reward');
+    await page.tap('#sweep-card'); await page.waitForTimeout(600);
+  };
+  await toUnlock();
+  const said = await heard(page);
+  assert.deepEqual(said.moments, ['cleansweep', 'unlock']);
+  assert.ok(said.cues.includes('unlock'), 'the unlock sound: ' + said.cues);
+  assert.deepEqual([await page.isVisible('#unlock-card'), await page.isVisible('#sweep-card')], [true, false], 'one card follows the other');
+  assert.deepEqual(await texts(page, 'unlock-kicker', 'unlock-title', 'unlock-text', 'unlock-at', 'unlock-use'), ['Unlocked', 'Deep Sea', 'A new look for the whole app.', "You've cleared 232 tasks.", 'Use it now']);
+  assert.deepEqual(await page.evaluate(() => { const card = document.getElementById('unlock-card'); return [card.getAttribute('aria-modal'), card.getAttribute('aria-labelledby'), document.getElementById('home').inert, document.getElementById('list').inert]; }),
+    ['true', 'unlock-kicker unlock-title', true, true], 'a modal dialog: what is behind it is out of reach');
+  assert.equal(await page.locator('#unlock-list .rw-swatch[data-kind="theme"] .chip-deepsea').count(), 1, 'with a swatch of the theme itself');
+  assert.equal(await page.evaluate(() => document.activeElement.id), 'unlock-use', 'the keyboard is on the card');
+  await page.keyboard.press('Tab'); assert.equal(await page.evaluate(() => document.activeElement.id), 'unlock-later');
+  await page.keyboard.press('Tab'); assert.equal(await page.evaluate(() => document.activeElement.id), 'unlock-use', 'and stays on it');
+  await layoutChecks(page);
+  await page.tap('#unlock-use'); await page.waitForTimeout(450);
+  assert.deepEqual([await page.getAttribute('html', 'data-theme'), (await uiPrefs(page)).theme, await page.isVisible('#moment')], ['deepsea', 'deepsea', false], 'applied at once');
+  // Undo: the sweep is taken back, 226 no longer reaches Deep Sea, and the look goes back to what it was
+  await page.tap('#toast-undo'); await page.waitForTimeout(500);
+  assert.deepEqual([await tallies(page), await page.getAttribute('html', 'data-theme'), (await uiPrefs(page)).theme], [[226, 3], 'jewel', 'jewel']);
+  // Later (here with Escape): nothing changes, and it waits under Rewards
+  await toUnlock();
+  await page.keyboard.press('Escape'); await page.waitForTimeout(450);
+  assert.deepEqual([await page.isVisible('#moment'), await page.getAttribute('html', 'data-theme')], [false, 'jewel']);
+  await page.tap('#back'); await page.waitForTimeout(500);
+  await page.tap('#open-rewards'); await page.waitForTimeout(500);
+  assert.equal(await page.getAttribute('#rw-path .rung[data-id="deepsea"]', 'data-state'), 'open');
+  await page.tap('#rw-path .rung[data-id="deepsea"] .rung-main'); await page.waitForTimeout(300);
+  assert.deepEqual([await page.getAttribute('html', 'data-theme'), await page.getAttribute('#rw-path .rung[data-id="deepsea"]', 'data-state'), (await uiPrefs(page)).theme], ['deepsea', 'use', 'deepsea']);
+  await page.evaluate(() => document.getElementById('rewards-dialog').close()); await page.waitForTimeout(300);
+  // with the sweep's Undo long gone, the look stays: what is in use is never taken away
+  await page.reload(); await page.waitForSelector('#lists .tile-row');
+  assert.equal(await page.getAttribute('html', 'data-theme'), 'deepsea');
+});
+
+// 4. A first big sweep crosses several rewards: they arrive together on one card, after the pill (tasks were left open).
+const unlockMany = watched(async page => {
+  await page.tap('#clear-done'); await page.waitForTimeout(900);
+  assert.deepEqual(await texts(page, 'tally-total', 'tally-next', 'tally-plus'), ['36 cleared', '3 rewards unlocked', '+36'], 'the pill says it as the card will');
+  await page.waitForTimeout(1100);
+  const said = await heard(page);
+  assert.deepEqual([said.moments, said.finales.at(-1)], [['tally', 'unlock'], 'fireworks'], 'the count-up, then one card; the new finale shows itself');
+  assert.deepEqual([await page.isVisible('#unlock-card'), await page.isVisible('#tally')], [true, false]);
+  assert.deepEqual(await texts(page, 'unlock-kicker', 'unlock-title', 'unlock-text', 'unlock-at', 'unlock-use'), ['', '3 rewards unlocked', 'Use them now, or choose later under Rewards.', "You've cleared 36 tasks.", 'Use them now']);
+  assert.equal(await page.isVisible('#unlock-kicker'), false, 'the title says it already');
+  assert.match(await page.evaluate(() => { const scrim = getComputedStyle(document.querySelector('#moment .moment-scrim')); return scrim.backdropFilter || scrim.webkitBackdropFilter; }), /saturate\(0\.2\)/,
+    'with no clean sweep before it, the room behind the card is drained too: a warm list dimmed does not go brown');
+  assert.deepEqual(await page.$$eval('#unlock-list li', rows => rows.map(r => r.textContent)), ['FireworksFinale · 5 cleared', 'GlassSounds · 15 cleared', 'Neon ArcadeTheme · 30 cleared']);
+  await layoutChecks(page);
+  // a tap outside the card is "Later": nothing is put to use
+  await page.touchscreen.tap(12, 80); await page.waitForTimeout(450);
+  assert.deepEqual([await page.isVisible('#moment'), await page.getAttribute('html', 'data-theme')], [false, 'jewel']);
+  await page.tap('#toast-undo'); await page.waitForTimeout(450);
+  assert.deepEqual(await tallies(page), [0, 0]);
+  // again, and use them: the newest theme, sound pack and finale all at once
+  await page.tap('#clear-done'); await page.waitForTimeout(2100);
+  await heard(page);
+  await page.tap('#unlock-use'); await page.waitForTimeout(450);
+  let ui = await uiPrefs(page);
+  assert.deepEqual([await page.getAttribute('html', 'data-theme'), ui.theme, ui.sounds, ui.finale], ['neon', 'neon', 'glass', 'fireworks']);
+  assert.deepEqual((await heard(page)).cues, ['demo'], 'the new sounds introduce themselves');
+  // Undo puts all three back with the sweep
+  await page.tap('#toast-undo'); await page.waitForTimeout(500);
+  ui = await uiPrefs(page);
+  assert.deepEqual([await tallies(page), await page.getAttribute('html', 'data-theme'), ui.theme, ui.sounds, ui.finale], [[0, 0], 'jewel', 'jewel', 'classic', 'confetti']);
+});
+
+// 5. From the Lists screen: the same count-up for a list with tasks left, and the same clean-sweep card for one with none,
+//    played over the Lists screen; the count beside the streak answers.
+const listsScreenSweep = watched(async page => {
+  await page.tap('#back'); await page.waitForTimeout(600);
+  await settled(page);
+  assert.equal(await page.textContent('#tally-chip'), '130 cleared');
+  assert.match(await page.getAttribute('#tally-chip', 'aria-label'), /^Rewards: 130 tasks cleared, 40 to Party poppers$/);
+  const chip = await boxOf(page, '#tally-chip');
+  assert.ok(chip.height >= 30 && await page.evaluate(() => { const r = document.getElementById('tally-chip').getBoundingClientRect(); return document.elementFromPoint(r.left + r.width / 2, r.top - 4) === document.getElementById('tally-chip'); }), 'its touch target is taller than it looks');
+  // the two-stop swipe on a list with tasks left open
+  const t = await center(page, '#lists .tile-row:nth-child(2) .tile-open');
+  let f = await hand(page);
+  await f.down(t); await f.to({ x: t.x - 125, y: t.y }, 8); await page.waitForTimeout(350);
+  assert.ok((await heard(page)).cues.includes('arm'), 'the sweep stop arms with the arming cue');
+  await page.evaluate(() => {
+    document.getElementById('lists').classList.add('glint');          // (as if the screen had just been come back to: its light pass still crossing)
+    document.addEventListener('quiet:moment', () => {
+      const chip = document.getElementById('tally-chip');
+      window.__atPill = [chip.textContent, document.getElementById('tally-total').textContent, chip.classList.contains('kept'), getComputedStyle(chip).animationName,
+        document.getAnimations().some(a => a.animationName === 'tile-in' && a.playState === 'running')];
+    }, { once: true });
+  });
+  await f.up(1300);
+  let said = await heard(page);
+  assert.deepEqual([said.moments, said.finales, await page.getAttribute('#app', 'data-view')], [['tally'], [], 'home']);
+  assert.deepEqual(await page.evaluate(() => window.__atPill), ['132 cleared', '130 cleared', true, 'none', false],
+    'one number counts up (the pill\'s; the chip is simply at the new total), the chip is drawn again without coming in again, and no tile comes in again');
+  assert.deepEqual(await texts(page, 'tally-total', 'tally-plus'), ['132 cleared', '+2']);
+  assert.equal(await page.textContent('#tally-chip'), '132 cleared', 'the count on the Lists screen moves with it');
+  assert.deepEqual(await tallies(page), [132, 0]);
+  await page.tap('#toast-undo'); await page.waitForTimeout(500);
+  assert.equal(await page.textContent('#tally-chip'), '130 cleared');
+  // a finished list, swept from here: the clean-sweep card over the Lists screen
+  const g = await center(page, '#lists .tile-row:nth-child(3) .tile-open');
+  f = await hand(page);
+  await f.down(g); await f.to({ x: g.x - 125, y: g.y }, 8); await page.waitForTimeout(350);
+  await page.evaluate(() => {
+    const watch = new MutationObserver(() => { if (document.getElementById('moment').hidden) return; watch.disconnect(); window.__firstSeen = [getComputedStyle(document.getElementById('sweep-card')).opacity, document.getElementById('sweep-plus').textContent]; });
+    watch.observe(document.getElementById('moment'), { attributes: true, attributeFilter: ['hidden'] });
+  });
+  await f.up(1200);
+  assert.deepEqual(await page.evaluate(() => window.__firstSeen), ['1', '+3'], 'over the Lists screen too, the card is solid and says "+3" from its first frame');
+  said = await heard(page);
+  assert.deepEqual([said.moments, said.finales, await page.getAttribute('#app', 'data-view')], [['cleansweep'], ['confetti'], 'home']);
+  assert.ok(said.cues.includes('cleansweep'));
+  assert.deepEqual(await texts(page, 'sweep-plus', 'sweep-total', 'sweep-count'), ['+3', '133', 'Your first clean sweep']);
+  assert.deepEqual(await page.evaluate(() => [getComputedStyle(document.getElementById('sweep-plus')).getPropertyValue('--h').trim(), document.documentElement.style.getPropertyValue('--h').trim()]), ['152', '80'],
+    'its "+3" wears the swept list\'s colour (green), not the open list\'s (marigold)');
+  await page.tap('#sweep-card'); await page.waitForTimeout(500);
+  assert.deepEqual([await page.isVisible('#moment'), await page.textContent('#lists .tile-row:nth-child(3) .tile-count'), await page.textContent('#tally-chip')], [false, 'All quiet', '133 cleared']);
+  assert.equal(await page.locator('#lists .tile-row:nth-child(3)[data-can-sweep]').count(), 0);
+  await page.tap('#toast-undo'); await page.waitForTimeout(500);
+  assert.deepEqual([await tallies(page), await page.textContent('#lists .tile-row:nth-child(3) .tile-count')], [[130, 0], 'All done']);
+  await layoutChecks(page);
+});
+
+// 6. The Rewards sheet: one number, what is next, the whole path with each rung's state, and no trophies anywhere.
+const rewardsSheet = watched(async page => {
+  await goHome(page);
+  assert.equal(await page.getAttribute('#open-rewards', 'aria-label'), 'Rewards');
+  await page.click('#open-rewards'); await page.waitForTimeout(500);
+  assert.equal(await page.textContent('#rewards-title'), 'Rewards');
+  assert.deepEqual(await texts(page, 'rw-total', 'rw-next', 'rw-left', 'rw-sweeps', 'rw-streak'), ['137', 'Next: Party poppers', '33 to go', '12 clean sweeps', '3-day streak']);
+  assert.equal(await page.textContent('.rw-rule'), 'Finish tasks, then sweep them away. Every task you sweep counts.');
+  assert.equal(await page.evaluate(() => /troph/i.test(document.body.innerHTML)), false, 'no trophies anywhere');
+  const rows = await page.$$eval('#rw-path .rung', list => list.map(r => `${r.querySelector('b').textContent} | ${r.querySelector('small').textContent} | ${r.dataset.state}`));
+  assert.deepEqual(rows, [
+    'Confetti | Finale · In use | use', 'Fireworks | Finale · 5 cleared · Tap to use | open', 'Glass | Sounds · 15 cleared · Tap to use | open', 'Neon Arcade | Theme · 30 cleared · Tap to use | open',
+    'Petal storm | Finale · 50 cleared · Tap to use | open', 'Wood | Sounds · 80 cleared · Tap to use | open', 'Aurora | Theme · 120 cleared · Tap to use | open', 'Party poppers | Locked. Finale · 170 cleared · 33 to go | next',
+    'Deep Sea | Locked. Theme · 230 cleared | locked', 'Arcade | Locked. Sounds · 300 cleared | locked', 'Shooting stars | Locked. Finale · 400 cleared | locked',
+    'Blossom | Locked. Theme · 520 cleared | locked', 'Hush | Locked. Sounds · 650 cleared | locked', 'Moonstone | Locked. Theme · 800 cleared | locked',
+    'Supernova | Locked. Finale · 1,000 cleared | locked', 'Black Gold | Locked. Theme · 1,500 cleared | locked']);
+  assert.equal(await page.evaluate(() => [...document.querySelectorAll('#rw-path .rung small')].some(s => /^·/.test(s.innerText.split('\n').at(-1).trim()) || /\n\s*·/.test(s.innerText))), false, 'no line of a rung starts with a dot');
+  assert.equal(await page.locator('#rw-path .rung:is([data-state="locked"], [data-state="next"]) small svg use[href="#i-lock"]').count(), 9, 'locked rungs wear a padlock as well as the word');
+  assert.equal(await page.evaluate(() => getComputedStyle(document.querySelector('#rw-path .rung[data-id="poppers"] .rung-bar')).getPropertyValue('--p').trim()), '34', 'the next one shows how far along it is');
+  assert.deepEqual(await page.$$eval('#rw-path .preview-btn', list => [list.length, list[0].getAttribute('aria-label'), list.at(-1).getAttribute('aria-label')]), [16, 'Preview Confetti', 'Preview Black Gold, still locked']);
+  const small = await page.$$eval('#rw-path .rung-main, #rw-path .preview-btn', list => list.map(n => n.getBoundingClientRect()).filter(r => r.width < 44 || r.height < 44).length);
+  assert.equal(small, 0, 'every row and every Preview is a full-size target');
+  await layoutChecks(page);
+  // an unlocked rung: a tap puts it to use, in place
+  await page.click('#rw-path .rung[data-id="fireworks"] .rung-main'); await page.waitForTimeout(250);
+  assert.deepEqual(await page.$$eval('#rw-path .rung[data-kind="finale"]', list => list.map(r => `${r.dataset.id}:${r.dataset.state}:${r.querySelector('.rung-main').getAttribute('aria-pressed')}`).slice(0, 3)), ['confetti:open:false', 'fireworks:use:true', 'petals:open:false']);
+  assert.equal((await uiPrefs(page)).finale, 'fireworks');
+  assert.equal(await page.textContent('#trying-text'), 'Fireworks is in use');
+  // a locked one: nothing is chosen, and it says what unlocks it
+  const before = await page.evaluate(() => localStorage.getItem('quiet-list-ui'));
+  await page.click('#rw-path .rung[data-id="deepsea"] .rung-main'); await page.waitForTimeout(250);
+  assert.equal(await page.textContent('#trying-text'), 'Deep Sea unlocks at 230 tasks cleared. 93 to go.');
+  assert.deepEqual([await page.evaluate(() => localStorage.getItem('quiet-list-ui')), await page.getAttribute('html', 'data-theme'), (await heard(page)).cues.at(-1)], [before, 'jewel', 'nope']);
+  await page.evaluate(() => document.getElementById('rewards-dialog').close()); await page.waitForTimeout(300);
+  // the chosen finale is the one a clean sweep plays, and it is kept
+  await page.reload(); await page.waitForSelector('#lists .tile-row'); await page.waitForTimeout(400);
+  await page.focus('#lists .tile-row:nth-child(3) .tile-open'); await page.keyboard.press('s'); await page.waitForTimeout(1200);
+  assert.deepEqual((await heard(page)).finales, ['fireworks']);
+  await page.keyboard.press('Escape'); await page.waitForTimeout(400);
+  assert.equal(await page.isVisible('#moment'), false);
+});
+
+// 7. Previews. A finale plays inside the sheet, a sound pack plays its phrase, a theme is put on for about six seconds and
+//    then taken off again. Nothing is chosen, earned or stored; and the sheet does not move by a pixel, with or without the
+//    browser's scroll anchoring (an iPhone has none). It used to jump to the top: the note was shown above the list, in
+//    the part that scrolls, and scrolled to.
+const rewardPreviews = (calm = false) => watched(async page => {
+  await page.evaluate(() => { window.__packs = []; document.addEventListener('quiet:cue', e => { if (e.detail.name === 'demo') window.__packs.push(e.detail.pack); }); });
+  await goHome(page);
+  await page.click('#open-rewards'); await page.waitForTimeout(500);
+  const kept = await page.evaluate(() => [localStorage.getItem('quiet-list-v1'), localStorage.getItem('quiet-list-ui')]);
+  // (where everything is: the sheet may gain room at its foot while a note is up, so the last reward can be scrolled clear
+  // of it, but nothing on show moves)
+  const place = () => page.evaluate(() => { const body = document.getElementById('rewards-body'), tops = [...document.querySelectorAll('#rw-path .rung')].map(r => Math.round(r.getBoundingClientRect().top * 10) / 10);
+    return { scrollTop: body.scrollTop, tops }; });
+  const preview = async id => {            // a real press on a button that is already on show (so nothing but the app could move the sheet)
+    const sel = `#rw-path .rung[data-id="${id}"] .preview-btn`;
+    assert.ok(await page.evaluate(sel => { const r = document.querySelector(sel).getBoundingClientRect(), b = document.getElementById('rewards-body').getBoundingClientRect(); return r.top >= b.top && r.bottom <= b.bottom; }, sel), `${id}: its Preview button is in view`);
+    await page.click(sel); await page.waitForTimeout(300);
+  };
+  for (const anchoring of ['auto', 'none']) {
+    await page.evaluate(a => { const body = document.getElementById('rewards-body'); body.style.overflowAnchor = a; body.scrollTop = body.scrollHeight; }, anchoring);
+    await page.waitForTimeout(200);
+    const was = await place();
+    assert.ok(was.scrollTop > 300, `the sheet is scrolled well down (${was.scrollTop})`);
+    // a locked finale
+    await heard(page);
+    await preview('supernova');
+    assert.deepEqual(await place(), was, `finale preview, anchoring ${anchoring}: the sheet has not moved`);
+    assert.deepEqual((await heard(page)).finales, [calm ? 'supernova:still' : 'supernova']);
+    assert.deepEqual([await page.isVisible('#rewards-canvas'), await page.isVisible('#finale'), await page.isVisible('#moment'), await page.isVisible('#banner')], [!calm, false, false, false], calm ? 'Reduce Motion: said, not played' : 'played inside the sheet, never on the main screen');
+    assert.match(await page.textContent('#trying-text'), calm ? /^Previewing Supernova\. Reduce Motion is on, so it is not played\.$/ : /^Previewing Supernova$/);
+    // a locked sound pack
+    await preview('hush');
+    assert.deepEqual(await place(), was, `sound preview, anchoring ${anchoring}`);
+    assert.deepEqual(await page.evaluate(() => window.__packs.splice(0)), ['hush'], 'the pack plays its own phrase');
+    assert.equal(await page.textContent('#trying-text'), 'Playing Hush');
+    // a locked theme: on for a while, with a way to stop
+    await preview('gilt');
+    assert.deepEqual(await place(), was, `theme preview, anchoring ${anchoring}`);
+    assert.deepEqual([await page.getAttribute('html', 'data-theme'), await page.textContent('#trying-text'), await page.isVisible('#trying-stop')], ['gilt', 'Previewing Black Gold', true]);
+    assert.equal((await uiPrefs(page)).theme, undefined, 'the theme is on show, not chosen');
+    const note = await boxOf(page, '#trying'), body = await boxOf(page, '#rewards-dialog');
+    assert.ok(note.top > body.top && note.bottom < body.bottom && note.left >= body.left + 8 && note.right <= body.right - 8, 'its note is on the sheet, fully on show');
+    assert.equal(await page.evaluate(() => document.getElementById('rewards-body').contains(document.getElementById('trying'))), false, 'and outside the part that scrolls');
+    if (anchoring === 'auto') {
+      await page.waitForTimeout(6100);         // left alone, it goes back by itself
+      assert.deepEqual([await page.getAttribute('html', 'data-theme'), await page.textContent('#trying-text')], ['jewel', 'Back to Jewel']);
+    } else {
+      await page.click('#trying-stop'); await page.waitForTimeout(200);      // or at once, when asked
+      assert.equal(await page.getAttribute('html', 'data-theme'), 'jewel');
+    }
+    assert.deepEqual(await place(), was, `after the theme went back, anchoring ${anchoring}`);
+  }
+  // part of the way down, too; and one preview straight after another
+  await page.evaluate(() => { document.getElementById('rewards-body').scrollTop = 260; }); await page.waitForTimeout(200);
+  const mid = await place();
+  await preview('aurora'); await preview('petals'); await preview('wood');
+  assert.deepEqual(await place(), mid);
+  assert.equal(await page.getAttribute('html', 'data-theme'), 'jewel', 'starting another preview ends the theme preview');
+  // closing the sheet ends a theme preview at once
+  await preview('aurora');
+  assert.equal(await page.getAttribute('html', 'data-theme'), 'aurora');
+  await page.evaluate(() => document.getElementById('rewards-dialog').close()); await page.waitForTimeout(350);
+  assert.equal(await page.getAttribute('html', 'data-theme'), 'jewel');
+  // nothing was earned, chosen or stored by any of it
+  assert.deepEqual(await page.evaluate(() => [localStorage.getItem('quiet-list-v1'), localStorage.getItem('quiet-list-ui')]), kept);
+  assert.deepEqual((await heard(page)).moments, []);
+  await page.click('#open-rewards'); await page.waitForTimeout(450);
+  assert.equal(await page.getAttribute('#rw-path .rung[data-id="confetti"]', 'data-state'), 'use');
+  assert.equal(await page.locator('#rw-path .rung[data-state="use"]').count(), 1, 'only what was there from the start is in use (the free themes and sounds are chosen in Settings)');
+  await layoutChecks(page);
+  // while another theme is on preview, a tap on the one in use ends the preview: the note is true, and there is nothing left to stop
+  await page.click('#rw-path .rung[data-id="aurora"] .rung-main'); await page.waitForTimeout(250);
+  await preview('neon');
+  assert.equal(await page.getAttribute('html', 'data-theme'), 'neon');
+  await page.click('#rw-path .rung[data-id="aurora"] .rung-main'); await page.waitForTimeout(250);
+  assert.deepEqual([await page.getAttribute('html', 'data-theme'), await page.textContent('#trying-text'), await page.isVisible('#trying-stop'), (await uiPrefs(page)).theme], ['aurora', 'Aurora is in use', false, 'aurora']);
+});
+
+// 8. Settings: a theme or sound pack not yet earned wears a padlock and its total; choosing one explains and changes nothing.
+const lockedPickers = watched(async page => {
+  await goHome(page);
+  await page.click('#open-settings'); await page.waitForTimeout(450);
+  assert.deepEqual(await page.$$eval('#theme-choice label[data-locked]', list => list.map(l => `${l.querySelector('input').value} ${l.querySelector('.lock-at').textContent}`)),
+    ['deepsea 230 tasks cleared unlocks it', 'blossom 520 tasks cleared unlocks it', 'moonstone 800 tasks cleared unlocks it', 'gilt 1,500 tasks cleared unlocks it']);
+  assert.deepEqual(await page.$$eval('#sounds-choice label[data-locked]', list => list.map(l => `${l.querySelector('input').value} ${l.querySelector('.lock-at').textContent}`)),
+    ['arcade 300 tasks cleared unlocks it', 'hush 650 tasks cleared unlocks it']);
+  assert.equal(await page.locator('#theme-choice label[data-locked] .lock-at svg, #sounds-choice label[data-locked] .lock-at svg').count(), 6, 'a padlock on each');
+  assert.equal(await page.locator('#theme-choice input:disabled, #sounds-choice input:disabled').count(), 0, 'none is dead: each can be asked about');
+  await heard(page);
+  // a locked theme
+  await page.click('#theme-deepsea', { force: true }); await page.waitForTimeout(150);
+  assert.deepEqual([await page.getAttribute('html', 'data-theme'), await page.isChecked('#theme-jewel'), await page.isChecked('#theme-deepsea'), (await uiPrefs(page)).theme], ['jewel', true, false, undefined], 'the choice stays where it was');
+  assert.equal(await page.textContent('#settings-status'), 'Deep Sea unlocks at 230 tasks cleared. 93 to go. See the whole path');
+  assert.deepEqual((await heard(page)).cues, ['nope']);
+  await page.click('#settings-status .link-btn'); await page.waitForTimeout(450);
+  assert.equal(await isOpen(page, 'rewards-dialog'), true, 'the whole path is a tap away');
+  await page.evaluate(() => document.getElementById('rewards-dialog').close()); await page.waitForTimeout(300);
+  await heard(page);
+  // a locked sound pack
+  await page.click('#sounds-hush', { force: true }); await page.waitForTimeout(150);
+  assert.deepEqual([await page.isChecked('#sounds-classic'), (await uiPrefs(page)).sounds], [true, undefined]);
+  assert.equal(await page.textContent('#settings-status'), 'Hush unlocks at 650 tasks cleared. 513 to go. See the whole path');
+  // what is earned (or free) is chosen as before
+  await page.check('#theme-aurora', { force: true }); await page.waitForTimeout(150);
+  assert.deepEqual([await page.getAttribute('html', 'data-theme'), (await uiPrefs(page)).theme], ['aurora', 'aurora']);
+  await page.click('#sounds-wood', { force: true }); await page.waitForTimeout(150);
+  assert.equal((await uiPrefs(page)).sounds, 'wood');
+  await page.check('#theme-light', { force: true }); await page.waitForTimeout(150);
+  assert.equal(await page.getAttribute('html', 'data-theme'), 'light');
+  await layoutChecks(page);
+  assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+});
+
+// 9. Before this version themes and sound packs were free to choose, and finales were earned by clearing whole lists. What a
+//    device was using when it first runs this version stays unlocked there for good; nothing else is given away.
+const grandfathered = async page => {
+  // as a device arrives from the version before: Black Gold, Hush and Supernova in use, and 50 lists cleared the old way (250 tasks cleared now)
+  await page.evaluate(() => localStorage.setItem('quiet-list-ui', JSON.stringify({ theme: 'gilt', sounds: 'hush', finale: 'supernova' })));
+  await page.reload(); await page.waitForSelector('#open .row'); await page.waitForTimeout(400);
+  assert.deepEqual(await page.evaluate(() => [document.documentElement.dataset.theme, JSON.parse(localStorage.getItem('quiet-list-ui')).kept]), ['gilt', { theme: 'gilt', sounds: 'hush', finale: 'supernova' }]);
+  await goHome(page);
+  assert.equal(await page.textContent('#tally-chip'), '250 cleared');
+  await page.click('#open-rewards'); await page.waitForTimeout(450);
+  const states = () => page.$$eval('#rw-path .rung', list => Object.fromEntries(list.map(r => [r.dataset.id, r.dataset.state])));
+  let now = await states();
+  assert.deepEqual([now.gilt, now.hush, now.supernova], ['use', 'use', 'use'], 'what was in use is still in use, far above the count');
+  assert.deepEqual([now.deepsea, now.arcade, now.stars, now.blossom, now.moonstone], ['open', 'next', 'locked', 'locked', 'locked'], 'everything else follows the count: 250 reaches Deep Sea, and no further');
+  // changing away and back is allowed, here, for good
+  await page.click('#rw-path .rung[data-id="confetti"] .rung-main'); await page.waitForTimeout(200);
+  await page.click('#rw-path .rung[data-id="supernova"] .rung-main'); await page.waitForTimeout(200);
+  assert.equal((await states()).supernova, 'use');
+  await page.evaluate(() => document.getElementById('rewards-dialog').close()); await page.waitForTimeout(300);
+  await page.click('#open-settings'); await page.waitForTimeout(450);
+  assert.deepEqual(await page.$$eval('#theme-choice label[data-locked] input, #sounds-choice label[data-locked] input', list => list.map(i => i.value)), ['arcade', 'blossom', 'moonstone'], 'kept ones wear no lock');
+  await page.check('#theme-jewel', { force: true }); await page.waitForTimeout(150);
+  await page.check('#theme-gilt', { force: true }); await page.waitForTimeout(150);
+  assert.equal(await page.getAttribute('html', 'data-theme'), 'gilt');
+  await page.click('#sounds-classic', { force: true }); await page.click('#sounds-hush', { force: true }); await page.waitForTimeout(150);
+  assert.equal((await uiPrefs(page)).sounds, 'hush');
+  await page.evaluate(() => document.getElementById('settings-dialog').close());
+  // a finale that had been chosen but never earned the old way was not in use, and is not kept; Balloons is gone, and falls back to Confetti
+  for (const [finale, cleared, kept] of [['supernova', 3, 'confetti'], ['balloons', 50, 'confetti'], ['fireworks', 3, 'fireworks']]) {
+    await page.evaluate(([finale, cleared]) => {
+      localStorage.setItem('quiet-list-ui', JSON.stringify({ finale }));
+      const doc = JSON.parse(localStorage.getItem('quiet-list-v1')); doc.stats = { cleared }; localStorage.setItem('quiet-list-v1', JSON.stringify(doc));
+    }, [finale, cleared]);
+    await page.reload(); await page.waitForSelector('#app[data-view]'); await page.waitForTimeout(400);
+    assert.equal((await uiPrefs(page)).kept.finale, kept, `${finale} at ${cleared} lists cleared`);
+    await page.evaluate(() => document.getElementById('open-rewards').click()); await page.waitForTimeout(400);
+    now = await states();
+    assert.equal(Object.keys(now).find(id => ['confetti', 'fireworks', 'petals', 'poppers', 'stars', 'supernova'].includes(id) && now[id] === 'use'), kept, 'and that is the finale in use');
+    await page.evaluate(() => document.getElementById('rewards-dialog').close());
+  }
+};
+
+// 10. Past the last rung the count goes on: the ring fills toward the next 500, and each 500 collects one gold star, with a
+//     line of news in the pill and no card.
+const starHorizon = watched(async page => {
+  await page.tap('#clear-done'); await page.waitForTimeout(1300);
+  assert.deepEqual(await texts(page, 'tally-total', 'tally-next'), ['2,002 cleared', 'Another 500. A star for that.']);
+  assert.equal(await page.getAttribute('#tally', 'aria-label'), '2,002 tasks cleared. Another 500. A star for that. Open Rewards.', 'one full stop, not two');
+  assert.equal(await page.locator('#tally[data-star] #tally-next svg use[href="#i-star"]').count(), 1, 'the star is shown, not only named');
+  await page.waitForTimeout(1400);
+  const said = await heard(page);
+  assert.deepEqual([said.moments, await page.isVisible('#moment')], [['tally'], false], 'no card: a star is a line of news');
+  await page.tap('#back'); await page.waitForTimeout(500);
+  assert.deepEqual([await page.textContent('#tally-chip'), await page.textContent('#tally-chip .tally-stars'), await page.getAttribute('#tally-chip', 'aria-label')], ['2,002 cleared1', '1', 'Rewards: 2,002 tasks cleared, 498 to the next star, 1 gold star']);
+  await page.tap('#tally-chip'); await page.waitForTimeout(450);
+  assert.deepEqual(await texts(page, 'rw-total', 'rw-next', 'rw-left', 'rw-stars'), ['2,002', 'Next: a gold star', '498 to go', '1 gold star']);
+  const hero = await ringShare(page, '#rw-total', '.rw-ring');
+  assert.ok(hero <= 0.66, `four figures stay inside the ring (${hero.toFixed(2)} of its width)`);
+  assert.equal(await page.locator('#rw-path .rung:is([data-state="locked"], [data-state="next"])').count(), 0, 'every reward on the path is unlocked');
+  await page.evaluate(() => document.getElementById('rewards-dialog').close()); await page.waitForTimeout(300);
+  // a clean sweep that collects a star says so on its card
+  await page.tap('#toast-undo'); await page.waitForTimeout(400);
+  await page.tap('#lists .tile-row:nth-child(1) .tile-open'); await page.waitForTimeout(500);
+  for (let i = 0; i < 2; i++) { await page.tap('#open .row:nth-child(1) .check'); await page.waitForTimeout(700); }
+  await page.tap('#clear-done'); await page.waitForTimeout(1000);
+  assert.deepEqual(await texts(page, 'sweep-plus', 'sweep-total', 'sweep-next'), ['+8', '2,004', 'Another 500. A star for that.']);
+  const onCard = await ringShare(page, '#sweep-total', '#sweep-card .moment-ring');
+  assert.ok(onCard <= 0.66, `and inside the card's ring (${onCard.toFixed(2)})`);
+  assert.equal(await page.locator('#sweep-card[data-star] #sweep-next svg').count(), 1);
+  await page.waitForTimeout(5000);
+  assert.deepEqual([await page.isVisible('#moment'), (await heard(page)).moments.includes('unlock')], [false, false]);
+});
+
+// 11. Everything the reward system draws keeps its contrast in all ten themes, as solid and as frosted glass at 100%, with a
+//     warm list open: the pill, both cards, the Rewards sheet (hero, path, its note) and the locks in Settings.
+const rewardContrast = async page => {
+  const worst = [];
+  const note = (where, list, least = 1) => { assert.ok(list.length >= least, `${where}: ${list.length} measured, at least ${least} expected`); for (const t of list) worst.push({ where: `${where} ${t.name}`, ratio: t.worst }); };
+  for (const theme of THEMES) {
+    for (const surface of ['solid', 'glass']) {
+      const tag = `${theme}/${surface}`;
+      await page.evaluate(([theme, surface]) => localStorage.setItem('quiet-list-ui', JSON.stringify({ theme, surface, glass: 100, kept: { theme, finale: 'confetti', sounds: 'classic' } })), [theme, surface]);
+      // (Deep Sea already in use has no card to show for reaching it: in that theme the sweep reaches Arcade instead)
+      await page.evaluate(swept => { const doc = JSON.parse(localStorage.getItem('quiet-list-v1')); doc.tally = { ...doc.tally, swept }; localStorage.setItem('quiet-list-v1', JSON.stringify(doc)); }, theme === 'deepsea' ? 296 : 226);
+      await page.reload(); await page.waitForSelector('#open .row'); await page.waitForTimeout(350);
+      assert.equal(await page.getAttribute('html', 'data-theme'), theme);
+      // the pill of a sweep with tasks left; it reaches a reward, so the unlock card follows
+      await page.tap('#clear-done'); await page.waitForTimeout(500);
+      note(tag + ' pill', await renderedContrast(page, '#tally-total, #tally-next, #tally-plus'), 3);
+      await page.waitForTimeout(1100);
+      note(tag + ' unlock card', await renderedContrast(page, '#unlock-kicker, #unlock-title, #unlock-text, #unlock-at, #unlock-later, #unlock-use'), 6);
+      await page.tap('#unlock-later'); await page.waitForTimeout(250);
+      await page.tap('#toast-undo'); await page.waitForTimeout(300);
+      // the clean-sweep card (another list's, swept from the keyboard twin; the list on show stays as it is)
+      await page.evaluate(() => document.querySelector('#lists .tile-row:nth-child(3) .tile-open').dispatchEvent(new KeyboardEvent('keydown', { key: 's', bubbles: true })));
+      await page.waitForTimeout(450);
+      note(tag + ' clean-sweep card', await renderedContrast(page, '#sweep-card .moment-title, #sweep-plus, #sweep-card .moment-plus span, #sweep-total, #sweep-card .moment-total small, #sweep-next, #sweep-count'), 7);
+      await page.tap('#toast-undo'); await page.waitForTimeout(300);
+      // the Rewards sheet: the hero, the path's rows in every state, and what it says about a locked one
+      await page.evaluate(() => document.getElementById('open-rewards').click()); await page.waitForTimeout(450);
+      note(tag + ' rewards', await renderedContrast(page, '#rw-total, .rw-ring small, #rw-next, #rw-left, #rw-sweeps, #rw-streak, .rw-rule, .rung-main b, .rung-main small, .rung .preview-btn'), 15);
+      await page.evaluate(() => { document.getElementById('rewards-body').scrollTop = 420; }); await page.waitForTimeout(150);
+      note(tag + ' rewards, further down', await renderedContrast(page, '.rung-main b, .rung-main small, .rung .preview-btn'), 9);
+      await page.evaluate(() => document.querySelector('#rw-path .rung[data-id="moonstone"] .rung-main').click()); await page.waitForTimeout(350);
+      note(tag + ' rewards note', await renderedContrast(page, '#trying-text'), 1);
+      await page.evaluate(() => document.getElementById('rewards-dialog').close()); await page.waitForTimeout(250);
+      // Settings: the locks, and the names of what they lock
+      await page.evaluate(() => document.getElementById('open-settings').click()); await page.waitForTimeout(400);
+      await page.evaluate(() => {
+        document.querySelector('#sounds-choice').scrollIntoView({ block: 'start' });
+        for (const radio of document.querySelectorAll('#sounds-choice input, #theme-choice input')) radio.style.pointerEvents = 'none';      // (each is an unseen layer over its card; the probe must see the card)
+      });
+      await page.waitForTimeout(150);
+      note(tag + ' locks', await renderedContrast(page, '.lock-at, label[data-locked] .pack-card, label[data-locked] .theme-card > span:last-of-type'), 4);
+      await page.evaluate(() => document.getElementById('settings-dialog').close()); await page.waitForTimeout(250);
+    }
+  }
+  worst.sort((a, b) => a.ratio - b.ratio);
+  console.log(`   reward surfaces, lowest contrast: ${worst[0].where} ${worst[0].ratio.toFixed(2)} (${worst.length} measured)`);
+  assert.deepEqual(worst.filter(w => w.ratio < 4.5).map(w => `${w.where} ${w.ratio.toFixed(2)}`), [], 'text and marks are at least 4.5:1 against the pixels really behind them');
+};
+// The all-done state and the list's rest keep theirs too (the words on the room, and the Sweep button in the list's colour).
+const restingContrast = async page => {
+  const worst = [];
+  await page.tap('#open .row:nth-child(1) .check'); await page.waitForTimeout(300);
+  for (const theme of THEMES) {
+    for (const surface of ['solid', 'glass']) {
+      await page.evaluate(([theme, surface]) => localStorage.setItem('quiet-list-ui', JSON.stringify({ theme, surface, glass: 100, kept: { theme, finale: 'confetti', sounds: 'classic' } })), [theme, surface]);
+      await page.reload(); await page.waitForSelector('#empty:not([hidden])'); await page.waitForTimeout(350);
+      const done = await renderedContrast(page, '#empty-title, #empty-text, #clear-done, #done-toggle, #count');
+      assert.equal(done.length, 5, `${theme}/${surface}: the all-done state was measured`);
+      await page.tap('#clear-done'); await page.waitForTimeout(550);
+      await page.tap('#sweep-card'); await page.waitForTimeout(500);
+      const quiet = await renderedContrast(page, '#empty-title, #empty-text, #count');
+      assert.equal(quiet.length, 3, `${theme}/${surface}: the list's rest was measured`);
+      await page.tap('#toast-undo'); await page.waitForTimeout(300);
+      for (const t of [...done, ...quiet]) worst.push({ where: `${theme}/${surface} ${t.name}`, ratio: t.worst });
+    }
+  }
+  worst.sort((a, b) => a.ratio - b.ratio);
+  console.log(`   a list at rest, lowest contrast: ${worst[0].where} ${worst[0].ratio.toFixed(2)} (${worst.length} measured)`);
+  assert.deepEqual(worst.filter(w => w.ratio < 4.5).map(w => `${w.where} ${w.ratio.toFixed(2)}`), []);
+};
+
+// 12. Reduce Motion: nothing travels. The pill and the cards are simply there, with their numbers in place, the finale is
+//     not drawn, and the list's rest is the still line without the settling.
+const rewardsCalm = watched(async page => {
+  const moving = () => page.evaluate(() => document.getAnimations().filter(a => a.playState === 'running' && (a.transitionProperty ? /transform|translate|scale|rotate|clip|dash/.test(a.transitionProperty) : a.animationName !== 'fade-in')).length);
+  await page.evaluate(() => document.addEventListener('quiet:moment', () => { window.__firstTotal = document.getElementById('tally-total').textContent; }, { once: true }));
+  await page.tap('#clear-done'); await page.waitForTimeout(120);
+  assert.deepEqual([await page.evaluate(() => window.__firstTotal), ...(await texts(page, 'tally-total', 'tally-plus'))], ['130 cleared', '134 cleared', '+4'], 'the pill is there with the new total at once: nothing counts up');
+  assert.deepEqual([await moving(), await page.locator('.plus-fly, .swept-away').count()], [0, 0], 'nothing travels');
+  assert.equal(await page.isVisible('#tally'), true);
+  await page.tap('#toast-undo'); await page.waitForTimeout(250);
+  // finishing the list: the invitation, without the pop
+  for (let i = 0; i < 3; i++) { await page.tap('#open .row:nth-child(1) .check'); await page.waitForTimeout(150); }
+  assert.deepEqual([await page.textContent('#empty-title'), await page.evaluate(() => document.getElementById('clear-done').hasAttribute('data-ready')), await moving(), await page.locator('.spark').count()], ['All done', true, 0, 0]);
+  // the clean sweep: a still card
+  await heard(page);
+  await page.tap('#clear-done'); await page.waitForTimeout(200);
+  const said = await heard(page);
+  assert.deepEqual([said.moments, said.finales], [['cleansweep'], ['confetti:still']], 'the finale is named, not drawn');
+  assert.deepEqual([await page.isVisible('#sweep-card'), await page.isVisible('#finale'), await moving()], [true, false, 0]);
+  assert.deepEqual(await texts(page, 'sweep-plus', 'sweep-total', 'sweep-next'), ['+7', '137', '33 to Party poppers']);
+  assert.ok(said.cues.includes('cleansweep'), 'it still has its sound');
+  await page.waitForTimeout(400);
+  await page.tap('#sweep-card'); await page.waitForTimeout(250);
+  assert.deepEqual([await page.isVisible('#moment'), await page.textContent('#empty-title'), await page.evaluate(() => document.getElementById('empty').classList.contains('settle')), await moving()], [false, 'All quiet', false, 0]);
+});
+
+// 13. Sweeping one list after another is a normal way to tidy up. A reward the first sweep reached still gets its card when
+//     the next sweep comes before that card was due, or when a tap on the pill (opening Rewards) cut it short; and only
+//     once, and not for a reward already put to use meanwhile.
+const sweepsInARow = watched(async page => {
+  const start = await page.evaluate(() => localStorage.getItem('quiet-list-v1'));
+  const again = async () => { await page.evaluate(doc => localStorage.setItem('quiet-list-v1', doc), start); await page.reload(); await page.waitForSelector('#app[data-view]'); await page.waitForTimeout(450); await goHome(page); await settled(page); await heard(page); };
+  const sweepTile = async n => { await page.focus(`#lists .tile-row:nth-child(${n}) .tile-open`); await page.keyboard.press('s'); };
+  await again();
+  assert.equal(await page.textContent('#tally-chip'), '226 cleared');
+  await sweepTile(1); await page.waitForTimeout(500);          // 226 to 231: past Deep Sea at 230, with a task left open
+  await sweepTile(2); await page.waitForTimeout(2200);         // 231 to 233, before the first one's card was due
+  let said = await heard(page);
+  assert.deepEqual(said.moments, ['tally', 'tally', 'unlock'], 'both count up, and the card still comes');
+  assert.deepEqual([await page.isVisible('#unlock-card'), await page.textContent('#unlock-title'), await tallies(page)], [true, 'Deep Sea', [233, 0]]);
+  await page.tap('#unlock-later'); await page.waitForTimeout(400);
+  // shown once: the next sweep has nothing more to say about it
+  await page.tap('#toast-undo'); await page.waitForTimeout(400);
+  await sweepTile(2); await page.waitForTimeout(2200);
+  said = await heard(page);
+  assert.deepEqual([said.moments, await page.isVisible('#moment')], [['tally'], false]);
+  // the pill tapped at once opens Rewards, where Deep Sea reads as ready to use; its card follows the next sweep
+  await again();
+  await sweepTile(1); await page.waitForTimeout(450);
+  await page.tap('#tally'); await page.waitForTimeout(450);
+  assert.deepEqual([await isOpen(page, 'rewards-dialog'), await page.getAttribute('#rw-path .rung[data-id="deepsea"]', 'data-state')], [true, 'open']);
+  await page.waitForTimeout(1200);
+  assert.equal(await page.isVisible('#moment'), false, 'nothing pops up over the sheet');
+  await page.evaluate(() => document.getElementById('rewards-dialog').close()); await page.waitForTimeout(300);
+  await sweepTile(2); await page.waitForTimeout(2200);
+  said = await heard(page);
+  assert.deepEqual([said.moments, await page.textContent('#unlock-title')], [['tally', 'tally', 'unlock'], 'Deep Sea']);
+  await page.tap('#unlock-later'); await page.waitForTimeout(400);
+  // put to use from Rewards in the meantime: there is no card to show for it
+  await again();
+  await sweepTile(1); await page.waitForTimeout(450);
+  await page.tap('#tally'); await page.waitForTimeout(450);
+  await page.tap('#rw-path .rung[data-id="deepsea"] .rung-main'); await page.waitForTimeout(300);
+  await page.evaluate(() => document.getElementById('rewards-dialog').close()); await page.waitForTimeout(300);
+  await sweepTile(2); await page.waitForTimeout(2200);
+  said = await heard(page);
+  assert.deepEqual([said.moments, await page.getAttribute('html', 'data-theme')], [['tally', 'tally'], 'deepsea']);
+  // a stored preference that is not an object (a damaged value) does not stop the app from starting
+  for (const damaged of ['"x"', '5', 'true']) {
+    await page.evaluate(v => localStorage.setItem('quiet-list-ui', v), damaged);
+    await page.reload(); await page.waitForSelector('#app[data-view]'); await page.waitForTimeout(400);
+    assert.ok(await page.locator('#lists .tile-row, #open .row').count() > 0, `starts with quiet-list-ui = ${damaged}`);
+  }
+});
+
+// 14. A 320px phone at the largest text size: the pill stays clear of a two-line toast; three rewards on one card keep
+//     their buttons in sight, with the focus on one; a total stays inside its ring; the path wraps only between phrases;
+//     the preview note leaves the last reward in reach; and the lock tags in Settings sit clear of the names.
+const smallLargeText = watched(async page => {
+  await page.evaluate(() => localStorage.setItem('quiet-list-ui', JSON.stringify({ size: 'xl' })));
+  await page.reload(); await page.waitForSelector('#app[data-view]'); await page.waitForTimeout(450);
+  assert.equal(await page.getAttribute('html', 'data-size'), 'xl');
+  await page.tap('#clear-done'); await page.waitForTimeout(1000);
+  const pill = await boxOf(page, '#tally'), toast = await boxOf(page, '#toast');
+  assert.ok(toast.height > 60 && pill.bottom <= toast.top, `the pill sits above a two-line toast (${Math.round(pill.bottom)} / ${Math.round(toast.top)})`);
+  await page.waitForTimeout(1400);
+  assert.equal(await page.textContent('#unlock-title'), '3 rewards unlocked');
+  assert.deepEqual(await page.evaluate(() => {
+    const card = document.getElementById('unlock-card').getBoundingClientRect(), inside = r => r.top >= card.top - 1 && r.bottom <= card.bottom + 1;
+    return [document.activeElement.id, inside(document.activeElement.getBoundingClientRect()), inside(document.getElementById('unlock-later').getBoundingClientRect()), card.bottom <= innerHeight];
+  }), ['unlock-use', true, true, true], 'both buttons in sight on the card, the focused one too');
+  await page.tap('#unlock-later'); await page.waitForTimeout(500);
+  // the Rewards sheet, further up the path
+  await page.evaluate(() => { const doc = JSON.parse(localStorage.getItem('quiet-list-v1')); doc.tally = { ...doc.tally, swept: 137 }; localStorage.setItem('quiet-list-v1', JSON.stringify(doc)); });
+  await page.reload(); await page.waitForSelector('#app[data-view]'); await page.waitForTimeout(450);
+  await page.tap('#open-rewards').catch(async () => { await page.tap('#back'); await page.waitForTimeout(500); await page.tap('#tally-chip'); });
+  await page.waitForTimeout(600);
+  assert.equal(await page.textContent('#rw-total'), '137');
+  const hero = await ringShare(page, '#rw-total', '.rw-ring');
+  assert.ok(hero <= 0.66, `the total stays inside its ring (${hero.toFixed(2)} of its width)`);
+  assert.deepEqual(await page.evaluate(() => {
+    const phrases = [...document.querySelectorAll('#rw-path .rung small .phrase')];
+    return [phrases.length > 30, phrases.filter(p => p.getClientRects().length !== 1).map(p => p.textContent), phrases.filter(p => /^·/.test(p.textContent)).length];
+  }), [true, [], 0], 'each phrase keeps to one line, and no line starts with a dot');
+  assert.deepEqual(await page.$$eval('#rw-path .preview-btn', list => [...new Set(list.map(b => { const r = b.getBoundingClientRect(); return r.width >= 44 && r.height >= 44 && !b.querySelector('span')?.getClientRects().length; }))]), [true],
+    'on a narrow path, Preview is its icon, still a full-size target (and still named)');
+  // previewing the last reward: it can still be scrolled clear of the note
+  await page.evaluate(() => { const body = document.getElementById('rewards-body'); body.scrollTop = body.scrollHeight; }); await page.waitForTimeout(300);
+  await page.tap('#rw-path .rung:last-child .preview-btn'); await page.waitForTimeout(500);
+  await page.evaluate(() => { const body = document.getElementById('rewards-body'); body.scrollTop = body.scrollHeight; }); await page.waitForTimeout(300);
+  const last = await boxOf(page, '#rw-path .rung:last-child'), note = await boxOf(page, '#trying');
+  assert.ok(await page.isVisible('#trying') && last.bottom <= note.top, `the last reward clears the note (${Math.round(last.bottom)} / ${Math.round(note.top)})`);
+  await page.evaluate(() => document.getElementById('rewards-dialog').close()); await page.waitForTimeout(300);
+  // Settings: each lock tag clear of its name
+  await page.tap('#open-settings'); await page.waitForTimeout(400);
+  const clash = await page.$$eval('#theme-choice label[data-locked], #sounds-choice label[data-locked]', labels => labels.flatMap(label => {
+    const tag = label.querySelector('.lock-at').getBoundingClientRect(), card = label.querySelector('.theme-card, .pack-card');
+    const names = [...card.childNodes].filter(n => n.nodeType === 3 && n.textContent.trim()).concat([...card.querySelectorAll(':scope > span:not(.lock-at)')]);
+    return names.filter(n => { const range = document.createRange(); range.selectNodeContents(n); return [...range.getClientRects()].some(r => r.left < tag.right && r.right > tag.left && r.top < tag.bottom && r.bottom > tag.top); })
+      .map(() => label.querySelector('input').value);
+  }));
+  assert.deepEqual(clash, [], 'no lock tag over a name');
+  await layoutChecks(page);
+});
+
+// 16. The same sweep came to less elsewhere (an account's copy counted it once for two phones; here, another tab saves the
+//     copy from before it): what "Use it now" put to use from it goes back, since the total no longer reaches it.
+const countedForLess = watched(async page => {
+  const before = await page.evaluate(() => localStorage.getItem('quiet-list-v1'));
+  await page.tap('#open .row:nth-child(1) .check'); await page.waitForTimeout(900);
+  await page.tap('#clear-done'); await page.waitForTimeout(900);
+  await page.tap('#sweep-card'); await page.waitForTimeout(600);
+  await page.tap('#unlock-use'); await page.waitForTimeout(500);
+  assert.deepEqual([await page.getAttribute('html', 'data-theme'), await tallies(page)], ['deepsea', [232, 4]]);
+  const other = await page.context().newPage();
+  await other.goto(page.url()); await other.waitForSelector('#app[data-view]');
+  await other.evaluate(doc => localStorage.setItem('quiet-list-v1', doc), before);
+  await other.close(); await page.waitForTimeout(400);
+  assert.deepEqual([await page.getAttribute('html', 'data-theme'), (await uiPrefs(page)).theme, await page.textContent('#count')], ['jewel', 'jewel', '1 open · 5 done'],
+    'the look goes back with the count, and the list is as the other tab left it');
+});
+
+// 15. While a card is up it holds the room: what is behind it is out of reach (Tab stays on the card and the toast), Back
+//     closes it (the clean-sweep card moves on to the unlock card, the unlock card is Later) instead of leaving the screen
+//     under it, focus comes back, and on a wide screen nothing of the list peeks out beside it.
+const cardHoldsTheRoom = watched(async page => {
+  await page.click('#open .row:nth-child(1) .check'); await page.waitForTimeout(900);
+  const where = await page.evaluate(() => [document.getElementById('app').dataset.view, location.hash]);
+  const reach = () => page.evaluate(() => [document.getElementById('home').inert, document.getElementById('list').inert]);
+  const panes = await reach();
+  await page.click('#clear-done'); await page.waitForTimeout(900);
+  assert.deepEqual([await page.isVisible('#sweep-card'), await reach()], [true, [true, true]]);
+  if (page.viewportSize().width >= 900) {
+    await page.waitForTimeout(300);
+    assert.equal(await page.evaluate(() => getComputedStyle(document.querySelector('.empty.unsettled .quiet-art')).opacity), '0', 'the list\'s waves do not peek out beside the card');
+  }
+  for (let i = 0; i < 4; i++) {
+    await page.keyboard.press('Tab');
+    const at = await page.evaluate(() => { const a = document.activeElement; return a === document.body || !!a.closest('#moment, #toast'); });
+    assert.ok(at, 'Tab stays on what is above the dimming: ' + await page.evaluate(() => document.activeElement.id || document.activeElement.className));
+  }
+  // Back on the clean-sweep card: on to the unlock card; Back again: Later
+  await page.evaluate(() => history.back()); await page.waitForTimeout(700);
+  assert.deepEqual([await page.isVisible('#unlock-card'), await page.textContent('#unlock-title')], [true, 'Deep Sea']);
+  await page.evaluate(() => history.back()); await page.waitForTimeout(500);
+  assert.deepEqual([await page.isVisible('#moment'), await page.getAttribute('html', 'data-theme'), await page.evaluate(() => [document.getElementById('app').dataset.view, location.hash])],
+    [false, 'jewel', where], 'the card is gone, nothing was put to use, and the screen under it is the same');
+  assert.deepEqual(await reach(), panes, 'and is in reach again');
+  assert.ok(await page.evaluate(() => document.activeElement !== document.body && !document.activeElement.closest('[inert], [hidden]')), 'focus comes back to the screen');
+  // closed by a touch, it leaves no extra step behind: Back after it is the app's own Back
+  await page.click('#toast-undo'); await page.waitForTimeout(400);
+  await page.click('#clear-done'); await page.waitForTimeout(900);
+  await page.click('#sweep-card'); await page.waitForTimeout(600);
+  await page.click('#unlock-later'); await page.waitForTimeout(600);
+  assert.deepEqual([await page.isVisible('#moment'), await page.evaluate(() => history.state?.moment ?? null)], [false, null]);
+});
+
 (async () => {
   const { startServer } = await import('../server/node.js');
+  ({ sample } = await import('../dist/model.js'));
   const pair = await crypto.subtle.generateKey({ name: 'ECDSA', namedCurve: 'P-256' }, true, ['sign']);
   const vapid = { publicKey: Buffer.from(await crypto.subtle.exportKey('raw', pair.publicKey)).toString('base64url'), privateKey: (await crypto.subtle.exportKey('jwk', pair.privateKey)).d, subject: 'https://lists.example' };
   const pushed = [];
@@ -4232,15 +5002,15 @@ const storePages = async page => {
   await run('Sound: silent until touched, switch off and on, persists', devices['iPhone 13'], soundRules);
   await run('Two-finger spread inserts a task; zoom, scroll and swipes unaffected', devices['iPhone 13'], spreadToInsertTask);
   await run('Lists screen: pull for top, tap empty space for end, spread for between', devices['Pixel 7'], listsScreenCreation);
-  await run('Rising run, combo counter, trophies and finale unlocks', devices['iPhone 13'], runsAndRewards);
+  await run('Rising run and combo counter; finishing a list earns nothing, sweeping it does', devices['iPhone 13'], runsAndRewards);
   await run('Pick one, move, search and Recently deleted', devices['Pixel 7'], searchMovePickBin);
   await run('Safe areas: every sheet clears the island and home indicator', { ...devices['iPhone 13'], viewport: { width: 393, height: 852 } }, safeAreas);
   await run('Sheet dismissal: drag down, X, tap outside, keyboard open', { ...devices['iPhone 13'], viewport: { width: 393, height: 852 } }, sheetDismissal);
   await run('Colour preview is live and matches the saved card', devices['iPhone 13'], colourPreview);
   await run('Nothing waits on animation; card material; marker', devices['iPhone 13'], noWaiting);
   await run('Frame times while paging and completing, CPU slowed 4x', devices['Pixel 7'], frameTimes);
-  await run('Ten themes keep contrast; text size; persistence', { ...devices['iPhone 13'], viewport: { width: 375, height: 667 } }, themesAndTextSize);
-  await run('Sound packs: five voices, a phrase for each, kept across reloads', devices['iPhone 13'], soundPacks);
+  await run('Ten themes keep contrast; text size; persistence', { ...devices['iPhone 13'], viewport: { width: 375, height: 667 }, fixture: earned(sample()) }, themesAndTextSize);
+  await run('Sound packs: five voices, a phrase for each, kept across reloads', { ...devices['iPhone 13'], fixture: earned(sample()) }, soundPacks);
   await run('Settings sheet on iPhone SE (375x667)', { ...devices['iPhone 13'], viewport: { width: 375, height: 667 } }, settingsSheet(false));
   await run('Settings sheet on a very small phone (320x568)', { ...devices['iPhone 13'], viewport: { width: 320, height: 568 } }, settingsSheet(false));
   await run('Sheets with the keyboard open (390x360 visible)', devices['iPhone 13'], shrinkLikeKeyboard);
@@ -4257,16 +5027,14 @@ const storePages = async page => {
   await run('Top-edge swipe is absent on desktop', calmDesktop, topEdgeCalm);
   await run('While typing, the way back to all lists stays one tap away', devices['iPhone 13'], wayBackWhileTyping);
   await run('While typing, the way back (Reduce Motion)', { ...devices['Pixel 7'], reducedMotion: 'reduce' }, wayBackWhileTyping);
-  await run('Surfaces: solid and frosted glass keep contrast at every level (phone)', { ...devices['iPhone 13'], fixture: existingData() }, surfaces);
-  await run('Surfaces: solid and frosted glass keep contrast at every level (desktop)', { ...desktop, fixture: existingData() }, surfaces);
-  await run('Reward previews: locked, labelled, nothing earned (phone)', devices['Pixel 7'], rewardPreviews());
-  await run('Reward previews with Reduce Motion (desktop)', calmDesktop, rewardPreviews(true));
+  await run('Surfaces: solid and frosted glass keep contrast at every level (phone)', { ...devices['iPhone 13'], fixture: earned(existingData()) }, surfaces);
+  await run('Surfaces: solid and frosted glass keep contrast at every level (desktop)', { ...desktop, fixture: earned(existingData()) }, surfaces);
   await run('Home-screen shortcuts: add to Brain dump, open pinned list', devices['Pixel 7'], shortcuts);
   await run('Top bar: actions top right, nothing over the rows (phone)', devices['iPhone 13'], topBar);
   await run('Top bar (desktop)', desktop, topBar);
-  await run('Task card styles: seven looks, every theme and surface keeps contrast', { ...devices['iPhone 13'], viewport: { width: 390, height: 700 } }, cardStyles);
+  await run('Task card styles: seven looks, every theme and surface keeps contrast', { ...devices['iPhone 13'], viewport: { width: 390, height: 700 }, fixture: earned(sample()) }, cardStyles);
   await run('Thirty colours, list icons, coloured tiles with progress rings', devices['Pixel 7'], coloursAndIcons);
-  await run('Every list colour: thirty distinct solid tiles, readable in all ten themes', { ...devices['iPhone 13'], fixture: existingData() }, everyColour);
+  await run('Every list colour: thirty distinct solid tiles, readable in all ten themes', { ...devices['iPhone 13'], fixture: earned(existingData()) }, everyColour);
   await run('Typed dates, repeating tasks, stars, badge, Today tile, harmonise (phone)', devices['iPhone 13'], roundSix);
   await run('Typed dates, repeating tasks, stars, badge, Today tile, harmonise (desktop)', desktop, roundSix);
   await run('Rename by holding, tap below to add, sweep done tasks, finale previews (phone)', devices['iPhone 13'], roundSeven);
@@ -4295,6 +5063,29 @@ const storePages = async page => {
   await run('List swipe stops: sweep, then delete; add to the right', { ...devices['Pixel 7'], fixture: gestureData() }, listSwipeStops);
   await run('Sweep surfaces keep contrast: pill, button and swipe stops, six themes, solid and glass', { ...devices['iPhone 13'], fixture: gestureData() }, sweepContrast);
   await run('Lists screen keys: S sweeps, and typing a name is only typing (desktop)', { ...desktop, fixture: gestureData() }, listKeys);
+  // rewards
+  const today = new Date(), dayKey = back => { const d = new Date(today.getFullYear(), today.getMonth(), today.getDate() - back); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; };
+  const atWork = { cleared: 0, swept: 137, sweeps: 12, days: { [dayKey(2)]: 2, [dayKey(1)]: 4, [dayKey(0)]: 1 } };      // 137 cleared, 12 clean sweeps, a three-day streak
+  await run('Rewards: a sweep with tasks left open counts up in a pill above the toast; no finale; Undo', { ...devices['iPhone 13'], fixture: rewardData({ stats: { swept: 130 } }) }, partialSweep);
+  await run('Rewards: a clean sweep. The card, the finale, both counts; then All quiet; Undo puts it all back', { ...devices['iPhone 13'], fixture: rewardData({ open: 1, done: 5, stats: { swept: 131, sweeps: 11 } }) }, cleanSweep);
+  await run('Rewards: reaching a reward. The unlock card, Use it now, Later, and Undo taking it back', { ...devices['iPhone 13'], fixture: rewardData({ open: 1, done: 5, stats: { swept: 226, sweeps: 3 } }) }, unlockOne);
+  await run('Rewards: a first big sweep unlocks several at once, on one card', { ...devices['Pixel 7'], fixture: rewardData({ open: 2, done: 36 }) }, unlockMany);
+  await run('Rewards: swept from the Lists screen, the same count-up and clean-sweep card', { ...devices['Pixel 7'], fixture: rewardData({ stats: { swept: 130 } }) }, listsScreenSweep);
+  await run('Rewards sheet: the total, what is next, the path and its states; no trophies (phone)', { ...devices['iPhone 13'], fixture: rewardData({ stats: atWork }) }, rewardsSheet);
+  await run('Rewards sheet (desktop)', { ...desktop, fixture: rewardData({ stats: atWork }) }, rewardsSheet);
+  await run('Reward previews: nothing chosen or earned, a theme goes back by itself, and the sheet never moves (phone)', { ...devices['Pixel 7'], fixture: rewardData({ stats: atWork }) }, rewardPreviews());
+  await run('Reward previews with Reduce Motion (desktop)', { ...calmDesktop, fixture: rewardData({ stats: atWork }) }, rewardPreviews(true));
+  await run('Rewards: locked themes and sound packs in Settings say what unlocks them', { ...devices['iPhone 13'], fixture: rewardData({ stats: atWork }) }, lockedPickers);
+  await run('Rewards: choices made before rewards had totals are kept on this device', { ...devices['iPhone 13'], fixture: rewardData({ stats: { cleared: 50 } }) }, grandfathered);
+  await run('Rewards: past the last rung, a gold star for every further 500', { ...devices['iPhone 13'], fixture: rewardData({ open: 2, done: 6, stats: { swept: 1996 } }) }, starHorizon);
+  await run('Rewards with Reduce Motion: a still pill and still cards, numbers in place, no finale drawn', { ...devices['iPhone 13'], reducedMotion: 'reduce', fixture: rewardData({ stats: { swept: 130 } }) }, rewardsCalm);
+  await run('Reward surfaces keep contrast: pill, cards, Rewards sheet and locks; ten themes, solid and glass, a warm list', { ...devices['iPhone 13'], reducedMotion: 'reduce', fixture: rewardData({ stats: { swept: 226, sweeps: 3 } }) }, rewardContrast);
+  await run('A list at rest keeps contrast: all done and all quiet; ten themes, solid and glass', { ...devices['iPhone 13'], reducedMotion: 'reduce', fixture: rewardData({ open: 1, done: 3, stats: { swept: 20 } }) }, restingContrast);
+  await run('Rewards: sweeps in a row from the Lists screen; a reward reached by the first still gets its card, once', { ...devices['iPhone 13'], fixture: rewardData({ open: 1, done: 5, stats: { swept: 226 } }) }, sweepsInARow);
+  await run('Rewards: a card holds the room; Tab stays on it, Back closes it, focus comes back (phone)', { ...devices['iPhone 13'], fixture: rewardData({ open: 1, done: 5, stats: { swept: 226, sweeps: 3 } }) }, cardHoldsTheRoom);
+  await run('Rewards on a 320px phone at the largest text size: pill, cards, rings, path, note and locks fit', { ...devices['iPhone SE'], viewport: { width: 320, height: 568 }, fixture: rewardData({ open: 2, done: 36 }) }, smallLargeText);
+  await run('Rewards: a sweep that comes to less elsewhere takes back what was put to use from it', { ...devices['iPhone 13'], fixture: rewardData({ open: 1, done: 5, stats: { swept: 226, sweeps: 3 } }) }, countedForLess);
+  await run('Rewards: a card holds the room (desktop)', { ...desktop, fixture: rewardData({ open: 1, done: 5, stats: { swept: 226, sweeps: 3 } }) }, cardHoldsTheRoom);
   if (!process.env.ONLY || /account|sync/i.test(process.env.ONLY)) await accountFlows();
   running.server.close(); previewServer.close();
   for (const r of results) console.log(r.join('  '));

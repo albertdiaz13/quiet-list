@@ -41,7 +41,7 @@
   --lift: inset 0 1px 0 var(--shine), 0 22px 44px -12px oklch(0 0 0 / 0.7);
   --scrim: oklch(0.08 0.015 290 / 0.62);
   --grain: 0.05;
-  --wash-a: 0;                      /* a wash of colour over a surface (a Due soon row, an earned trophy). Only a room that takes its hue from the list (Light, Sunset) has one: over a dark room a warm wash turns to mud, and over pearl to beige */
+  --wash-a: 0;                      /* a wash of colour over a surface (a Due soon row). Only a room that takes its hue from the list (Light, Sunset) has one: over a dark room a warm wash turns to mud, and over pearl to beige */
   --rim-a: 0.5;
 
   /* Surfaces. Solid: every alpha is 1 and nothing is blurred. Frosted glass (below) lowers the
@@ -1073,7 +1073,7 @@ dialog.stage::backdrop { background: var(--bg); }
 .result.is-done > span { text-decoration: line-through; color: var(--muted); }
 .result mark { background: oklch(var(--fill-lc, var(--accent-lc)) var(--accent-h, var(--h)) / 0.3); color: inherit; border-radius: 4px; padding: 0 1px; }
 
-/* ---------- combo badge, finale layer, trophy banner ---------- */
+/* ---------- combo badge, finale layer, the streak banner ---------- */
 #combo {
   position: absolute; z-index: 12; top: calc(70px + var(--sat)); right: max(18px, env(safe-area-inset-right, 0px)); min-width: 58px; padding: 6px 14px; text-align: center; pointer-events: none;
   border-radius: 18px; background: var(--jewel); color: var(--on-tile); border: 1px solid oklch(1 0 0 / 0.2);
@@ -1085,7 +1085,7 @@ dialog.stage::backdrop { background: var(--bg); }
 #combo.leave { transition: opacity 0.4s, transform 0.4s; opacity: 0; transform: rotate(6deg) translateY(-12px) scale(0.9); }
 @keyframes combo { from { transform: rotate(-8deg) scale(0.5); } 60% { transform: rotate(10deg) scale(1.25); } }
 #finale { position: absolute; inset: 0; z-index: 30; width: 100%; height: 100%; pointer-events: none; }
-#banner, .preview-strip {
+#banner {
   display: flex; align-items: center; gap: 12px; padding: 12px 18px 12px 14px; border-radius: 22px;
   background: var(--chrome); color: var(--ink); border: 1px solid var(--edge);
 }
@@ -1097,18 +1097,17 @@ dialog.stage::backdrop { background: var(--bg); }
   -webkit-backdrop-filter: var(--frost); backdrop-filter: var(--frost);
   box-shadow: var(--lift); animation: banner-in 0.42s var(--ease-out);
 }
-/* the trophy is a small gold medal, the same in every theme, so it is never a brown glyph on a pale panel */
-#banner svg, .preview-strip svg {
+/* its mark is a small gold medal, the same in every theme, so it is never a brown glyph on a pale panel */
+#banner svg {
   width: 40px; height: 40px; padding: 8px; border-radius: 50%; color: oklch(0.3 0.08 75);
   background: radial-gradient(circle at 32% 28%, oklch(0.97 0.08 95), oklch(0.85 0.15 85) 45%, oklch(0.68 0.15 70));
   box-shadow: inset 0 -2px 4px oklch(0.5 0.12 60 / 0.5);
 }
-#banner b, .preview-strip b { display: block; font: 700 1.125rem/1.2 var(--font-display); }
-#banner small, .preview-strip small { display: block; font-size: 0.875rem; color: var(--muted); }
+#banner b { display: block; font: 700 1.125rem/1.2 var(--font-display); }
+#banner small { display: block; font-size: 0.875rem; color: var(--muted); }
 @keyframes banner-in { from { opacity: 0; transform: translate(-50%, -24px) scale(0.9); } }
-.preview-strip { margin: 12px 0 2px; background: var(--well); border-style: dashed; animation: steps-in 0.3s var(--ease-out); }
 
-/* ---------- pick one, move, recently deleted, trophies ---------- */
+/* ---------- pick one, move, recently deleted ---------- */
 .pick-task { font: 700 1.75rem/1.2 var(--font-display); letter-spacing: -0.025em; overflow-wrap: anywhere; text-wrap: balance; padding: 14px 0 10px; }
 .pick-task.roll { animation: roll 0.4s var(--spring); }
 @keyframes roll { from { opacity: 0; transform: translateY(14px) rotate(-3deg) scale(0.94); } }
@@ -1119,39 +1118,9 @@ dialog.stage::backdrop { background: var(--bg); }
 @media (hover: hover) { .target-btn:hover { background: oklch(var(--ink-lc) var(--h) / 0.1); } }
 .trash-list li > span { text-decoration: none; }
 .trash-list .quiet-btn { color: var(--accent); flex: none; }
-.tally { display: flex; align-items: baseline; gap: 10px; margin: 4px 0 4px; }
-.tally b { font: 800 3.25rem/1 var(--font-display); letter-spacing: -0.04em; color: oklch(0.86 0.14 85); font-variant-numeric: tabular-nums; }
-:root[data-theme="light"] .tally b, :root[data-theme="sunset"] .tally b { color: oklch(0.5 0.14 70); }
-:root:is([data-theme="blossom"], [data-theme="moonstone"]) .tally b { color: var(--accent); }      /* gold dark enough to read on pearl is brown; the count wears the theme's own colour */
-.tally span { font-weight: 700; color: var(--muted); }
-.trophy-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
-.trophy { position: relative; display: grid; justify-items: center; gap: 4px; padding: 16px 8px 6px; border-radius: 20px; text-align: center; background: var(--well); border: 1px solid var(--edge); }
-.trophy-badge { position: relative; display: grid; place-items: center; width: 56px; height: 56px; border-radius: 50%; color: var(--muted); background: oklch(var(--ink-lc) var(--h) / 0.07); }
-.trophy-badge svg { width: 32px; height: 32px; opacity: 0.5; }
-.trophy.earned .trophy-badge {
-  color: oklch(0.3 0.08 75);
-  background: radial-gradient(circle at 32% 28%, oklch(0.97 0.08 95), oklch(0.85 0.15 85) 45%, oklch(0.68 0.15 70));
-  box-shadow: inset 0 -3px 6px oklch(0.5 0.12 60 / 0.5), 0 6px 18px -6px oklch(0.8 0.16 80 / 0.8);
-  animation: badge-in 0.6s var(--spring) both; animation-delay: calc(var(--i, 0) * 70ms);
-}
-.trophy.earned .trophy-badge svg { opacity: 1; }
-.trophy.earned .trophy-badge::after { content: ""; position: absolute; inset: 0; border-radius: inherit; background: linear-gradient(115deg, transparent 35%, oklch(1 0 0 / 0.7) 50%, transparent 65%); background-size: 250% 100%; animation: badge-shine 3.2s var(--ease-out) infinite; animation-delay: calc(var(--i, 0) * 0.4s + 0.6s); }
-@keyframes badge-in { from { transform: scale(0.4) rotate(-30deg); opacity: 0; } }
-@keyframes badge-shine { 0% { background-position: 120% 0; } 35%, 100% { background-position: -30% 0; } }
-.trophy-meter { width: 70%; height: 4px; margin: 4px 0 6px; border-radius: 2px; background: oklch(var(--ink-lc) var(--h) / 0.12); overflow: hidden; }
-.trophy-meter::before { content: ""; display: block; height: 100%; width: calc(var(--p, 0) * 1%); border-radius: inherit; background: oklch(0.86 0.14 85); }
-.trophy b { font: 700 1rem/1.2 var(--font-display); }
-.trophy small { font-size: 0.8125rem; color: var(--muted); }
-.trophy.earned { background: linear-gradient(160deg, oklch(0.86 0.14 85 / var(--wash-a)), var(--well) 70%); border-color: oklch(0.86 0.14 85 / 0.5); }
-/* locked rewards say so in words and with a padlock, not by colour alone */
-.lock-tag { display: inline-flex; align-items: center; gap: 4px; padding: 2px 8px 2px 6px; border-radius: 9px; font-size: 0.75rem; font-weight: 700; letter-spacing: 0.02em; color: var(--ink); background: oklch(var(--ink-lc) var(--h) / 0.12); vertical-align: 1px; }
-.lock-tag svg { width: 14px; height: 14px; }
-.trophy .lock-tag { margin-top: 4px; }                    /* in the flow, under the name, so it never sits on the trophy itself */
 .preview-btn { display: inline-flex; align-items: center; gap: 6px; min-height: 44px; padding: 0 14px 0 11px; border-radius: 12px; font-size: 0.875rem; font-weight: 700; color: var(--accent); flex: none; }
 .preview-btn svg { width: 15px; height: 15px; }
 @media (hover: hover) { .preview-btn:hover { background: oklch(var(--ink-lc) var(--h) / 0.1); } }
-.choice-row { display: flex; align-items: center; gap: 4px; }
-.choice-row .choice { flex: 1; min-width: 0; }
 .choice { position: relative; display: flex; align-items: center; gap: 12px; min-height: 56px; padding: 8px 16px; margin: 0; border-radius: 16px; background: var(--well); border: 1.5px solid var(--edge); cursor: pointer; }
 .choice input { appearance: none; -webkit-appearance: none; margin: 0; width: 22px; height: 22px; border-radius: 50%; border: 2.5px solid var(--muted); flex: none; }
 .choice input[type="checkbox"] { border-radius: 7px; }
@@ -1433,7 +1402,7 @@ dialog.stage::backdrop { background: var(--bg); }
   position: absolute; z-index: 6; left: 0; right: 0; bottom: calc(16px + var(--sab)); margin-inline: auto;
   display: flex; justify-content: center; padding: 0 16px; pointer-events: none; opacity: 0;
 }
-#push.above-toast { bottom: calc(92px + var(--sab)); }                 /* an Undo offer keeps its place; the pill sits above it */
+#push.above-toast { bottom: calc(38px + var(--toast-h, 54px) + var(--sab)); }   /* an Undo offer keeps its place; the pill sits above all of it (--toast-h: script) */
 #push.leaving { transition: opacity 0.22s ease-out, transform 0.32s var(--ease-out); }
 #push.leaving[data-stage="sweep"] { transition: opacity 0.12s ease-out, transform 0.3s var(--ease-out); }   /* it steps out smartly: the toast takes its place */
 @media (prefers-reduced-motion: reduce) { #push.leaving[data-stage="sweep"] { transition: none !important; } }   /* (with Reduce Motion the toast does not wait, so the pill does not linger) */
@@ -1506,13 +1475,337 @@ dialog.stage::backdrop { background: var(--bg); }
 }
 @keyframes swept { from { transform: translateX(-80%); } to { transform: translateX(80%); opacity: 0.2; } }
 
-#banner.trophy { padding-left: 12px; border-color: oklch(0.86 0.14 85 / 0.6); box-shadow: var(--lift), 0 0 0 1px oklch(0.86 0.14 85 / 0.25), 0 12px 40px -8px oklch(0.8 0.16 80 / 0.55); animation: banner-trophy 0.7s var(--spring); }
-#banner.trophy svg { animation: trophy-spin 0.9s var(--spring) 0.1s both; filter: drop-shadow(0 0 8px oklch(0.86 0.14 85 / 0.8)); }
-@keyframes banner-trophy { from { opacity: 0; transform: translate(-50%, -30px) scale(0.6); } 60% { transform: translate(-50%, 4px) scale(1.04); } }
-@keyframes trophy-spin { from { transform: rotateY(-540deg) scale(0.4); } }
 @media (prefers-reduced-motion: reduce) {
-  .trophy.earned .trophy-badge, .trophy.earned .trophy-badge::after,
-  .title.holding, .tile-name.holding, .rename-field, .renamed, .tile.swept::before, #banner.trophy, #banner.trophy svg { animation: none !important; }
+  .title.holding, .tile-name.holding, .rename-field, .renamed, .tile.swept::before { animation: none !important; }
+}
+
+/* ================= round 8: rewards =================
+   Tasks cleared, the moments a sweep earns (the count-up pill, the clean-sweep and unlock cards), the resting
+   states of a list, the Rewards sheet and the locks in Settings. Everything for them is in this one block.
+   Colour: words are --ink and --muted. Filled marks wear the list's own colour (--jewel, with --on-tile on it),
+   which is never darkened into brown. Thin marks (rings, bars, the still line) are drawn in --rw: the theme's
+   accent, except in the two rooms whose accent is the list's hue made dark (Light, Sunset), where a warm list
+   would give a brown line: there they are drawn in ink. Gold is kept for stars. */
+:root, .hue { --rw: var(--accent); --gold: oklch(0.85 0.16 88); --list-line: oklch(0.84 0.12 var(--h)); }
+:root:is([data-theme="light"], [data-theme="sunset"]), :root:is([data-theme="light"], [data-theme="sunset"]) .hue { --rw: var(--ink); }
+/* the list's own colour as a drawn line: light enough to draw with in a dark room; in a pale room the colour as it is (a darkened yellow is brown) */
+:root:is([data-theme="light"], [data-theme="sunset"], [data-theme="blossom"], [data-theme="moonstone"]), :root:is([data-theme="light"], [data-theme="sunset"], [data-theme="blossom"], [data-theme="moonstone"]) .hue { --list-line: var(--tile); }
+
+/* ----- a list with nothing open ----- */
+/* Everything done: Sweep is the thing to do next. It wears the list's colour, and a soft ring breathes out from it a
+   few times, then rests: a list left all done does not nag. */
+.sweep-btn[data-ready] {
+  position: relative; padding: 0 16px 0 13px; border-radius: 22px; font-weight: 700;
+  background: var(--jewel); color: var(--on-tile); box-shadow: inset 0 1px 0 oklch(1 0 0 / 0.3), 0 10px 20px -10px var(--jewel-glow);
+}
+.sweep-btn[data-ready]::after {
+  content: ""; position: absolute; inset: 0; border-radius: inherit; border: 2px solid var(--tile); opacity: 0; pointer-events: none;
+  animation: beckon 2.6s var(--ease-out) 0.5s 3;
+}
+@keyframes beckon { 0% { opacity: 0.6; transform: none; } 60%, 100% { opacity: 0; transform: scale(1.16, 1.42); } }
+@media (hover: hover) { .sweep-btn[data-ready]:hover { background: var(--jewel); color: var(--on-tile); filter: brightness(1.08); } }
+.sweep-btn[data-ready]:focus-visible { outline-color: var(--ink); }
+/* The moment the last task is done waits until its row has gone and the rows below have closed up, so nothing it
+   shows is crossed by them: the mark comes up where the row was as the row slides off it, the words once the Sweep
+   line has passed them, and the button steps forward. The button is shown at once and grows into place: faded in
+   slowly, a bright button over a dark room would pass through a muddy brown on the way. */
+.empty.cheer .empty-art { animation: cheer-in 0.6s var(--spring) 0.26s backwards; }
+@keyframes cheer-in { 0% { opacity: 0; transform: rotate(-6deg) scale(0.6); } 60% { opacity: 1; transform: rotate(7deg) scale(1.08); } }
+.empty.cheer :is(h2, p) { animation: fade-in 0.3s ease-out 0.2s backwards; }
+.sweep-btn.invite { animation: fade-in 0.08s linear 0.14s backwards, invite 0.5s var(--spring) 0.14s backwards; }
+@keyframes invite { from { transform: scale(0.94); } }
+/* Swept clean: one still line. After a clean sweep it is seen settling: three rows of waves dying down into it, then quiet. */
+.empty[data-kind="quiet"] .empty-art { transform: none; margin-bottom: 2px; }
+.empty-art .quiet-art { width: 120px; height: 64px; overflow: visible; }
+:root:is([data-theme="light"], [data-theme="sunset"], [data-theme="blossom"], [data-theme="moonstone"]) .quiet-art { filter: drop-shadow(0 1px 1px oklch(0.35 0.03 var(--h) / 0.4)); }   /* an edge, so a pale list's line still shows on a pale room */
+.quiet-art path { fill: none; stroke: var(--list-line); stroke-width: 4; stroke-linecap: round; vector-effect: non-scaling-stroke; transform-box: fill-box; transform-origin: 50% 50%; transform: scaleY(0.02); }
+.quiet-art g { transform-box: view-box; }
+.quiet-art g:nth-child(1) { opacity: 0; transform: translateY(18px); }
+.quiet-art g:nth-child(3) { opacity: 0; transform: translateY(-18px); }
+.empty.settle .quiet-art path { animation: wave-rest 2s cubic-bezier(0.37, 0, 0.63, 1) backwards; }
+.empty.settle .quiet-art g:nth-child(2) path { animation-delay: 0.08s; }
+.empty.settle .quiet-art g:nth-child(3) path { animation-delay: 0.16s; }
+.empty.settle .quiet-art g:nth-child(1) { animation: row-rest-a 2.2s var(--ease-out) backwards; }
+.empty.settle .quiet-art g:nth-child(3) { animation: row-rest-b 2.2s var(--ease-out) backwards; }
+.empty.settle :is(h2, p) { animation: fade-in 0.6s ease-out 0.5s backwards; }
+/* while a clean sweep's card is up, the rest behind it still shows the noise: the settling is kept for when it leaves */
+.empty.unsettled .quiet-art path { transform: scaleY(1); }
+.empty.unsettled .quiet-art g:is(:nth-child(1), :nth-child(3)) { opacity: 1; transform: none; }
+.empty.unsettled :is(h2, p) { opacity: 0; }
+/* and on a wide screen, where the card does not cover them, they are out of sight while it is up, and come back settling as it leaves */
+.empty-art .quiet-art { transition: opacity 0.3s ease-out; }
+#app:has(> #moment:not([hidden])) .empty.unsettled .quiet-art { opacity: 0; }
+@keyframes wave-rest { 0% { transform: scaleY(1); } 17% { transform: scaleY(-0.66); } 34% { transform: scaleY(0.42); } 51% { transform: scaleY(-0.24); } 68% { transform: scaleY(0.12); } 84% { transform: scaleY(-0.05); } 100% { transform: scaleY(0.02); } }
+@keyframes row-rest-a { 0%, 50% { opacity: 1; transform: none; } 88% { opacity: 0.5; } }
+@keyframes row-rest-b { 0%, 50% { opacity: 1; transform: none; } 88% { opacity: 0.5; } }
+
+/* ----- the Lists screen: tasks cleared, in a ring that fills toward the next reward; it opens Rewards ----- */
+.pulse-chip.kept { animation: none; }                       /* drawn again but already there: it does not come in again (script) */
+.tally-chip { position: relative; padding-left: 7px; cursor: pointer; transition: background-color 0.2s, transform 0.16s var(--ease-out); }
+.tally-chip::before { content: ""; position: absolute; inset: -6px -2px; }                      /* a full-size target for the thumb */
+.tally-chip:active { transform: scale(0.96); }
+@media (hover: hover) { .tally-chip:hover { background: oklch(var(--ink-lc) var(--h) / 0.14); } }
+.tally-chip .ring { width: 18px; height: 18px; transform: rotate(-90deg); overflow: visible; }
+.tally-chip .ring circle { stroke-width: 5; }
+.tally-chip .ring-arc, #tally .ring-arc, .moment-ring .ring-arc, .rw-ring .ring-arc { stroke: var(--rw); filter: none; }
+.tally-stars { display: inline-flex; align-items: center; gap: 2px; margin-left: 2px; }
+.tally-stars svg, .rw-stars svg, #tally-next svg, .moment-next svg { width: 15px; height: 15px; color: var(--gold); filter: drop-shadow(0 1px 1px oklch(0.4 0.1 70 / 0.5)); }
+/* after a sweep it answers once, gently: its ring turns once and one ring of light goes out from it (and it swells a touch: script) */
+.tally-chip.swept .ring { animation: ring-turn 1s var(--ease-out); }
+.tally-chip.swept::after { content: ""; position: absolute; inset: -1px; border-radius: inherit; border: 2px solid oklch(var(--ink-lc) var(--h) / 0.45); pointer-events: none; animation: chip-ring 1s var(--ease-out) both; }
+@keyframes chip-ring { from { opacity: 0.8; } to { opacity: 0; transform: scale(1.18, 1.6); } }
+@keyframes ring-turn { from { transform: rotate(-450deg); } }
+
+/* ----- a sweep that leaves tasks open: a small pill above the toast, and the "+N" that travels to it ----- */
+#tally {
+  position: absolute; z-index: 19; left: 0; right: 0; bottom: calc(24px + var(--sab)); margin-inline: auto; width: max-content; max-width: calc(100% - 32px);
+  display: flex; align-items: center; gap: 11px; min-height: 50px; padding: 6px 20px 6px 7px; border-radius: 25px; text-align: left;
+  background: var(--chrome); color: var(--ink); border: 1px solid var(--edge); box-shadow: var(--lift);
+  -webkit-backdrop-filter: var(--frost); backdrop-filter: var(--frost);
+}
+#tally.above-toast { bottom: calc(36px + var(--toast-h, 54px) + var(--sab)); }      /* above all of the toast, however many lines it takes */
+#tally.in { animation: tally-in 0.3s var(--ease-out) backwards; }
+#tally.leaving { opacity: 0; transform: translateY(8px); transition: opacity 0.2s ease-out, transform 0.24s var(--ease-in); }
+#tally:active { transform: scale(0.97); }
+@keyframes tally-in { from { opacity: 0; transform: translateY(12px) scale(0.95); } }
+.tally-ring { position: relative; flex: none; width: 36px; height: 36px; display: grid; place-items: center; }
+.tally-ring .ring { position: absolute; inset: 0; width: 100%; height: 100%; transform: rotate(-90deg); overflow: visible; }
+.tally-ring .ring circle { stroke-width: 3.4; }
+.tally-plus { position: relative; font-size: 0.75rem; font-weight: 800; letter-spacing: -0.02em; font-variant-numeric: tabular-nums; opacity: 0; transform: scale(0.5); transition: opacity 0.14s, transform 0.3s var(--spring); }
+#tally.caught .tally-plus { opacity: 1; transform: none; }
+#tally.caught .tally-ring { animation: catch 0.4s var(--spring); }
+@keyframes catch { 45% { transform: scale(1.16); } }
+.tally-words { display: grid; min-width: 0; line-height: 1.25; }
+#tally-total { font-size: 0.9375rem; font-weight: 800; font-variant-numeric: tabular-nums; }
+#tally-next { display: flex; align-items: center; gap: 5px; font-size: 0.8125rem; font-weight: 600; color: var(--muted); }
+#tally[data-star] .ring-arc, .moment-card[data-star] .ring-arc { stroke: var(--gold); }
+.plus-fly { position: absolute; z-index: 21; width: 0; height: 0; pointer-events: none; }
+.plus-fly b {
+  position: absolute; left: -22px; top: -15px; min-width: 44px; height: 30px; padding: 0 10px; display: grid; place-items: center; border-radius: 15px;
+  background: var(--jewel); color: var(--on-tile); font-size: 0.9375rem; font-weight: 800; font-variant-numeric: tabular-nums; white-space: nowrap;
+  box-shadow: inset 0 1px 0 oklch(1 0 0 / 0.3), 0 8px 16px -8px oklch(0 0 0 / 0.5);
+}
+
+/* ----- the cards: a clean sweep, and what a sweep unlocked. The screen dims; the toast and its Undo stay above it. ----- */
+#moment { position: absolute; inset: 0; z-index: 18; display: grid; place-items: center; padding: calc(24px + var(--sat)) 20px calc(104px + var(--sab)); }
+/* Behind either card the room loses its colour and is turned down: a warm list dimmed this far would otherwise go
+   brown. The colour goes first and quickly, and only then does the room darken, so no frame shows it dim and still
+   warm; leaving, the light comes back first and the colour after it. (The element itself never fades: its opacity
+   would bring back the colour and the light together.) */
+.moment-scrim {
+  position: absolute; inset: 0; background-color: var(--scrim);
+  -webkit-backdrop-filter: saturate(0.2); backdrop-filter: saturate(0.2);
+  animation: scrim-drain 0.14s var(--ease-out) backwards, scrim-dim 0.32s ease-out backwards;
+}
+@keyframes scrim-drain { from { -webkit-backdrop-filter: saturate(1); backdrop-filter: saturate(1); } }
+@keyframes scrim-dim { from { background-color: transparent; } }
+/* While a card is up, what loops behind it holds still: drained and dimmed it is hardly seen, and every frame it
+   moves, the whole room behind the card has to be filtered again. */
+#app:has(> #moment:not([hidden])) #home::before,
+#app:has(> #moment:not([hidden])) .dock-btn.primary::before,
+#app:has(> #moment:not([hidden])) .dock-btn[data-on]::after,
+#app:has(> #moment:not([hidden])) .sweep-btn[data-ready]::after,
+#app:has(> #moment:not([hidden])) :is(.pulse-chip, .due-chip, .today-mark) svg { animation-play-state: paused; }
+/* A clean sweep turns the room down further than a sheet does (the noise turned down), and one pass of light crosses
+   it: the broom, once. The room stays that way if an unlock card follows. */
+#moment.clean .moment-scrim { overflow: hidden; }
+#moment.clean .moment-scrim::before { content: ""; position: absolute; inset: 0; background: var(--scrim); animation: scrim-in 0.32s ease-out backwards; }
+#moment[data-face="sweep"] .moment-scrim::after {         /* a narrow band, so the layer that travels is small */
+  content: ""; position: absolute; top: -10%; bottom: -10%; left: -70%; width: 60%; pointer-events: none;
+  background: linear-gradient(90deg, transparent, oklch(1 0 0 / 0.17) 50%, transparent);
+  transform: translateX(310%) skewX(-14deg); animation: broom 0.85s cubic-bezier(0.3, 0, 0.2, 1) 0.05s backwards;      /* (at rest it is off to one side: with Reduce Motion it is never seen) */
+}
+@keyframes broom { from { transform: translateX(0) skewX(-14deg); } }
+.moment-card {
+  position: relative; width: min(320px, 100%); max-height: 100%; padding: 28px 22px 22px; border-radius: 32px; overflow: hidden; overflow-y: auto;
+  display: flex; flex-direction: column; align-items: center; text-align: center;
+  background: oklch(var(--surface-hi-lc) var(--room-hue, var(--h)) / max(var(--ca), 0.92)); color: var(--ink); border: 1px solid var(--edge); box-shadow: var(--lift);
+  -webkit-backdrop-filter: var(--frost); backdrop-filter: var(--frost);
+  animation: card-fade 0.16s ease-out backwards, card-rise 0.5s var(--ease-out) backwards;
+}
+/* The big one lands with a little weight, just after the dimming has begun. It is whole and opaque from its first
+   frame and only rises: a card that fades in shows the screen behind it through its words. */
+#sweep-card { animation: card-rise 0.62s var(--spring) 0.06s backwards; }
+@keyframes card-fade { from { opacity: 0; } }
+@keyframes card-rise { from { transform: translateY(24px) scale(0.92); } }
+/* On the chord a light comes up behind the card, as if the room's one lamp were on it: a soft white glow swells
+   out from the card and settles, and stays while the card does. White, not the list's colour: a warm colour this dim
+   would read as brown. (One layer, opacity and transform only; with Reduce Motion it is simply there.) */
+.moment-bloom { position: absolute; width: 0; height: 0; left: 50%; top: 45%; pointer-events: none; transition: opacity 0.3s ease-out; }
+.moment-bloom::before {
+  content: ""; position: absolute; left: -340px; top: -340px; width: 680px; height: 680px; border-radius: 50%; opacity: 0; transform: scale(0.5);
+  background: radial-gradient(closest-side, oklch(1 0 0 / 0.2), oklch(1 0 0 / 0.13) 45%, oklch(1 0 0 / 0.045) 72%, transparent);
+}
+.moment-bloom.on::before { opacity: 1; transform: none; animation: bloom 1.6s cubic-bezier(0.16, 1, 0.3, 1) backwards; }
+@keyframes bloom { from { opacity: 0; transform: scale(0.45); } 18% { opacity: 1; } }
+#moment:not([data-face="sweep"]) .moment-bloom, #moment.leaving .moment-bloom { opacity: 0; }
+.moment-card.turning { animation: card-turn 0.3s var(--ease-out) backwards; }               /* one card follows the other: it never shows the screen between them */
+@keyframes card-turn { from { transform: scale(0.955); } }
+#moment.leaving { pointer-events: none; }
+#moment.leaving .moment-scrim {
+  background-color: transparent; -webkit-backdrop-filter: saturate(1); backdrop-filter: saturate(1);
+  transition: background-color 0.2s ease-out, -webkit-backdrop-filter 0.08s ease-out 0.12s, backdrop-filter 0.08s ease-out 0.12s;
+}
+#moment.leaving .moment-scrim::before, #moment.leaving .moment-bloom { opacity: 0; transition: opacity 0.2s ease-out; }
+#moment.leaving .moment-card { opacity: 0; transform: scale(0.96); transition: opacity 0.16s ease-out, transform 0.2s var(--ease-in); }
+#moment[data-face="sweep"] { cursor: pointer; }
+.moment-title { font: 800 2.25rem/1.05 var(--font-display); letter-spacing: -0.03em; text-wrap: balance; overflow-wrap: anywhere; }
+.moment-plus { margin-top: 12px; display: flex; align-items: center; gap: 8px; font-weight: 700; color: var(--muted); }
+#sweep-next { margin-top: 10px; }
+.moment-plus b {
+  min-width: 46px; padding: 3px 11px; border-radius: 14px; background: var(--jewel); color: var(--on-tile); font-weight: 800; font-variant-numeric: tabular-nums;
+  box-shadow: inset 0 1px 0 oklch(1 0 0 / 0.3);
+}
+.moment-ring, .rw-ring { position: relative; flex: none; width: 148px; height: 148px; display: grid; place-items: center; container-type: inline-size; }
+.moment-ring { margin: 2px 0 18px; }
+.moment-ring .ring, .rw-ring .ring { position: absolute; inset: 0; width: 100%; height: 100%; transform: rotate(-90deg); overflow: visible; }
+.moment-ring .ring circle, .rw-ring .ring circle { stroke-width: 9; }
+.moment-ring .ring-arc { transition: stroke-dasharray 0.95s var(--ease-out); }
+.moment-total { position: relative; display: grid; justify-items: center; }               /* (above the ring's drawing, which is laid over the whole box) */
+/* the total is drawn to fit inside its ring: the more figures it has (--chars, set with it), the smaller they are, and
+   at any text size the ring's own width is the limit */
+.moment-total b { font: 800 2.5rem/1 var(--font-display); font-size: min(2.5rem, 125cqi / max(var(--chars, 3), 3.5)); letter-spacing: -0.03em; font-variant-numeric: tabular-nums; }
+.moment-total small { margin-top: 5px; font-size: 0.8125rem; font-weight: 700; color: var(--muted); }
+/* on the chord: the ring takes a breath and sends one ring of light outward */
+.moment-ring::after { content: ""; position: absolute; inset: 5px; border-radius: 50%; border: 2px solid var(--rw); opacity: 0; pointer-events: none; }
+.moment-card.landed .moment-ring { animation: ring-land 0.5s var(--spring); }
+.moment-card.landed .moment-ring::after { animation: ring-wave 1.1s var(--ease-out); }
+.moment-card.landed .moment-plus b { animation: catch 0.4s var(--spring); }
+@keyframes ring-land { 40% { transform: scale(1.06); } }
+@keyframes ring-wave { from { opacity: 0.55; transform: none; } to { opacity: 0; transform: scale(1.42); } }
+.moment-next { display: flex; align-items: center; justify-content: center; gap: 6px; font-weight: 700; text-wrap: balance; }
+.moment-foot { margin-top: 4px; font-size: 0.875rem; color: var(--muted); }
+/* what was unlocked */
+#unlock-card .moment-title { font-size: 1.75rem; }
+#unlock-card .moment-next { margin-top: 8px; font-weight: 600; }
+.unlock-list { display: grid; gap: 8px; width: 100%; margin: 16px 0 4px; }
+.unlock-list li { display: grid; grid-template-columns: auto minmax(0, 1fr); column-gap: 12px; align-items: center; padding: 8px 14px 8px 8px; border-radius: 20px; text-align: left; background: var(--well); border: 1px solid var(--edge); }
+.unlock-list .rw-swatch { grid-row: span 2; }
+.unlock-list b { align-self: end; font: 700 1.0625rem/1.2 var(--font-display); letter-spacing: -0.01em; }
+.unlock-list small { align-self: start; font-size: 0.8125rem; color: var(--muted); }
+#unlock-card[data-count="1"] .unlock-list { order: -1; margin: 0 0 18px; }
+#unlock-card[data-count="1"] .unlock-list li { display: grid; grid-template-columns: auto; justify-content: center; padding: 0; background: none; border: 0; }
+#unlock-card[data-count="1"] .unlock-list :is(b, small) { display: none; }                    /* the title says it */
+#unlock-card[data-count="1"] .rw-swatch { width: 96px; height: 96px; animation: swatch-in 0.6s var(--spring) 0.12s backwards; }
+#unlock-card[data-count="1"] .rw-swatch[data-kind="theme"] { width: 156px; border-radius: 24px; }
+#unlock-card[data-count="1"] .rw-swatch[data-kind="theme"] .theme-chip::before { display: block; left: 16px; right: 16px; top: 20px; height: 20px; border-radius: 8px; box-shadow: inset 16px 0 0 var(--chip-tile); }
+#unlock-card[data-count="1"] .rw-swatch[data-kind="theme"] .theme-chip::after { left: 16px; right: 16px; top: auto; bottom: 20px; width: auto; height: 20px; margin: 0; border-radius: 8px; background: var(--chip-row); box-shadow: inset 16px 0 0 var(--chip-tile); }
+#unlock-card[data-count="1"] .rw-swatch svg { width: 44px; height: 44px; }
+#unlock-card[data-count="1"] .rw-swatch .pack-mark { transform: scale(2.1); }
+@keyframes swatch-in { from { opacity: 0; transform: scale(0.7) rotate(-8deg); } }
+.moment-actions { display: flex; gap: 8px; width: 100%; margin-top: 20px; }
+.moment-actions > * { flex: 1; min-width: 0; padding: 0 12px; white-space: nowrap; }
+.moment-actions .quiet-btn { flex: 0 1 auto; padding: 0 18px; }
+#unlock-card :focus-visible { outline-color: var(--ink); }
+/* "Unlocked", over a single reward's name */
+.moment-kicker { margin-bottom: 4px; font-size: 0.8125rem; font-weight: 800; letter-spacing: 0.06em; text-transform: uppercase; color: var(--muted); }
+.moment-kicker:empty { display: none; }
+/* Three or more at once: the rows are smaller. On a small phone with large text the card can still be taller than the
+   room: then it scrolls, and the two buttons stay in sight at its foot, the rows passing under them (data-scrolls: script). */
+#unlock-card:not([data-count="1"], [data-count="2"]) .unlock-list { gap: 6px; }
+#unlock-card:not([data-count="1"], [data-count="2"]) .unlock-list li { padding: 6px 12px 6px 6px; }
+#unlock-card:not([data-count="1"], [data-count="2"]) .unlock-list .rw-swatch { width: 36px; height: 36px; }
+#unlock-card[data-scrolls] .moment-actions {
+  position: sticky; bottom: -22px; z-index: 1; margin: 20px -22px -22px; width: auto; padding: 12px 22px 22px;      /* (to the card's very edge, over its padding) */
+  background: oklch(var(--surface-hi-lc) var(--room-hue, var(--h))); box-shadow: 0 -10px 16px -12px oklch(0 0 0 / 0.45);
+}
+
+/* ----- a reward shown small: a theme in its own colours, a sound pack as its voice, a finale as a burst ----- */
+.rw-swatch {
+  position: relative; z-index: 1; flex: none; width: 44px; height: 44px; border-radius: 50%; overflow: hidden; display: grid; place-items: center;
+  background: var(--sunk); color: var(--ink); border: 1px solid var(--edge);
+}
+.rw-swatch[data-kind="finale"] { background: var(--jewel); color: var(--on-tile); border-color: oklch(1 0 0 / 0.16); }
+.rw-swatch .theme-chip { position: absolute; inset: 0; height: auto; border: 0; border-radius: inherit; }
+.rw-swatch .theme-chip::before { display: none; }
+.rw-swatch .theme-chip::after { left: 50%; right: auto; top: 50%; bottom: auto; width: 14px; height: 14px; margin: -7px 0 0 -7px; border-radius: 50%; background: var(--chip-tile); box-shadow: 0 0 0 2px oklch(1 0 0 / 0.22); }
+.rw-swatch .pack-mark { color: var(--ink); }
+.rw-swatch svg { width: 22px; height: 22px; }
+
+/* ----- the Rewards sheet ----- */
+.rw-hero { display: flex; align-items: center; gap: 18px; margin: 2px 0 14px; }
+.rw-ring { width: 120px; height: 120px; }
+.rw-ring .ring-arc { animation: ring-fill 1s var(--ease-out) 0.15s backwards; }
+.rw-words { flex: 1; min-width: 0; display: grid; gap: 2px; }
+.rw-next { font: 700 1.25rem/1.2 var(--font-display); letter-spacing: -0.015em; overflow-wrap: anywhere; }
+.rw-left { font-weight: 600; color: var(--muted); font-variant-numeric: tabular-nums; }
+.rw-stars { display: flex; align-items: center; gap: 5px; margin-top: 2px; font-size: 0.875rem; font-weight: 700; }
+.rw-stats { display: grid; gap: 4px; margin-top: 10px; font-size: 0.875rem; font-weight: 600; color: var(--muted); }
+.rw-stats li { display: flex; align-items: center; gap: 8px; }
+.rw-stats svg { width: 18px; height: 18px; }
+/* the path: every reward in order, joined by a line that is lit as far as the count has come */
+.rw-path { margin: 0 -6px; }
+.rung { position: relative; display: grid; grid-template-columns: 44px minmax(0, 1fr) auto; align-items: center; column-gap: 12px; min-height: 70px; padding: 0 6px; }
+.rung::before { content: ""; position: absolute; left: 27px; top: 0; bottom: 0; width: 2px; background: oklch(var(--ink-lc) var(--room-hue, var(--h)) / 0.14); }
+.rung:first-child::before { top: 50%; }
+.rung:last-child::before { bottom: 50%; }
+.rung[data-reached]::before { background: var(--rw); }
+.rung-main { display: grid; gap: 3px; align-content: center; min-height: 58px; padding: 6px 4px; margin: 0 -4px; border-radius: 14px; text-align: left; transition: background-color 0.2s, transform 0.16s var(--ease-out); }
+.rung-main:active { transform: scale(0.98); }
+@media (hover: hover) { .rung-main:hover { background: oklch(var(--ink-lc) var(--h) / 0.07); } }
+.rung-main b { font: 700 1.0625rem/1.2 var(--font-display); letter-spacing: -0.01em; overflow-wrap: anywhere; }
+.rung-main small { display: flex; align-items: center; gap: 5px; font-size: 0.8125rem; font-weight: 600; color: var(--muted); }
+.rung-main small svg { width: 14px; height: 14px; flex: none; }
+.rung-main .phrase { white-space: nowrap; }
+.rung:is([data-state="use"], [data-state="open"]) small { color: var(--ink); }
+.rung[data-state="use"] small svg { width: 16px; height: 16px; padding: 2px; border-radius: 50%; background: var(--jewel); color: var(--on-tile); }
+.rung[data-state="use"] .rw-swatch { box-shadow: 0 0 0 2px var(--panel), 0 0 0 4px var(--rw); }
+.rung[data-state="locked"] b { color: var(--muted); }
+.rung[data-state="locked"] .rw-swatch > * { opacity: 0.45; }
+.rung[data-state="locked"] .rw-swatch[data-kind="finale"] { background: var(--sunk); color: var(--muted); border-color: var(--edge); }
+.rung-bar { display: none; width: min(150px, 100%); height: 4px; margin-top: 3px; border-radius: 2px; background: oklch(var(--ink-lc) var(--room-hue, var(--h)) / 0.14); overflow: hidden; }
+.rung[data-state="next"] .rung-bar { display: block; }
+.rung-bar::before { content: ""; display: block; height: 100%; width: calc(var(--p, 0) * 1%); border-radius: inherit; background: var(--rw); }
+.rung .preview-btn { padding: 0 10px 0 8px; margin-right: -6px; border-radius: 22px; font-size: 0.8125rem; color: var(--ink); transition: background-color 0.2s, transform 0.16s var(--ease-out); }
+.rung .preview-btn:active { transform: scale(0.95); background: oklch(var(--ink-lc) var(--room-hue, var(--h)) / 0.1); }
+@media (hover: hover) { .rung .preview-btn:hover { background: oklch(var(--ink-lc) var(--room-hue, var(--h)) / 0.1); } }
+/* where the text is large for the width, Preview is its mark alone (it keeps its name for screen readers), and each
+   reward's name and line have the room */
+.rw-path { container-type: inline-size; }
+@container (max-width: 20em) {
+  .rung .preview-btn { min-width: 44px; justify-content: center; padding: 0; margin-right: -4px; }
+  .rung .preview-btn span { display: none; }
+}
+/* A finale previewed here plays over the sheet, which dims for exactly as long as it runs: light needs a dark stage. */
+#rewards-canvas { animation: stage var(--len, 2.6s) linear both; }
+@keyframes stage { 0%, 100% { background-color: transparent; } 9%, 82% { background-color: var(--scrim); } }
+/* What a preview or a choice says, pinned to the sheet's frame: it is never part of what scrolls, so nothing moves for it.
+   The path keeps room at its foot for it while the sheet is open (--note-room: script), so the last reward can always
+   be scrolled out from under it. */
+#rewards-body { padding-bottom: max(18px, var(--note-room, 0px)); }
+.trying {
+  position: absolute; z-index: 6; left: 0; right: 0; bottom: calc(88px + var(--sab)); margin-inline: auto; width: max-content; max-width: calc(100% - 32px);
+  display: flex; align-items: center; gap: 10px; min-height: 44px; padding: 6px 18px; border-radius: 22px; overflow: hidden;
+  background: oklch(var(--ink-lc) var(--room-hue, var(--h)) / 0.96); color: var(--bg); font-size: 0.875rem; font-weight: 700; box-shadow: 0 14px 30px -12px oklch(0 0 0 / 0.6);
+  animation: tally-in 0.26s var(--ease-out) backwards;
+}
+.trying:has(button:not([hidden])) { padding-right: 6px; }
+.trying button { position: relative; min-height: 32px; padding: 0 14px; border-radius: 16px; font-weight: 800; color: inherit; background: oklch(var(--bg-lc) var(--room-hue, var(--h)) / 0.16); }
+.trying button::before { content: ""; position: absolute; inset: -6px 0; }
+.trying button:focus-visible { outline-color: var(--bg); }
+#trying-bar { position: absolute; left: 0; bottom: 0; width: 100%; height: 3px; background: currentColor; opacity: 0.45; transform-origin: 0 50%; display: none; }
+.trying[data-timed] #trying-bar { display: block; animation: trying-run var(--ms, 6s) linear both; }
+@keyframes trying-run { to { transform: scaleX(0); } }
+
+/* ----- Settings: a theme or sound pack not yet earned wears a padlock and its total ----- */
+[data-locked] > :is(.theme-card, .pack-card) { position: relative; color: var(--muted); }
+[data-locked] .theme-chip, [data-locked] .pack-mark { opacity: 0.55; }
+.lock-at {
+  display: inline-flex; align-items: center; gap: 3px; padding: 2px 8px 2px 5px; border-radius: 10px; font-size: 0.75rem; font-weight: 800; font-variant-numeric: tabular-nums;
+  background: var(--surface-hi); color: var(--ink); border: 1px solid var(--edge);
+}
+.lock-at svg { width: 13px; height: 13px; }
+.theme-card .lock-at { position: absolute; top: 13px; right: 13px; }
+/* on a sound pack it follows the name, at the card's far end, or under the name where the row has no room for both:
+   laid over the card it would cover the name on a narrow phone with large text */
+[data-locked] > .pack-card { flex-wrap: wrap; row-gap: 2px; padding-block: 6px; }
+.pack-grid label { display: flex; }                         /* (and the cards in a row stay one height) */
+.pack-grid .pack-card { flex: 1; }
+.pack-card .lock-at { margin-left: auto; padding: 1px 7px 1px 5px; }
+
+@media (prefers-reduced-motion: reduce) {
+  #trying-bar, .plus-fly { display: none !important; }
+  #tally.leaving, #moment.leaving .moment-card { transform: none; }
 }
 
 /* ==========================================================================

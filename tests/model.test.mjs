@@ -213,43 +213,199 @@ test('a malformed bin or tally in a backup is repaired, not fatal', () => {
   s.stats = { cleared: 12 }; assert.equal(validate(s).stats.cleared, 12);
 });
 
-test('clearing a list counts once per fill, and only when it is really clear', () => {
+// ---- tasks cleared: every done task swept away counts; a sweep that leaves nothing open is a clean sweep ----
+import { sweptOf, cleanSweepsOf } from '../dist/model.js';
+import { createAccountSync } from '../dist/sync.js';
+const filled = (open, done) => {
   const s = initial(), l = s.lists[0];
-  const [a, b] = ids(2);
-  const award = () => applyOp(s, { type: 'award_clear', listId: l.id });
-  award(); assert.equal(clearedOf(s), 0, 'an empty list earns nothing');
-  applyOp(s, { type: 'add_item', listId: l.id, id: a, text: 'a' });
-  award(); assert.equal(clearedOf(s), 0, 'open tasks: nothing');
-  applyOp(s, { type: 'update_item', listId: l.id, itemId: a, done: true });
-  award(); assert.equal(clearedOf(s), 1);
-  award(); assert.equal(clearedOf(s), 1, 'the same clear is not counted twice');
-  applyOp(s, { type: 'update_item', listId: l.id, itemId: a, done: false });
-  applyOp(s, { type: 'update_item', listId: l.id, itemId: a, done: true });
-  award(); assert.equal(clearedOf(s), 1, 'un-ticking and re-ticking does not farm it');
-  applyOp(s, { type: 'add_item', listId: l.id, id: b, text: 'b' });
-  applyOp(s, { type: 'update_item', listId: l.id, itemId: b, done: true });
-  award(); assert.equal(clearedOf(s), 2, 'a new task makes the next clear count');
-  assert.equal(validate(JSON.parse(JSON.stringify(s))).stats.cleared, 2);
+  for (let i = 0; i < open + done; i++) addTask(l, `task ${i + 1}`).done = i >= open;
+  return [s, l];
+};
+const sweepOps = l => [{ type: 'award_sweep', listId: l.id }, { type: 'clear_done', listId: l.id }];
+const sweep = (s, l) => { for (const op of sweepOps(l)) applyOp(s, op); };
+
+test('a sweep counts each done task it takes: partial, clean, and nothing at all', () => {
+  const [s, l] = filled(2, 3);
+  sweep(s, l);
+  assert.deepEqual(s.tally, { swept: 3, sweeps: 0, lists: 0 }, 'three tasks cleared; tasks are still open, so not a clean sweep');
+  assert.equal(s.stats, undefined, 'the tallies keep out of stats (see the next tests for why)');
+  assert.deepEqual([sweptOf(s), cleanSweepsOf(s)], [3, 0]);
+  assert.deepEqual(texts(l), ['task 1', 'task 2']);
+  sweep(s, l);
+  assert.deepEqual(s.tally, { swept: 3, sweeps: 0, lists: 0 }, 'nothing done: nothing changes');
+  for (const t of l.tasks) applyOp(s, { type: 'update_item', listId: l.id, itemId: t.id, done: true });
+  assert.deepEqual(s.tally, { swept: 3, sweeps: 0, lists: 0 }, 'finishing the last task earns nothing by itself');
+  sweep(s, l);
+  assert.deepEqual(s.tally, { swept: 5, sweeps: 1, lists: 0 }, 'the list had nothing open: a clean sweep');
+  assert.equal(l.tasks.length, 0);
+  sweep(s, l);
+  assert.deepEqual(s.tally, { swept: 5, sweeps: 1, lists: 0 }, 'an empty list earns nothing');
+  assert.equal(s.trash.filter(e => e.kind === 'task').length, 5, 'swept tasks wait in Recently deleted');
+  assert.deepEqual(validate(JSON.parse(JSON.stringify(s))).tally, { swept: 5, sweeps: 1, lists: 0 }, 'and the tallies survive being stored');
+  assert.throws(() => applyOp(s, { type: 'award_sweep', listId: 'no-such-list' }), /List not found/);
 });
 
-test('sweeping done tasks away counts toward trophies, but a list already counted does not count twice', () => {
-  const s = initial(), l = s.lists[0];
-  const [a, b, c] = ids(3);
-  const sweep = () => { applyOp(s, { type: 'award_sweep', listId: l.id }); applyOp(s, { type: 'clear_done', listId: l.id }); };
-  sweep(); assert.equal(clearedOf(s), 0, 'nothing done: nothing earned');
-  applyOp(s, { type: 'add_item', listId: l.id, id: a, text: 'a' });
-  applyOp(s, { type: 'add_item', listId: l.id, id: b, text: 'b' });
-  applyOp(s, { type: 'update_item', listId: l.id, itemId: a, done: true });
-  sweep(); assert.equal(clearedOf(s), 1, 'one done task swept off a list that is still going');
-  assert.deepEqual(texts(l), ['b']);
-  applyOp(s, { type: 'update_item', listId: l.id, itemId: b, done: true });
-  applyOp(s, { type: 'award_clear', listId: l.id }); assert.equal(clearedOf(s), 2, 'finishing the list counts');
-  sweep(); assert.equal(clearedOf(s), 2, 'clearing that finished list away does not count again');
-  assert.equal(l.tasks.length, 0);
-  applyOp(s, { type: 'add_item', listId: l.id, id: c, text: 'c' });
-  applyOp(s, { type: 'update_item', listId: l.id, itemId: c, done: true });
-  sweep(); assert.equal(clearedOf(s), 3, 'a list that was never counted (no award_clear) counts when swept');
-  assert.equal(s.trash.filter(e => e.kind === 'task').length, 3, 'swept tasks wait in Recently deleted');
+test('award_sweep alone takes nothing away, counts once, and a list only shared with this person never counts', () => {
+  const [s, l] = filled(1, 2);
+  applyOp(s, { type: 'award_sweep', listId: l.id });
+  assert.equal(l.tasks.length, 3, 'counting is not sweeping');
+  assert.equal(sweptOf(s), 2);
+  applyOp(s, { type: 'award_sweep', listId: l.id });
+  assert.equal(sweptOf(s), 2, 'the same done tasks are not counted twice, even without the clear_done that follows it');
+  // the two shapes a guest's copy of a shared list takes: the view the app is shown, and the server's pointer
+  const [g, shared] = filled(0, 4);
+  shared.shared = { role: 'member', with: 'someone' };
+  applyOp(g, { type: 'award_sweep', listId: shared.id });
+  assert.deepEqual([g.tally, g.stats, shared.tasks.some(t => t.swept)], [undefined, undefined, false], 'a guest earns nothing, and marks nothing');
+  delete shared.shared; shared.link = 'owner-id';
+  applyOp(g, { type: 'award_sweep', listId: shared.id });
+  assert.equal(g.tally, undefined);
+  shared.shared = { role: 'owner', with: 'someone' }; delete shared.link;
+  applyOp(g, { type: 'award_sweep', listId: shared.id });
+  assert.deepEqual(g.tally, { swept: 4, sweeps: 1, lists: 0 }, 'the owner of a shared list does');
+});
+
+test('a swept task restored from Recently deleted is tidied again, never counted again', () => {
+  const [s, l] = filled(1, 2);
+  for (let round = 0; round < 5; round++) {
+    for (const op of sweepOps(l)) applyOp(s, op);
+    for (const entry of trashOf(s).filter(e => e.kind === 'task' && e.task.done)) applyOp(s, { type: 'restore_trash', trashId: entry.id });
+    assert.deepEqual(l.tasks.map(t => [t.done, t.swept === true]).sort(), [[false, false], [true, true], [true, true]], `round ${round + 1}: back, still done, and marked as counted`);
+  }
+  assert.deepEqual([sweptOf(s), cleanSweepsOf(s)], [2, 0], 'the same two tasks count once, however often they come back');
+  // the mark round-trips through storage and a backup, and is the only value it can have
+  const kept = validate(JSON.parse(JSON.stringify(s)));
+  assert.equal(kept.lists[0].tasks.filter(t => t.swept === true).length, 2);
+  kept.lists[0].tasks[0].swept = 'yes'; validate(kept);
+  assert.ok(!('swept' in kept.lists[0].tasks[0]));
+  // a restored task finished alongside new ones: only the new ones count, and the list still sweeps clean
+  applyOp(s, { type: 'update_item', listId: l.id, itemId: l.tasks.find(t => !t.done).id, done: true });
+  sweep(s, l);
+  assert.deepEqual([sweptOf(s), cleanSweepsOf(s), l.tasks.length], [3, 1, 0]);
+  // a list of nothing but tasks counted before: swept away, nothing counted, not a clean sweep
+  for (const entry of trashOf(s).filter(e => e.kind === 'task')) applyOp(s, { type: 'restore_trash', trashId: entry.id });
+  sweep(s, l);
+  assert.deepEqual([sweptOf(s), cleanSweepsOf(s), l.tasks.length], [3, 1, 0]);
+  // tasks the assistant cleared (clear_done alone earns nothing) count once when restored and swept by their owner
+  const [a, al] = filled(0, 2);
+  applyOp(a, { type: 'clear_done', listId: al.id });
+  for (const entry of trashOf(a)) applyOp(a, { type: 'restore_trash', trashId: entry.id });
+  sweep(a, al);
+  assert.deepEqual([sweptOf(a), cleanSweepsOf(a)], [2, 1]);
+});
+
+test('lists cleared before this version still count: five tasks and one clean sweep each', () => {
+  const [s, l] = filled(0, 2);
+  s.stats = { cleared: 9 };
+  assert.deepEqual([sweptOf(s), cleanSweepsOf(s)], [45, 9]);
+  assert.equal(JSON.stringify(validate(structuredClone(s))), JSON.stringify(s), 'the old document is stored exactly as it was');
+  sweep(s, l);
+  assert.deepEqual([s.stats, s.tally], [{ cleared: 9 }, { swept: 2, sweeps: 1, lists: 9 }], 'the old tally is frozen beside the new ones');
+  assert.deepEqual([sweptOf(s), cleanSweepsOf(s), clearedOf(s)], [47, 10, 9]);
+});
+
+test('the old award is still accepted from cached apps, and changes nothing', () => {
+  const [s, l] = filled(0, 1);
+  l.fresh = false;                                  // a marker older versions wrote
+  const before = JSON.stringify(s);
+  applyOp(s, { type: 'award_clear', listId: l.id });
+  assert.equal(JSON.stringify(s), before, 'a finished list no longer earns by being finished');
+  delete l.fresh;
+  applyOp(s, { type: 'award_clear', listId: l.id });
+  assert.deepEqual([s.stats, s.tally], [undefined, undefined]);
+  assert.throws(() => applyOp(s, { type: 'award_clear', listId: 'no-such-list' }), /List not found/, 'as before, only for a list that exists');
+  // the marker is neither read nor written: adding, moving in and restoring leave it alone, and it round-trips
+  l.fresh = false;
+  const other = createList(s, 'Other');
+  const moved = addTask(other, 'moved in');
+  applyOp(s, { type: 'add_item', listId: l.id, id: crypto.randomUUID(), text: 'new' });
+  applyOp(s, { type: 'transfer_item', listId: other.id, itemId: moved.id, toListId: l.id });
+  assert.equal(l.fresh, false);
+  assert.equal(validate(JSON.parse(JSON.stringify(s))).lists[0].fresh, false);
+  l.tasks.forEach(t => { t.done = true; });
+  sweep(s, l);
+  assert.deepEqual(s.tally, { swept: 3, sweeps: 1, lists: 0 }, 'a list that "already counted" the old way sweeps like any other');
+});
+
+// The version before this one, still open in another tab or cached on a phone: it rebuilds `stats` from the fields it
+// knows whenever it writes it, adds to the old count when a list is finished or swept, and keeps fields it does not know.
+const previousModel = import('./previous-model.mjs');
+test('a document written by this version keeps its tallies through the previous version\'s writes', async () => {
+  const old = await previousModel;
+  const [s, l] = filled(1, 3);
+  s.stats = { cleared: 2, days: { '2030-01-10': 1 } };
+  sweep(s, l);
+  assert.deepEqual([sweptOf(s), cleanSweepsOf(s)], [13, 2]);
+  // the other tab takes the stored document, finishes the last task (counting the day and, the old way, a cleared list), and sweeps it
+  const there = old.validate(JSON.parse(JSON.stringify(s)));
+  const last = there.lists[0].tasks[0];
+  old.applyOp(there, { type: 'update_item', listId: l.id, itemId: last.id, done: true });
+  old.applyOp(there, { type: 'count_done', day: '2030-01-11' });
+  old.applyOp(there, { type: 'award_clear', listId: l.id });
+  old.applyOp(there, { type: 'award_sweep', listId: l.id });
+  old.applyOp(there, { type: 'clear_done', listId: l.id });
+  assert.equal(there.stats.cleared, 3, 'it did add to the old count');
+  assert.deepEqual(there.tally, { swept: 3, sweeps: 0, lists: 2 }, 'and left the tallies alone');
+  // this version takes the document back
+  const back = validate(JSON.parse(JSON.stringify(there)));
+  assert.deepEqual([sweptOf(back), cleanSweepsOf(back)], [13, 2], 'nothing lost, and the old count is not inflated by the other tab');
+  assert.deepEqual(back.stats.days, { '2030-01-10': 1, '2030-01-11': 1 }, 'the streak it counted is kept');
+  // a backup made by the previous version, restored here: its tally field is still there
+  const restored = initial();
+  applyOp(restored, { type: 'replace_all', doc: old.validate(JSON.parse(JSON.stringify(back))) });
+  assert.deepEqual([sweptOf(restored), cleanSweepsOf(restored)], [13, 2]);
+});
+
+test('every tally and stats write keeps every field, repairs what is malformed, and stops at the cap', () => {
+  const [s, l] = filled(1, 2);
+  s.stats = { cleared: 4, days: { '2030-01-10': 3 } };
+  s.tally = { swept: 10, sweeps: 2, lists: 4 };
+  applyOp(s, { type: 'count_done', day: '2030-01-11' });
+  assert.deepEqual([s.stats, s.tally], [{ cleared: 4, days: { '2030-01-10': 3, '2030-01-11': 1 } }, { swept: 10, sweeps: 2, lists: 4 }], 'counting a done task drops nothing');
+  applyOp(s, { type: 'count_done', day: '2030-01-11', undo: true });
+  assert.deepEqual(s.stats, { cleared: 4, days: { '2030-01-10': 3 } });
+  sweep(s, l);
+  assert.deepEqual([s.stats, s.tally], [{ cleared: 4, days: { '2030-01-10': 3 } }, { swept: 12, sweeps: 2, lists: 4 }], 'and a sweep keeps the streak and the old tally');
+  // malformed values are repaired, never fatal
+  s.stats = { cleared: 'many', days: 'none', extra: { nested: true } };
+  s.tally = { swept: -3, sweeps: 2.5, lists: 'x', extra: 1 };
+  validate(s);
+  assert.deepEqual([s.stats, s.tally], [{ cleared: 0 }, { swept: 0, sweeps: 0, lists: 0 }]);
+  assert.deepEqual([sweptOf(s), cleanSweepsOf(s)], [0, 0]);
+  for (const junk of [null, 'lots', [1, 2], 7]) {
+    s.stats = { cleared: 2 }; s.tally = junk;
+    assert.deepEqual([sweptOf(s), validate(s).tally], [10, { swept: 0, sweeps: 0, lists: 2 }], `tally ${JSON.stringify(junk)}`);
+  }
+  // capped like the old tally
+  const [big, list] = filled(0, 3);
+  big.stats = { cleared: 5_000_000 };
+  big.tally = { swept: 999_999, sweeps: 1_000_000, lists: 5_000_000 };
+  assert.equal(sweptOf(big), 999_999 + 5 * 1_000_000);
+  sweep(big, list);
+  assert.deepEqual(big.tally, { swept: 1_000_000, sweeps: 1_000_000, lists: 1_000_000 });
+});
+
+test('undoing a sweep puts the tasks and the tallies back, on this device and with an account', () => {
+  // without an account the app keeps a copy of the whole document and restores it
+  const [s, l] = filled(0, 3);
+  s.stats = { cleared: 1, days: { '2030-01-10': 2 } };
+  s.tally = { swept: 4, sweeps: 1, lists: 1 };
+  const before = structuredClone(s), asKept = JSON.stringify(before);
+  sweep(s, l);
+  assert.deepEqual([sweptOf(s), cleanSweepsOf(s), l.tasks.length], [12, 3, 0]);
+  assert.equal(JSON.stringify(before), asKept, 'the copy shares nothing with the document that was swept: tasks, tallies and streak are in it, untouched');
+  // with an account the sweep waits in the queue while Undo is on offer; undoing forgets it before it is sent
+  const kept = new Map([['quiet-list-account', JSON.stringify({ username: 'sample', version: 3, base: before, queue: [] })]]);
+  const storage = { getItem: k => kept.get(k) ?? null, setItem: (k, v) => kept.set(k, v), removeItem: k => kept.delete(k) };
+  const sync = createAccountSync({ storage, onChange() {}, onStatus() {} });
+  assert.equal(sync.resume(), 'sample');
+  sync.hold(true);
+  const mark = sync.mark();
+  sync.record(sweepOps(before.lists[0]));
+  assert.deepEqual([sweptOf(sync.current()), cleanSweepsOf(sync.current()), sync.current().lists[0].tasks.length], [12, 3, 0]);
+  sync.rewind(mark);
+  assert.deepEqual(sync.current(), before, 'tasks, tallies and the streak are all as they were');
+  assert.equal(sync.pending(), 0, 'and nothing is left to send');
 });
 
 // ---- sub-steps and assistant suggestions ----
@@ -346,8 +502,9 @@ test('a document from the previous version passes through untouched, and new fea
   applyOp(doc, { type: 'delete_step', listId: list.id, itemId: task.id, stepId: 's1' });
   assert.deepEqual(Object.keys(doc.lists[2].tasks[0]), ['id', 'text', 'done', 'rev']);
   assert.equal(doc.stats.cleared, 9);
+  assert.deepEqual([sweptOf(doc), cleanSweepsOf(doc)], [45, 9], 'nine lists cleared before: 45 tasks cleared and 9 clean sweeps now');
   assert.deepEqual(doc.trash, old.trash);
-  assert.equal(doc.lists[19].fresh, false, 'a list that already counted stays counted');
+  assert.equal(doc.lists[19].fresh, false, 'the old marker is carried, untouched');
   assert.equal('proposals' in doc, false);
 
   // a suggestion that is dismissed leaves no trace

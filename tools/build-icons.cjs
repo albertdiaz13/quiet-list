@@ -1,61 +1,40 @@
-// Renders the app icon set from one original SVG drawing. Needs Playwright with Chromium.
+// Draws the app's own icons (dist/icons/) and the mark inside the app (`#i-mark` in dist/index.html) from the
+// logo named in store/logo.txt. Needs Playwright with Chromium.
 //   node tools/build-icons.cjs
-const { chromium } = require('playwright');
+// To choose another logo, run `node tools/use-logo.mjs <name>` instead: it changes store/logo.txt, runs this,
+// and remakes the store's icons and graphics from the same choice.
 const fs = require('node:fs');
 const path = require('node:path');
-const out = path.join(__dirname, '..', 'dist', 'icons');
-
-// The mark: a heavy ring whose tail is a tick ("Q" + "done"), lit like polished metal on a jewel ground.
-// `inset` shrinks the mark for maskable icons, whose outer 10% may be cropped by the phone.
-const art = (size, { radius = 0, inset = 0 } = {}) => `
-<svg xmlns="http://www.w3.org/2000/svg" width="${size}" height="${size}" viewBox="0 0 512 512">
-  <defs>
-    <radialGradient id="ground" cx="28%" cy="18%" r="105%">
-      <stop offset="0" stop-color="#6a3fd0"/><stop offset=".42" stop-color="#2c1668"/><stop offset="1" stop-color="#0c061d"/>
-    </radialGradient>
-    <radialGradient id="ember" cx="88%" cy="96%" r="70%">
-      <stop offset="0" stop-color="#ff5fa2" stop-opacity=".55"/><stop offset="1" stop-color="#ff5fa2" stop-opacity="0"/>
-    </radialGradient>
-    <linearGradient id="metal" x1="18%" y1="8%" x2="86%" y2="96%">
-      <stop offset="0" stop-color="#fff6e0"/><stop offset=".38" stop-color="#ffd27a"/><stop offset=".72" stop-color="#ff9f6b"/><stop offset="1" stop-color="#ff6fae"/>
-    </linearGradient>
-    <linearGradient id="sheen" x1="0" y1="0" x2="0" y2="1">
-      <stop offset="0" stop-color="#fff" stop-opacity=".28"/><stop offset=".5" stop-color="#fff" stop-opacity="0"/>
-    </linearGradient>
-    <filter id="depth" x="-30%" y="-30%" width="160%" height="170%">
-      <feDropShadow dx="0" dy="14" stdDeviation="16" flood-color="#05020f" flood-opacity=".6"/>
-    </filter>
-    <clipPath id="shape"><rect width="512" height="512" rx="${radius}"/></clipPath>
-  </defs>
-  <g clip-path="url(#shape)">
-    <rect width="512" height="512" fill="url(#ground)"/>
-    <rect width="512" height="512" fill="url(#ember)"/>
-    <rect width="512" height="256" fill="url(#sheen)"/>
-    <g transform="translate(256 256) scale(${1 - inset}) translate(-256 -256)">
-      <g filter="url(#depth)" fill="none" stroke="url(#metal)" stroke-width="58" stroke-linecap="round" stroke-linejoin="round">
-        <circle cx="232" cy="238" r="124"/>
-        <path d="M236 300 L300 374 L424 214"/>
-      </g>
-      <g fill="none" stroke="#fff" stroke-opacity=".55" stroke-width="7" stroke-linecap="round">
-        <path d="M134 196 A106 106 0 0 1 250 130"/>
-      </g>
-    </g>
-  </g>
-</svg>`;
+const { chromium } = require('playwright');
 
 (async () => {
+  const { root, chosenLogo, drawIcon, markSymbol, MARK_SYMBOL } = await import('./logo.mjs');
+  const logo = chosenLogo(), out = path.join(root, 'dist', 'icons');
   const browser = await chromium.launch();
-  const render = async (name, size, options) => {
-    const page = await browser.newPage({ viewport: { width: size, height: size }, deviceScaleFactor: 1 });
-    await page.setContent(`<body style="margin:0;background:transparent">${art(size, options)}</body>`);
-    await page.screenshot({ path: path.join(out, name), omitBackground: true });
-    await page.close();
-  };
-  await render('icon-192.png', 192, { radius: 116 });
-  await render('icon-512.png', 512, { radius: 116 });
-  await render('maskable-512.png', 512, { inset: 0.2 });       // full bleed; the phone applies its own shape
-  await render('apple-touch-icon.png', 180, { inset: 0.06 });  // iOS rounds the corners itself
-  fs.writeFileSync(path.join(out, 'icon.svg'), art(512, { radius: 116 }).trim() + '\n');
-  await browser.close();
-  console.log('icons written to dist/icons');
-})();
+  try {
+    const write = (name, data) => { fs.writeFileSync(path.join(out, name), data); console.log(`dist/icons/${name}`); };
+    write('icon-192.png', (await drawIcon(browser, logo, 'rounded', 192)).png);
+    const rounded = await drawIcon(browser, logo, 'rounded', 512);
+    write('icon-512.png', rounded.png);
+    write('icon.svg', rounded.svg);                                                      // the browser tab and the privacy and support pages
+    write('maskable-512.png', (await drawIcon(browser, logo, 'maskable', 512)).png);     // the phone cuts its own shape from it
+    write('monochrome-512.png', (await drawIcon(browser, logo, 'monochrome', 512)).png); // Android's one-colour icon, once the web manifest lists it
+    write('apple-touch-icon.png', (await drawIcon(browser, logo, 'square', 180)).png);   // iPhone rounds the corners itself
+  } finally {
+    await browser.close();
+  }
+
+  // The mark in the app's header and empty list. The old mark's metal gradient goes too, once nothing paints with it.
+  const file = path.join(root, 'dist', 'index.html');
+  let html = fs.readFileSync(file, 'utf8');
+  if (!MARK_SYMBOL.test(html)) throw Error('dist/index.html has no <symbol id="i-mark"> to replace.');
+  html = html.replace(MARK_SYMBOL, markSymbol(logo));
+  const metal = /\s*<linearGradient id="g-metal"[\s\S]*?<\/linearGradient>/;
+  const elsewhere = ['app.js', 'style.css'].some(name => fs.readFileSync(path.join(root, 'dist', name), 'utf8').includes('g-metal'));
+  if (metal.test(html) && !elsewhere && !html.replace(metal, '').includes('#g-metal')) html = html.replace(metal, '').replace(/\s*<defs>\s*<\/defs>/, '');
+  fs.writeFileSync(file, html);
+  console.log(`dist/index.html: the in-app mark is now "${logo}".`);
+  if (!fs.readFileSync(path.join(root, 'dist', 'manifest.webmanifest'), 'utf8').includes('monochrome-512.png')) {
+    console.log('To use the one-colour icon on Android, add to "icons" in dist/manifest.webmanifest:\n  { "src": "icons/monochrome-512.png", "sizes": "512x512", "type": "image/png", "purpose": "monochrome" }');
+  }
+})().catch(error => { console.error(error.message); process.exit(1); });

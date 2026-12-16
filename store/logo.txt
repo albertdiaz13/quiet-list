@@ -1,0 +1,5 @@
+# The logo every icon and graphic is drawn from: settle, luna, sweep or queue (brand/brand-kit.html shows all four).
+# Settle is provisional: nobody has chosen yet. Do not edit this by hand; run
+#   node tools/use-logo.mjs <name>
+# which changes this line and remakes the app's icons, its in-app mark and the store graphics together.
+settle

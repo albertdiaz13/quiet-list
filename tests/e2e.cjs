@@ -3797,6 +3797,48 @@ const motionMouseSwipe = async page => {
   assert.equal(await shown(), 0, 'let go short of the stop: home again');
   assert.equal(await page.locator('#open .row[data-done]').count(), 0);
 };
+// On a narrow phone at every text size, each segmented control's thumb covers exactly the chosen option, and no
+// option's words spill out of its cell (the thumb once assumed equal cells while the words sized them).
+const motionSegmentThumb = async page => {
+  const measure = () => page.evaluate(() => {
+    const wrong = [];
+    for (const s of [...document.querySelectorAll('.segmented')].filter(s => s.offsetParent)) {
+      const was = s.querySelector('input:checked');
+      for (const input of s.querySelectorAll('input')) {
+        input.checked = true;
+        getComputedStyle(s, '::before').transform;
+        for (const a of document.getAnimations()) if (a.effect?.target === s && a.effect.pseudoElement === '::before') a.finish();
+        const box = s.getBoundingClientRect(), cell = input.parentElement.getBoundingClientRect(), thumb = getComputedStyle(s, '::before');
+        const m = new DOMMatrixReadOnly(thumb.transform);
+        const off = Math.max(Math.abs(parseFloat(thumb.left) + m.m41 - (cell.left - box.left)), Math.abs(parseFloat(thumb.top) + m.m42 - (cell.top - box.top)),
+          Math.abs(parseFloat(thumb.width) - cell.width), Math.abs(parseFloat(thumb.height) - cell.height));
+        const words = input.nextElementSibling;
+        if (off > 1) wrong.push(`${s.id}/${input.value}: thumb ${off.toFixed(1)}px off`);
+        if (words.scrollWidth > words.clientWidth + 1) wrong.push(`${s.id}/${input.value}: words spill`);
+      }
+      if (was) was.checked = true;
+    }
+    return wrong;
+  });
+  for (const size of ['s', 'm', 'l', 'xl']) {
+    await page.evaluate(size => localStorage.setItem('quiet-list-ui', JSON.stringify({ size })), size);
+    await page.reload(); await page.waitForSelector('#open .row'); await page.waitForTimeout(450);
+    await page.tap('#list-more'); await page.waitForTimeout(450);
+    await page.tap('#paste-open'); await page.waitForTimeout(500);
+    assert.deepEqual(await measure(), [], `Smart paste at text size ${size}`);
+    await page.keyboard.press('Escape'); await page.waitForTimeout(500);
+    await page.tap('#back'); await page.waitForTimeout(450);
+    const brand = () => page.evaluate(() => Math.round(document.querySelector('.brand').getBoundingClientRect().width));
+    const withDot = await brand();
+    await page.evaluate(() => { document.getElementById('sync-dot').hidden = true; });
+    assert.equal(await brand(), withDot, `the sync dot takes no room in the top bar (size ${size})`);
+    await page.evaluate(() => { document.getElementById('sync-dot').hidden = false; });
+    await page.tap('#open-settings'); await page.waitForTimeout(500);
+    assert.deepEqual(await measure(), [], `Settings at text size ${size}`);
+    await page.keyboard.press('Escape'); await page.waitForTimeout(500);
+    await page.tap('.tile-row:first-child .tile-open'); await page.waitForTimeout(600);
+  }
+};
 
 (async () => {
   const { startServer } = await import('../server/node.js');
@@ -3889,6 +3931,7 @@ const motionMouseSwipe = async page => {
   await run('Motion: Back turned round by a tap on either tile; focus kept on the tile', devices['iPhone 13'], motionTurnRound);
   await run('Motion: a short task swipe glides home (phone)', devices['iPhone 13'], motionSwipeHome);
   await run('Motion: a task card follows the mouse 1:1 (desktop)', desktop, motionMouseSwipe);
+  await run('Motion: the segmented thumb sits on the chosen option, 320 wide, every text size', { ...devices['iPhone 13'], viewport: { width: 320, height: 568 } }, motionSegmentThumb);
   if (!process.env.ONLY || /account|sync/i.test(process.env.ONLY)) await accountFlows();
   running.server.close(); previewServer.close();
   for (const r of results) console.log(r.join('  '));

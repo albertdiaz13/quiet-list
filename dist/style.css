@@ -1621,28 +1621,43 @@ dialog.stage::backdrop { background: var(--bg); animation: scrim-in var(--t-quic
   #banner:not(.trophy), #release-hint { opacity: 0; transform: translate(-50%, -12px) scale(0.96); }
 }
 #toast-undo { transition: transform var(--t-quick) var(--spring-snap), background-color var(--t-quick); }
-/* The sync dot beside the app's name (script: syncDot). The words in the sync line stay the full answer. */
-.sync-dot { width: 6px; height: 6px; margin-left: -4px; border-radius: 50%; align-self: center; flex: none; background: var(--muted); opacity: 0; transform: scale(0.6); transition: opacity var(--t-quick), transform var(--t-quick) var(--ease-out), background-color var(--t-quick); }
+/* The sync dot beside the app's name (script: syncDot). The words in the sync line stay the full answer. It hangs
+   off the name rather than taking a place in the row, so the header's buttons fit as they did on the narrowest phone. */
+.brand > span { position: relative; }
+.sync-dot { position: absolute; left: 100%; top: 50%; width: 6px; height: 6px; margin: -3px 0 0 6px; border-radius: 50%; pointer-events: none; background: var(--muted); opacity: 0; transform: scale(0.6); transition: opacity var(--t-quick), transform var(--t-quick) var(--ease-out), background-color var(--t-quick); }
 .sync-dot[data-state] { opacity: 1; transform: none; }
 .sync-dot[data-state="waiting"] { background: var(--accent); animation: sync-wait 1.2s ease-in-out infinite alternate; }
 .sync-dot[data-state="offline"] { background: oklch(0.8 0.15 75); }
 .sync-dot[data-state="back"] { background: var(--accent); animation: sync-back var(--t-pop) var(--spring-pop); }
 @keyframes sync-wait { from { opacity: 0.4; } }
 @keyframes sync-back { from { transform: scale(0.4); } }
-/* A segmented control has one thumb, which slides to the chosen option (a finger moved it: the snap spring). */
-.segmented { position: relative; --n: 3; }
+/* A segmented control has one thumb, which slides to the chosen option (a finger moved it: the snap spring).
+   The thumb is one cell wide, so every cell is the same size. Where the longest option cannot fit its share
+   (a narrow phone, large text), the four text sizes fold into two rows and the three ways to split stack;
+   the thumb then moves across and down. The widths below are what the longest option needs, in rem. */
+fieldset:has(> .segmented) { container-type: inline-size; }
+.segmented { position: relative; --n: 3; --cols: var(--n); --rows: 1; --c: var(--i, 0); --r: 0; grid-auto-rows: 1fr; }
+.segmented, .segmented.two, .segmented.four { grid-template-columns: repeat(var(--cols), minmax(0, 1fr)); }
 .segmented.two { --n: 2; }
 .segmented.four { --n: 4; }
-.segmented label { z-index: 1; }
+.segmented label { z-index: 1; min-width: 0; }
+.segmented span { overflow-wrap: anywhere; }
 .segmented::before {
-  content: ""; position: absolute; top: 4px; bottom: 4px; left: 4px; width: calc((100% - 8px - (var(--n) - 1) * 4px) / var(--n));
+  content: ""; position: absolute; top: 4px; left: 4px;
+  width: calc((100% - 8px - (var(--cols) - 1) * 4px) / var(--cols)); height: calc((100% - 8px - (var(--rows) - 1) * 4px) / var(--rows));
   border-radius: 12px; background: var(--surface-hi); box-shadow: var(--shadow); pointer-events: none;
-  transform: translateX(calc(var(--i, 0) * (100% + 4px))); transition: transform var(--t-snap) var(--spring-snap);
+  transform: translate(calc(var(--c) * (100% + 4px)), calc(var(--r) * (100% + 4px))); transition: transform var(--t-snap) var(--spring-snap);
 }
 .segmented:has(label:nth-child(2) > input:checked) { --i: 1; }
 .segmented:has(label:nth-child(3) > input:checked) { --i: 2; }
 .segmented:has(label:nth-child(4) > input:checked) { --i: 3; }
 .segmented:not(:has(input:checked))::before { opacity: 0; }
+@container (width < 17.5rem) {
+  .segmented.four { --cols: 2; --rows: 2; --c: 0; }
+  .segmented.four:has(label:nth-child(2n) > input:checked) { --c: 1; }
+  .segmented.four:has(label:nth-child(n+3) > input:checked) { --r: 1; }
+  .segmented:not(.two, .four) { --cols: 1; --rows: var(--n); --c: 0; --r: var(--i, 0); }
+}
 /* The room's slow drift rests while it cannot be seen: under an open list (phones) and behind a sheet. */
 @media (max-width: 899.98px) { #app[data-view="list"] #home::before { animation-play-state: paused; } }
 body.sheet-up #home::before { animation-play-state: paused; }

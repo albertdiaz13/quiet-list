@@ -341,9 +341,16 @@ const reducedMotion = async page => {
   await page.click('#open .row:nth-child(1) .check');
   await page.waitForTimeout(60);
   assert.equal((await openTexts(page)).length, 4, 'completes at once');
-  const moving = () => page.evaluate(() => document.getAnimations().filter(a => a.playState === 'running' && (a.transitionProperty ? /transform|translate|scale|rotate|clip/.test(a.transitionProperty) : a.animationName !== 'fade-in')).length);
+  // A fade is opacity only, however it was started: a transition, a named animation, or one made in script.
+  const moving = () => page.evaluate(() => document.getAnimations().filter(a => a.playState === 'running' && (a.transitionProperty ? /transform|translate|scale|rotate|clip/.test(a.transitionProperty)
+    : a.animationName ? a.animationName !== 'fade-in' : a.effect.getKeyframes().some(frame => Object.keys(frame).some(key => /transform|translate|scale|rotate|clipPath/.test(key))))).length);
   assert.equal(await moving(), 0, 'nothing moves (short fades are allowed)');
-  assert.equal(await page.locator('.row-ghost, .spark').count(), 0, 'no leaving copies or sparks');
+  assert.equal(await page.locator('.spark').count(), 0, 'no sparks');
+  // The tick is still seen: the finished task stays where it was for a beat, ticked and struck through, then fades. It never travels.
+  assert.deepEqual(await page.evaluate(() => { const copy = document.querySelector('.row-ghost'); return copy && [getComputedStyle(copy.querySelector('.card')).transform, copy.querySelector('.check input').checked, copy.classList.contains('completing')]; }),
+    ['none', true, true], 'the finished task is shown ticked, in place');
+  await page.waitForTimeout(400);
+  assert.equal(await page.locator('.row-ghost').count(), 0, 'and is gone a moment later');
   const row = await center(page, '#open .row:nth-child(1) .text');
   await page.mouse.move(row.x, row.y); await page.mouse.down(); await page.mouse.move(row.x + 80, row.y, { steps: 4 }); await page.mouse.move(row.x + 200, row.y, { steps: 4 }); await page.mouse.up();
   await page.waitForTimeout(80);
@@ -1041,7 +1048,7 @@ const settingsSheet = keyboardOpen => async page => {
     await page.check('#theme-light', { force: true });
     assert.equal(await page.getAttribute('html', 'data-theme'), 'light');
     await page.tap('#settings-close');
-    await page.reload(); await page.waitForSelector('#open .row');
+    await page.reload(); await page.waitForSelector('#lists .tile-row');       // (it starts on the screen it was left on: the Lists screen)
     assert.equal(await page.getAttribute('html', 'data-theme'), 'light');
   }
 };
@@ -1341,7 +1348,7 @@ const themesAndTextSize = async page => {
   assert.equal(await page.evaluate(() => getComputedStyle(document.documentElement).fontSize), '20px');
   assert.ok(await inView(page, '#settings-close'), 'Done still reachable at the largest text size');
   await page.tap('#settings-close');
-  await page.reload(); await page.waitForSelector('#open .row');
+  await page.reload(); await page.waitForSelector('#lists .tile-row');         // (it starts on the screen it was left on: the Lists screen)
   assert.equal(await page.getAttribute('html', 'data-theme'), 'neon');
   assert.equal(await page.getAttribute('html', 'data-size'), 'xl');
   assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), 'largest text does not overflow sideways');
@@ -2010,7 +2017,8 @@ async function renderedContrast(page, selector) {
     return out;
   }, [shown, hidden, targets]);
 }
-const settled = page => page.waitForFunction(() => !document.getAnimations().some(a => a.playState === 'running' && a.effect?.target?.closest?.('#lists')), null, { timeout: 4000 }).catch(() => {});
+// the theme veil is a passing dissolve over the old colour; measure what stays once it is gone
+const settled = page => page.waitForFunction(() => !document.querySelector('.look-veil') && !document.getAnimations().some(a => a.playState === 'running' && a.effect?.target?.closest?.('#lists')), null, { timeout: 4000 }).catch(() => {});
 const setSurface = (page, surface, glass, theme) => page.evaluate(([surface, glass, theme]) => {
   const pick = id => { const n = document.getElementById(id); n.checked = true; n.dispatchEvent(new Event('change', { bubbles: true })); };
   pick('theme-' + theme); pick('surface-' + surface);
@@ -2772,8 +2780,9 @@ const pagingHeader = async page => {
       title: rel(part('.title'), lag), count: rel(part('.count'), lag), progress: rel(part('.progress')), fill: rel(part('.progress i')), back: rel(part('.back-btn')), add: rel(part('.dock-btn.primary')),
       barOverCount: part('.progress').getBoundingClientRect().top < part('.count').getBoundingClientRect().bottom - 0.5 };
   }, selector);
+  // (ambient light that was already running, such as the glint on +, is not something the landing started)
   const moving = () => page.evaluate(() => document.getElementById('list').getAnimations({ subtree: true })
-    .filter(a => a.playState === 'running' && a.effect.getTiming().iterations !== Infinity).map(a => a.animationName || a.transitionProperty));
+    .filter(a => a.playState === 'running' && a.effect.getTiming().iterations !== Infinity && !/^shimmer/.test(a.animationName)).map(a => a.animationName || a.transitionProperty));
   const check = async label => {
     for (let step = 0; step < 4; step++) {                         // on through the lists, turning round at the last one
       const here = await page.evaluate(() => [...document.querySelectorAll('#pager button')].findIndex(dot => dot.getAttribute('aria-current')));
@@ -2786,7 +2795,9 @@ const pagingHeader = async page => {
       assert.equal(ghost.barOverCount, false, `${label}: the incoming list's bar never crosses its count (${ghost.words})`);
       assert.ok(ghost.progress[1] > ghost.count[1] + ghost.count[3], 'the bar sits below the count line');
       const clocks = await page.evaluate(() => [document.getElementById('fab'), document.querySelector('.pane.ghost .dock-btn.primary')].map(n => n.getAnimations({ subtree: true }).find(a => a.effect.pseudoElement)?.startTime));
-      assert.ok(clocks[0] != null && clocks[0] === clocks[1], 'the glint on + keeps one time across both headers');
+      // the glint on + plays twice as a screen arrives and then rests: while it plays, both headers keep one time
+      if (step === 0) assert.ok(clocks[0] != null, `${label}: the glint on + is playing as the list arrives (so the next check is not empty)`);
+      assert.ok(clocks[0] != null ? clocks[0] === clocks[1] : clocks[1] == null, `the glint on + keeps one time across both headers (${clocks})`);
       await f.to({ x: from - direction * 250, y }, 6);
       await f.up(0);
       await page.waitForFunction(() => !document.querySelector('.pane.ghost'), null, { timeout: 2000 });
@@ -3359,8 +3370,8 @@ const listSwipeStops = async page => {
   assert.deepEqual([s.zone, s.armed, s.mark, s.words], ['sweep', false, 'sweep', 'Sweep 6 done']);
   assert.ok(s.x <= -(near + 26), `the card is drawn on to the stop, ahead of the finger (${s.x})`);
   assert.notEqual(s.paint, quiet, 'the strip takes the stop\'s colour');
-  assert.deepEqual(await buzzes(), [5]);
-  assert.deepEqual((await cues(page)).filter(c => /^(tick|arm)/.test(c)), ['arm'], 'the sweep stop arms with the arming cue');
+  assert.deepEqual(await buzzes(), [6]);
+  assert.deepEqual((await cues(page)).filter(c => /^(tick|arm)/.test(c)), ['arm'], 'a stop is armed: the arming tick, once');
   const held = s.x;
   await f.to({ x: t.x - near - 74, y: t.y }, 8); await page.waitForTimeout(450);
   s = await state(1);
@@ -3377,7 +3388,7 @@ const listSwipeStops = async page => {
   await f.to({ x: t.x - far + 40, y: t.y }, 8); await page.waitForTimeout(450);
   s = await state(1);
   assert.deepEqual([s.zone, s.armed, s.words], ['sweep', false, 'Sweep 6 done']);
-  assert.deepEqual(await buzzes(), [5]);
+  assert.deepEqual(await buzzes(), [6]);
   // let go there: swept, no questions. The row is kept as it was let go: its card closes over the same gold strip
   // and words, frame after frame (the screen is redrawn underneath, and none of that may show), then all is as it began
   const gold = s.paint;
@@ -4362,6 +4373,7 @@ const cleanSweep = watched(async page => {
   await heard(page);
   await page.tap('#clear-done'); await page.waitForTimeout(5300);
   assert.equal(await page.isVisible('#moment'), false, 'it never stays in the way');
+  assert.deepEqual((await heard(page)).cues.map(c => c.replace(/:skipped$/, '')), ['cleansweep'], 'and goes quietly: the sweep had its one cue');
   assert.deepEqual(await tallies(page), [137, 12]);
   await page.tap('#back'); await page.waitForTimeout(500);
   assert.deepEqual([await page.textContent('#lists .tile-row:nth-child(1) .tile-count'), await page.textContent('#tally-chip')], ['All quiet', '137 cleared']);
@@ -4400,8 +4412,10 @@ const unlockOne = watched(async page => {
   assert.deepEqual([await tallies(page), await page.getAttribute('html', 'data-theme'), (await uiPrefs(page)).theme], [[226, 3], 'jewel', 'jewel']);
   // Later (here with Escape): nothing changes, and it waits under Rewards
   await toUnlock();
+  await heard(page);
   await page.keyboard.press('Escape'); await page.waitForTimeout(450);
   assert.deepEqual([await page.isVisible('#moment'), await page.getAttribute('html', 'data-theme')], [false, 'jewel']);
+  assert.deepEqual((await heard(page)).cues.map(c => c.replace(/:skipped$/, '')), ['dismiss'], 'sent away by the person: one soft cue, as a sheet has');
   await page.tap('#back'); await page.waitForTimeout(500);
   await page.tap('#open-rewards'); await page.waitForTimeout(500);
   assert.equal(await page.getAttribute('#rw-path .rung[data-id="deepsea"]', 'data-state'), 'open');
@@ -4461,9 +4475,10 @@ const listsScreenSweep = watched(async page => {
   assert.ok((await heard(page)).cues.includes('arm'), 'the sweep stop arms with the arming cue');
   await page.evaluate(() => {
     document.getElementById('lists').classList.add('glint');          // (as if the screen had just been come back to: its light pass still crossing)
+    const before = document.getElementById('tally-chip');
     document.addEventListener('quiet:moment', () => {
       const chip = document.getElementById('tally-chip');
-      window.__atPill = [chip.textContent, document.getElementById('tally-total').textContent, chip.classList.contains('kept'), getComputedStyle(chip).animationName,
+      window.__atPill = [chip.textContent, document.getElementById('tally-total').textContent, chip === before, getComputedStyle(chip).animationName,
         document.getAnimations().some(a => a.animationName === 'tile-in' && a.playState === 'running')];
     }, { once: true });
   });
@@ -4471,7 +4486,7 @@ const listsScreenSweep = watched(async page => {
   let said = await heard(page);
   assert.deepEqual([said.moments, said.finales, await page.getAttribute('#app', 'data-view')], [['tally'], [], 'home']);
   assert.deepEqual(await page.evaluate(() => window.__atPill), ['132 cleared', '130 cleared', true, 'none', false],
-    'one number counts up (the pill\'s; the chip is simply at the new total), the chip is drawn again without coming in again, and no tile comes in again');
+    'one number counts up (the pill\'s; the chip is simply at the new total), the chip is the same one, updated in place, and no tile comes in again');
   assert.deepEqual(await texts(page, 'tally-total', 'tally-plus'), ['132 cleared', '+2']);
   assert.equal(await page.textContent('#tally-chip'), '132 cleared', 'the count on the Lists screen moves with it');
   assert.deepEqual(await tallies(page), [132, 0]);
@@ -4803,7 +4818,9 @@ const restingContrast = async page => {
 // 12. Reduce Motion: nothing travels. The pill and the cards are simply there, with their numbers in place, the finale is
 //     not drawn, and the list's rest is the still line without the settling.
 const rewardsCalm = watched(async page => {
-  const moving = () => page.evaluate(() => document.getAnimations().filter(a => a.playState === 'running' && (a.transitionProperty ? /transform|translate|scale|rotate|clip|dash/.test(a.transitionProperty) : a.animationName !== 'fade-in')).length);
+  // (a fade the script runs, of opacity alone, is one of the short fades Reduce Motion keeps: a finished row fading where it is)
+  const moving = () => page.evaluate(() => document.getAnimations().filter(a => a.playState === 'running' && (a.transitionProperty ? /transform|translate|scale|rotate|clip|dash/.test(a.transitionProperty)
+    : a.animationName ? a.animationName !== 'fade-in' : a.effect.getKeyframes().some(k => Object.keys(k).some(p => !['offset', 'computedOffset', 'easing', 'composite', 'opacity'].includes(p))))).length);
   await page.evaluate(() => document.addEventListener('quiet:moment', () => { window.__firstTotal = document.getElementById('tally-total').textContent; }, { once: true }));
   await page.tap('#clear-done'); await page.waitForTimeout(120);
   assert.deepEqual([await page.evaluate(() => window.__firstTotal), ...(await texts(page, 'tally-total', 'tally-plus'))], ['130 cleared', '134 cleared', '+4'], 'the pill is there with the new total at once: nothing counts up');
@@ -4977,6 +4994,512 @@ const cardHoldsTheRoom = watched(async page => {
   assert.deepEqual([await page.isVisible('#moment'), await page.evaluate(() => history.state?.moment ?? null)], [false, null]);
 });
 
+/* ---------- round 8: motion and sound. States, order, interruption and what is left behind; never pixel timing ---------- */
+const leftovers = page => page.evaluate(() => document.querySelectorAll('.row-ghost, .row-copy, .leaving-copy, .sheen, .spark, .morph-plate, .morph-room, .morph-face, .is-source, .sheet-scrim, dialog.leaving, .look-veil, .pick-old, .grow-lip').length);
+// A tap that does not wait for anything to settle first (Playwright's own tap waits for the element to hold still).
+const tapNow = async (page, selector) => {
+  const p = await center(page, selector), cdp = await page.context().newCDPSession(page);
+  await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [p] }); await page.waitForTimeout(20);
+  await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] }); await cdp.detach();
+};
+const cueNames = async page => (await cues(page)).map(c => c.replace(/:skipped$/, ''));
+
+// Sheets: the entrance belongs to opening, so a drag that is let go settles once and nothing replays; a sheet can be
+// turned round either way part-way; one cue to open, one to dismiss.
+const motionSheets = async page => {
+  await page.tap('#open .row:nth-child(1) .check'); await page.waitForTimeout(500);       // (a first touch, so cues are heard)
+  await cues(page);
+  await page.tap('#list-more'); await page.waitForTimeout(600);
+  assert.deepEqual(await cueNames(page), ['sheet'], 'a sheet rises with its own small cue, once');
+  const grab = await center(page, '#list-dialog .sheet-grab');
+  const top = () => page.evaluate(() => Math.round(document.getElementById('list-dialog').getBoundingClientRect().top));
+  const rest = await top();
+  let f = await hand(page);
+  await f.down(grab); await f.to({ x: grab.x, y: grab.y + 70 }, 30); await page.waitForTimeout(160); await f.up(450);
+  assert.equal(await page.evaluate(() => document.getElementById('list-dialog').open), true, 'a slow, short drag does not dismiss');
+  assert.equal(await page.evaluate(() => document.getElementById('list-dialog').getAnimations().length), 0, 'and it has settled: nothing is running on it');
+  const tops = []; for (let i = 0; i < 6; i++) { tops.push(await top()); await page.waitForTimeout(80); }
+  assert.deepEqual(tops, tops.map(() => rest), `back where it rests and it stays there: no entrance plays again (${tops})`);
+  f = await hand(page);
+  await f.down(grab); await f.to({ x: grab.x, y: grab.y - 100 }, 10);
+  const lifted = rest - await top();
+  assert.ok(lifted > 4 && lifted < 40, `pulled up, it gives a little and no more (${lifted}px for 100px)`);
+  await f.up(500);
+  assert.equal(await top(), rest, 'and springs back');
+  await cues(page);
+  await page.tap('#list-cancel-x'); await page.waitForTimeout(60);
+  assert.equal(await page.evaluate(() => document.getElementById('list-dialog').open), false, 'closed at once (only its picture is still leaving)');
+  await page.waitForTimeout(500);
+  assert.deepEqual(await cueNames(page), ['dismiss']);
+  // turned round: closed and opened again part-way through leaving, and the other way
+  await page.tap('#list-more'); await page.waitForTimeout(500);
+  await page.tap('#list-cancel-x'); await page.waitForTimeout(40); await page.tap('#list-more'); await page.waitForTimeout(600);
+  assert.equal(await page.evaluate(() => document.getElementById('list-dialog').open), true);
+  assert.equal(await top(), rest, 'reopened while leaving: it comes back from where it was and rests in place');
+  await page.tap('#list-cancel-x'); await page.waitForTimeout(700);
+  assert.equal(await leftovers(page), 0, 'nothing is left behind: no leaving sheet, no scrim');
+  // a sheet that closes because its button did something is heard as the result, not as a dismissal
+  await cues(page);
+  await page.tap('#pick'); await page.waitForTimeout(500);
+  assert.deepEqual(await cueNames(page), ['pick'], 'pick for me: one cue');
+  await page.tap('#pick-done'); await page.waitForTimeout(600);
+  assert.deepEqual(await cueNames(page), ['done'], 'Done it: one cue');
+};
+
+// Open and Back: the tile becomes the header and back again, by transform and opacity only, with nothing left
+// behind; the other tiles never blink out; either way can be turned round.
+const motionNavigation = async page => {
+  await page.tap('#back'); await page.waitForTimeout(700);
+  await page.tap('#lists .tile-row:nth-child(3) .tile-open'); await page.waitForTimeout(500);       // (a first touch)
+  await page.tap('#back'); await page.waitForTimeout(700);
+  await cues(page);
+  const name = await page.textContent('#lists .tile-row:nth-child(3) .tile-name');
+  await page.tap('#lists .tile-row:nth-child(3) .tile-open');
+  const during = await page.evaluate(() => ({
+    plate: document.querySelectorAll('#list > .morph-plate').length,
+    clip: document.getElementById('list').getAnimations({ subtree: true }).some(a => a.effect?.getKeyframes().some(k => 'clipPath' in k)),
+    face: document.querySelectorAll('#list > .morph-face .tile-mark').length,
+    dot: getComputedStyle(document.getElementById('title'), '::before').opacity,
+  }));
+  assert.deepEqual(during, { plate: 1, clip: false, face: 1, dot: '0' }, 'the tile grows into the header as a plate, its ring rides with it, the title travels without the header\'s dot, and nothing is clipped');
+  await page.waitForTimeout(700);
+  assert.equal(await page.textContent('#title'), name);
+  assert.equal(await leftovers(page), 0, 'landed: no plate, no room layer, no hidden tile');
+  assert.equal(await page.evaluate(() => document.getElementById('list').classList.contains('morphing')), false);
+  assert.deepEqual(await cueNames(page), ['open']);
+  // Back: from the first frame the Lists screen shows, every other tile is fully there, in every frame
+  await page.evaluate(() => {
+    window.__tiles = []; window.__landing = [];
+    const t0 = performance.now();
+    const look = () => {
+      const home = document.getElementById('home');
+      if (getComputedStyle(home).visibility === 'visible') for (const row of document.querySelectorAll('#lists .tile-row:not(.is-source)')) window.__tiles.push(+getComputedStyle(row).opacity);
+      // the ring on the landing tile: on the copy riding the plate, then on the tile itself
+      const face = document.querySelector('#list > .morph-face'), row = document.querySelector('#lists .tile-row[aria-current="true"]');
+      window.__landing.push(face ? ['face', +getComputedStyle(face).opacity] : ['tile', +getComputedStyle(row.querySelector('.tile-mark')).opacity]);
+      if (performance.now() - t0 < 700) requestAnimationFrame(look);
+    };
+    requestAnimationFrame(look);
+  });
+  await page.tap('#back'); await page.waitForTimeout(800);
+  const seen = await page.evaluate(() => window.__tiles);
+  assert.ok(seen.length > 8 && seen.every(o => o === 1), `the other tiles never fade or blink (${Math.min(...seen)})`);
+  const landing = await page.evaluate(() => window.__landing), handOver = landing.findIndex(([on], i) => i > 0 && on === 'tile' && landing[i - 1][0] === 'face');
+  assert.ok(handOver > 0, `the ring rides the plate and hands over to the tile (${JSON.stringify(landing)})`);
+  assert.ok(landing[handOver - 1][1] > 0.95 && landing.slice(handOver).every(([, o]) => o === 1), `the tile never lands blank: its ring is all there as the plate stops (${JSON.stringify(landing)})`);
+  assert.equal(await leftovers(page), 0);
+  assert.deepEqual(await cueNames(page), ['back']);
+  // a tile tapped soon after landing: the other tiles do not replay anything
+  await page.waitForTimeout(300);
+  await page.tap('#lists .tile-row:nth-child(2) .tile-open');
+  assert.equal(await page.evaluate(() => [...document.querySelectorAll('#lists .tile-row')].flatMap(row => row.getAnimations()).filter(a => a.effect?.getKeyframes().some(k => 'opacity' in k)).length), 0, 'no tile fades in again');
+  await page.waitForTimeout(700);
+  // turned round: Back pressed while the tile is still becoming the header
+  await page.tap('#back'); await page.waitForTimeout(700);
+  await page.tap('#lists .tile-row:nth-child(3) .tile-open'); await page.waitForTimeout(90); await page.tap('#back'); await page.waitForTimeout(900);
+  assert.equal(await page.getAttribute('#app', 'data-view'), 'home');
+  assert.equal(await leftovers(page), 0, 'turned round part-way: it ends at the tile, with nothing left behind');
+  assert.equal(await page.isVisible('#lists .tile-row:nth-child(3) .tile-name'), true);
+};
+
+// Tasks: rows are kept across redraws; Done rows ride with their section; one cue per action; the toast is replaced
+// in place; a press shows on touch-down and lets go on travel; nothing is left behind.
+const motionTasks = async page => {
+  const tag = () => page.evaluate(() => { for (const row of document.querySelectorAll('#open .row, #done .row')) row.dataset.mark ??= Math.random().toString(36).slice(2); });
+  const marks = () => page.evaluate(() => Object.fromEntries([...document.querySelectorAll('#open .row, #done .row')].map(row => [row.dataset.id, row.dataset.mark ?? null])));
+  await page.tap('#done-toggle'); await page.waitForTimeout(500);
+  await cues(page);
+  await tag();
+  const before = await marks();
+  const doneId = await page.getAttribute('#open .row:nth-child(2)', 'data-id');
+  // A Done row moves only as its section and its neighbours move it: one way, a little at a time (it used to be
+  // moved twice, by its own glide and its section's, and lurched away from the "N done" line and back)
+  await page.evaluate(() => {
+    window.__gap = [];
+    const t0 = performance.now();
+    const look = () => {
+      const head = document.querySelector('.done-head').getBoundingClientRect().top;
+      for (const row of document.querySelectorAll('#done .row[data-mark]')) window.__gap.push([row.dataset.id, Math.round(row.getBoundingClientRect().top - head)]);
+      if (performance.now() - t0 < 700) requestAnimationFrame(look);
+    };
+    requestAnimationFrame(look);
+  });
+  await page.tap('#open .row:nth-child(2) .check'); await page.waitForTimeout(800);
+  const gaps = {};
+  for (const [id, gap] of await page.evaluate(() => window.__gap)) (gaps[id] ??= []).push(gap);
+  for (const seen of Object.values(gaps)) {
+    const steps = seen.slice(1).map((gap, i) => gap - seen[i]), total = seen.at(-1) - seen[0];
+    assert.ok(steps.every(step => step * Math.sign(total || 1) >= -1), `a Done row moves one way only (${seen})`);
+    assert.ok(Math.abs(total) < 2 || steps.every(step => Math.abs(step) <= Math.abs(total) * 0.6 + 1), `and never jumps (${seen})`);
+  }
+  const after = await marks();
+  for (const [id, mark] of Object.entries(after)) if (id !== doneId && before[id]) assert.equal(mark, before[id], 'a row that did not change is the same row afterwards');
+  assert.deepEqual(await cueNames(page), ['done']);
+  assert.equal(await page.evaluate(id => !!document.querySelector(`#done .row[data-id="${id}"]`), doneId), true);
+  // reopened: one cue, and it is back among the open tasks
+  await page.tap(`#done .row[data-id="${doneId}"] .check`); await page.waitForTimeout(700);
+  assert.deepEqual(await cueNames(page), ['undone']);
+  // two deletes in a row: the toast is on show the whole time, its words change in place
+  const swipeAway = async () => { const p = await center(page, '#open .row:nth-child(1) .text'); const f = await hand(page); await f.down(p); await f.to({ x: p.x - 230, y: p.y }, 8); await f.up(80); };
+  await swipeAway(); await page.waitForTimeout(450);
+  await page.evaluate(() => { window.__toast = []; window.__nudge = 1; const t0 = performance.now(); const look = () => { const t = document.getElementById('toast'); window.__toast.push(t.hidden ? 0 : +getComputedStyle(t).opacity); window.__nudge = Math.max(window.__nudge, new DOMMatrixReadOnly(getComputedStyle(t).transform).a); if (performance.now() - t0 < 700) requestAnimationFrame(look); }; requestAnimationFrame(look); });
+  await swipeAway(); await page.waitForTimeout(750);
+  assert.ok(Math.min(...await page.evaluate(() => window.__toast)) > 0.9, 'a second toast never blinks the first one out');
+  assert.ok(await page.evaluate(() => window.__nudge) > 1.005, 'but it nudges, so the second delete is seen to own it (and its Undo)');
+  assert.deepEqual((await cueNames(page)).filter(c => c !== 'arm'), ['delete', 'delete'], 'each delete is one cue (the arming tick is the swipe\'s own)');
+  await page.tap('#toast-undo'); await page.waitForTimeout(80);
+  assert.equal(await page.getAttribute('#toast', 'data-off'), 'quick', 'Undo: the toast is leaving at once');
+  await page.waitForTimeout(400);
+  assert.equal(await page.isHidden('#toast'), true, 'and then it is gone');
+  assert.deepEqual(await cueNames(page), ['undo']);
+  // pressed: marked as the finger lands, let go once it travels (a scroll or a swipe)
+  const p = await center(page, '#open .row:nth-child(1) .check');
+  const cdp = await page.context().newCDPSession(page);
+  await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [p] });
+  assert.equal(await page.evaluate(() => !!document.querySelector('#open .row:nth-child(1) .check[data-pressed]')), true, 'pressed on touch-down');
+  await cdp.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [{ x: p.x, y: p.y + 14 }] });
+  assert.equal(await page.evaluate(() => document.querySelectorAll('[data-pressed]').length), 0, 'let go after 8px of travel');
+  await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] }); await cdp.detach();
+  await page.waitForTimeout(400);
+  // the edit tools open and close as one move, and leave nothing behind
+  await page.tap('#open .row:nth-child(2) .text'); await page.waitForTimeout(450);
+  assert.equal(await page.locator('#open .row:nth-child(2) .edit-tools').count(), 1);
+  await page.tap('#open .row:nth-child(2) .tool-save'); await page.waitForTimeout(500);
+  assert.equal(await page.locator('.edit-tools').count(), 0);
+  // steps: ticking one leaves every other step as it was, with nothing running on it
+  const r = await center(page, '#open .row:nth-child(1) .text');
+  let f = await hand(page); await f.down(r); await f.to({ x: r.x - 60, y: r.y }, 6); await f.up(600);
+  for (const words of ['Sample step one', 'Sample step two']) { await page.keyboard.type(words); await page.keyboard.press('Enter'); await page.waitForTimeout(200); }
+  await page.evaluate(() => document.activeElement.blur()); await page.waitForTimeout(300);
+  await cues(page);
+  await page.tap('#open .row:nth-child(1) .step:nth-child(1) .check'); await page.waitForTimeout(60);
+  assert.equal(await page.evaluate(() => document.querySelector('#open .row:nth-child(1) .step:nth-child(2)').getAnimations({ subtree: true }).length), 0, 'the other step is still');
+  await page.waitForTimeout(500);
+  assert.deepEqual(await cueNames(page), ['step']);
+  await page.waitForTimeout(500);
+  assert.equal(await leftovers(page), 0, 'nothing is left behind');
+};
+
+// Launch: boot.js puts the saved look on the page before anything is drawn, and the app arrives once on the
+// screen it was left on, with no gate left over.
+const motionLaunch = async page => {
+  await page.tap('#back'); await page.waitForTimeout(600);
+  await page.tap('#open-settings'); await page.waitForTimeout(400);
+  await page.check('#theme-light', { force: true }); await page.waitForTimeout(500);
+  await page.tap('#settings-close'); await page.waitForTimeout(400);
+  // (read once the page is parsed, before the app's own script has run)
+  await page.addInitScript(() => { document.addEventListener('readystatechange', () => { if (document.readyState !== 'interactive') return; window.__first = document.documentElement.dataset.theme; window.__gated = document.documentElement.hasAttribute('data-boot'); }); });
+  await page.reload(); await page.waitForSelector('#lists .tile-row'); await page.waitForTimeout(800);
+  assert.deepEqual(await page.evaluate(() => [window.__first, window.__gated]), ['light', true], 'the saved theme is on the page from the start, and the half-built shell is held back');
+  assert.equal(await page.getAttribute('#app', 'data-view'), 'home', 'it starts on the screen it was left on');
+  assert.equal(await page.evaluate(() => document.documentElement.hasAttribute('data-boot') || !!document.getElementById('boot')), false, 'the gate is lifted and its mark is gone');
+  assert.equal(await page.isVisible('#lists .tile-row:nth-child(1)'), true);
+};
+
+// One cue for each moment that used to play two (and the haptics that go with them).
+const motionCues = async page => {
+  await page.evaluate(() => { window.__buzz = []; navigator.vibrate = pattern => { window.__buzz.push(pattern); return true; }; });
+  await page.tap('#open .row:nth-child(1) .check'); await page.waitForTimeout(500);
+  await cues(page);
+  await page.tap('#back'); await page.waitForTimeout(600); await cues(page);
+  if (await page.isVisible('#due-open')) { await page.tap('#due-open'); await page.waitForTimeout(500); assert.deepEqual(await cueNames(page), ['sheet'], 'Today: one cue'); await page.tap('#agenda-dialog [data-close]'); await page.waitForTimeout(500); await cues(page); }
+  await page.tap('#lists .tile-row:nth-child(1) .tile-open'); await page.waitForTimeout(600); await cues(page);
+  // move to another list
+  await page.tap('#open .row:nth-child(1) .text'); await page.waitForTimeout(300);
+  await page.tap('#open .row:nth-child(1) .tool-move'); await page.waitForTimeout(500); await cues(page);
+  await page.evaluate(() => { window.__buzz.length = 0; });
+  await page.tap('#move-dialog .target-btn'); await page.waitForTimeout(600);
+  assert.deepEqual(await cueNames(page), ['move'], 'moving a task: one cue');
+  assert.deepEqual(await page.evaluate(() => window.__buzz), [8]);
+  // star: its own voice
+  await page.tap('#open .row:nth-child(2) .text'); await page.waitForTimeout(300);
+  await page.tap('#open .row:nth-child(2) .tool-star'); await page.waitForTimeout(500);
+  assert.deepEqual(await cueNames(page), ['star']);
+};
+
+// Back can be turned round by the tile it is folding into: that tile is only unpainted while it lands, so it still
+// takes a tap and keeps the focus Back gives it. Turned toward another tile, the first move lands and nothing of it
+// is left: no tile stays unpainted.
+const motionTurnRound = async page => {
+  await page.tap('#back'); await page.waitForTimeout(700);
+  await page.tap('#lists .tile-row:nth-child(2) .tile-open'); await page.waitForTimeout(700);
+  const second = await page.textContent('#title'), third = await page.textContent('#lists .tile-row:nth-child(3) .tile-name');
+  const duringFold = () => page.evaluate(() => {
+    window.__fold = null;
+    addEventListener('click', event => { if (event.target.closest('.tile-open')) window.__fold ??= document.getElementById('list').classList.contains('folding'); }, { capture: true });
+  });
+  const folding = () => page.waitForFunction(() => document.getElementById('list').classList.contains('folding'), null, { polling: 'raf' });
+  // the same tile, tapped while the header is still folding into it
+  await duringFold();
+  await tapNow(page, '#back'); await folding();
+  const hit = await page.evaluate(() => { const r = document.querySelector('#lists .tile-row.is-source .tile-name').getBoundingClientRect(); return document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2)?.closest('.tile-open') ? 'tile' : 'missed'; });
+  assert.equal(hit, 'tile', 'the tile being landed on still takes a touch');
+  await tapNow(page, '#lists .tile-row:nth-child(2) .tile-open'); await page.waitForTimeout(900);
+  assert.equal(await page.evaluate(() => window.__fold), true, '(the tap came while the fold was running)');
+  assert.equal(await page.getAttribute('#app', 'data-view'), 'list', 'a change of mind mid-fold opens the list again');
+  assert.equal(await page.textContent('#title'), second);
+  assert.equal(await leftovers(page), 0);
+  // another tile, tapped while the header is folding into this one
+  await duringFold();
+  await tapNow(page, '#back'); await folding();
+  await tapNow(page, '#lists .tile-row:nth-child(3) .tile-open'); await page.waitForTimeout(900);
+  assert.equal(await page.evaluate(() => window.__fold), true, '(the tap came while the fold was running)');
+  assert.equal(await page.textContent('#title'), third, 'the other list opens');
+  assert.equal(await leftovers(page), 0, 'no tile is left unpainted, no plate, no copy');
+  await page.tap('#back'); await page.waitForTimeout(800);
+  assert.deepEqual(await page.$$eval('#lists .tile-row', rows => rows.map(row => getComputedStyle(row).opacity)), (await page.$$eval('#lists .tile-row', rows => rows.map(() => '1'))), 'every tile is there and can be tapped');
+  // Back from the keyboard: the focus lands on the tile and stays there through the fold
+  await page.tap('#lists .tile-row:nth-child(2) .tile-open'); await page.waitForTimeout(800);
+  await page.focus('#back'); await page.keyboard.press('Enter');
+  const focused = [];
+  for (let i = 0; i < 6; i++) { focused.push(await page.evaluate(() => document.activeElement.closest('.tile-row')?.querySelector('.tile-name').textContent ?? document.activeElement.tagName)); await page.waitForTimeout(60); }
+  assert.deepEqual(focused, focused.map(() => second), `Back keeps the keyboard's place on the list's tile (${focused})`);
+};
+
+// A task swipe let go short of its stop glides home over several frames and never past it (a press rule once
+// replaced the card's spring and it jumped home in one frame).
+const motionSwipeHome = async page => {
+  const c = await center(page, '#open .row:nth-child(2) .text');
+  await page.evaluate(() => {
+    const card = document.querySelector('#open .row:nth-child(2) > .card');
+    window.__xs = []; const t0 = performance.now();
+    const look = () => { window.__xs.push(Math.round(new DOMMatrixReadOnly(getComputedStyle(card).transform).m41)); if (performance.now() - t0 < 1200) requestAnimationFrame(look); };
+    requestAnimationFrame(look);
+  });
+  const f = await hand(page); await f.down({ x: c.x - 60, y: c.y }); await f.to({ x: c.x + 10, y: c.y }, 8); await f.up(900);
+  const xs = await page.evaluate(() => window.__xs), peak = Math.max(...xs), home = xs.slice(xs.indexOf(peak));
+  assert.ok(peak > 50, `the card followed the finger (${peak}px)`);
+  assert.equal(await page.locator('#open .row:nth-child(2)[data-done]').count(), 0, 'short of the stop: nothing is done');
+  const between = home.filter(x => x > 0 && x < peak).length;
+  assert.ok(between >= 4 && home.at(-1) === 0, `it glides home over several frames, not one (${home.join(' ')})`);
+  assert.ok(home.every(x => x >= 0), `and never past home, which would show the other side's colour (${home.join(' ')})`);
+};
+// With a mouse, a card follows the pointer exactly while it is dragged (a hover rule once gave its transform a
+// delayed transition, so it froze and then jumped), then glides home.
+const motionMouseSwipe = async page => {
+  const box = await page.locator('#open .row:nth-child(1) .text').boundingBox(), y = box.y + box.height / 2, x0 = box.x + 20;
+  const shown = () => page.evaluate(() => Math.round(new DOMMatrixReadOnly(getComputedStyle(document.querySelector('#open .row:nth-child(1) > .card')).transform).m41));
+  await page.mouse.move(x0, y); await page.mouse.down();
+  const behind = [];
+  for (let i = 1; i <= 10; i++) { await page.mouse.move(x0 + i * 6, y); await page.waitForTimeout(16); if (i >= 2) behind.push(i * 6 - await shown()); }
+  assert.deepEqual(behind, behind.map(() => 0), `the card is under the pointer at every step (${behind})`);
+  await page.waitForTimeout(150); await page.mouse.up(); await page.waitForTimeout(700);
+  assert.equal(await shown(), 0, 'let go short of the stop: home again');
+  assert.equal(await page.locator('#open .row[data-done]').count(), 0);
+};
+// A tap ticks the box the finger came down on. Tapping the next task while it closes up (it moves fast at first)
+// once ticked the task after it, which had slid under the resting finger by the time it lifted.
+const motionTickTarget = async page => {
+  for (const after of [60, 100, 140]) {
+    await page.reload(); await page.waitForSelector('#open .row'); await page.waitForTimeout(450);
+    const [first, second, third] = await page.$$eval('#open .row .t', n => n.slice(0, 3).map(x => x.textContent));
+    await tapNow(page, '#open .row:nth-child(1) .check'); await page.waitForTimeout(after);
+    // the next task, wherever it is drawn right now
+    const p = await page.evaluate(name => { const b = [...document.querySelectorAll('#open .row')].find(r => r.querySelector('.t').textContent === name).querySelector('.check').getBoundingClientRect(); return { x: b.x + b.width / 2, y: b.y + b.height / 2 }; }, second);
+    const cdp = await page.context().newCDPSession(page);
+    await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [p] }); await page.waitForTimeout(45);
+    await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] }); await cdp.detach();
+    await page.waitForTimeout(900);
+    const done = await page.$$eval('#done .row .t', n => n.map(x => x.textContent));
+    assert.ok(done.includes(first) && done.includes(second), `${after}ms: the task under the finger is ticked (${done})`);
+    assert.ok(!done.includes(third), `${after}ms: and not the one that slid under it (${done})`);
+    await page.evaluate(() => localStorage.removeItem('quiet-list-v1'));      // the next round starts from the same tasks
+  }
+};
+// Every everyday move at 4x, from Long Animation Frames (frames over 50ms): the frame that answers the touch (the
+// wait before anything moves, which holds the tap's own handler) and the worst other long frame while something is
+// still moving (a hitch). Both are reported for every move; the hitch is held to a bound. A long frame after the
+// motion has finished (work left for when nothing moves) is not a hitch and is reported apart.
+const motionFrameBudget = async page => {
+  const cdp = await page.context().newCDPSession(page);
+  await page.evaluate(() => { window.__loaf = []; new PerformanceObserver(list => { for (const e of list.getEntries()) window.__loaf.push({ start: e.startTime, end: e.startTime + e.duration, input: e.scripts.some(s => s.invokerType === 'event-listener' && /click|change|pointer|touch/.test(s.invoker)) }); }).observe({ type: 'long-animation-frame' }); });
+  await tapNow(page, '#pager'); await page.waitForTimeout(400);
+  await cdp.send('Emulation.setCPUThrottlingRate', { rate: 4 });
+  await page.waitForTimeout(400);
+  const moves = [['tick', '#open .row:nth-child(1) .check'], ['sheet open', '#list-more'], ['sheet close', '#list-cancel-x'], ['back', '#back'], ['open list', '#lists .tile-row:nth-child(2) .tile-open'], ['back again', '#back']];
+  const report = {};
+  try {
+    for (const [name, selector] of moves) {
+      await page.evaluate(() => {
+        // when a move was last seen running: everyday moves are 600ms or less (the room's drift, the button's shimmer
+        // and the tiles' light pass are slower ambient light, drawn on the compositor whatever the page is doing)
+        const moving = () => document.getAnimations().some(a => a.playState === 'running' && a.effect?.getComputedTiming().duration <= 600);
+        window.__loaf.length = 0; window.__movedUntil = 0; window.__clickAt = null;
+        addEventListener('click', () => { window.__clickAt ??= performance.now(); }, { capture: true, once: true });
+        const until = performance.now() + 1500;
+        const look = () => { if (moving()) window.__movedUntil = performance.now(); if (performance.now() < until) requestAnimationFrame(look); };
+        requestAnimationFrame(look);
+      });
+      await page.waitForTimeout(100);
+      await tapNow(page, selector);
+      await page.waitForTimeout(1500);
+      const { loaf, movedUntil, clickAt } = await page.evaluate(() => ({ loaf: window.__loaf.slice(), movedUntil: window.__movedUntil, clickAt: window.__clickAt }));
+      assert.ok(clickAt, `${name}: the tap landed`);
+      const ms = list => Math.round(Math.max(0, ...list.map(f => f.end - f.start)));
+      const answer = loaf.filter(f => f.input), rest = loaf.filter(f => !f.input && f.end > clickAt);
+      report[name] = { answer: ms(answer), hitch: ms(rest.filter(f => f.start < movedUntil)), afterwards: ms(rest.filter(f => f.start >= movedUntil)) };
+      if (process.env.FRAMES) console.log(name, Math.round(movedUntil - clickAt), JSON.stringify(loaf.map(f => [Math.round(f.start - clickAt), Math.round(f.end - f.start), f.input])));
+    }
+  } finally { await cdp.send('Emulation.setCPUThrottlingRate', { rate: 1 }); }
+  console.log('   long frames per move, CPU slowed 4x (ms; 0 = none over 50):', JSON.stringify(report));
+  for (const [name, r] of Object.entries(report)) assert.ok(r.hitch <= 75, `${name}: no frame over 75ms while it moves (${JSON.stringify(r)})`);
+};
+// On a narrow phone at every text size, each segmented control's thumb covers exactly the chosen option, and no
+// option's words spill out of its cell (the thumb once assumed equal cells while the words sized them).
+const motionSegmentThumb = async page => {
+  const measure = () => page.evaluate(() => {
+    const wrong = [];
+    for (const s of [...document.querySelectorAll('.segmented')].filter(s => s.offsetParent)) {
+      const was = s.querySelector('input:checked');
+      for (const input of s.querySelectorAll('input')) {
+        input.checked = true;
+        getComputedStyle(s, '::before').transform;
+        for (const a of document.getAnimations()) if (a.effect?.target === s && a.effect.pseudoElement === '::before') a.finish();
+        const box = s.getBoundingClientRect(), cell = input.parentElement.getBoundingClientRect(), thumb = getComputedStyle(s, '::before');
+        const m = new DOMMatrixReadOnly(thumb.transform);
+        const off = Math.max(Math.abs(parseFloat(thumb.left) + m.m41 - (cell.left - box.left)), Math.abs(parseFloat(thumb.top) + m.m42 - (cell.top - box.top)),
+          Math.abs(parseFloat(thumb.width) - cell.width), Math.abs(parseFloat(thumb.height) - cell.height));
+        const words = input.nextElementSibling;
+        if (off > 1) wrong.push(`${s.id}/${input.value}: thumb ${off.toFixed(1)}px off`);
+        if (words.scrollWidth > words.clientWidth + 1) wrong.push(`${s.id}/${input.value}: words spill`);
+      }
+      if (was) was.checked = true;
+    }
+    return wrong;
+  });
+  for (const size of ['s', 'm', 'l', 'xl']) {
+    await page.evaluate(size => localStorage.setItem('quiet-list-ui', JSON.stringify({ size })), size);
+    await page.reload(); await page.waitForSelector('#open .row'); await page.waitForTimeout(450);
+    await page.tap('#list-more'); await page.waitForTimeout(450);
+    await page.tap('#paste-open'); await page.waitForTimeout(500);
+    assert.deepEqual(await measure(), [], `Smart paste at text size ${size}`);
+    await page.keyboard.press('Escape'); await page.waitForTimeout(500);
+    await page.tap('#back'); await page.waitForTimeout(450);
+    const brand = () => page.evaluate(() => Math.round(document.querySelector('.brand').getBoundingClientRect().width));
+    const withDot = await brand();
+    await page.evaluate(() => { document.getElementById('sync-dot').hidden = true; });
+    assert.equal(await brand(), withDot, `the sync dot takes no room in the top bar (size ${size})`);
+    await page.evaluate(() => { document.getElementById('sync-dot').hidden = false; });
+    await page.tap('#open-settings'); await page.waitForTimeout(500);
+    assert.deepEqual(await measure(), [], `Settings at text size ${size}`);
+    await page.keyboard.press('Escape'); await page.waitForTimeout(500);
+    await page.tap('.tile-row:first-child .tile-open'); await page.waitForTimeout(600);
+  }
+};
+// The quick-add sheet as a date chip arrives, leaves, and is taken by Enter part-way through arriving: nothing is
+// laid out again frame by frame (no size or place animates), the top edge glides to its new place without a jump,
+// the footer and its buttons stay put, the body never draws over the footer, and nothing is left once it settles.
+const motionSheetGrows = async page => {
+  await page.tap('#back'); await page.waitForTimeout(600);
+  const t = await center(page, '#lists .tile-row:nth-child(2) .tile-open');
+  await finger(page, [t, { x: t.x + 170, y: t.y }]);
+  assert.equal(await page.isVisible('#quick-dialog'), true);
+  await page.keyboard.type('Call the plumber'); await page.waitForTimeout(300);
+  const top = () => page.evaluate(() => Math.round(document.getElementById('quick-dialog').getBoundingClientRect().top));
+  const watch = () => page.evaluate(() => new Promise(done => {
+    const sheet = document.getElementById('quick-dialog'), foot = sheet.querySelector('.sheet-foot'), body = sheet.querySelector('.sheet-body');
+    const frames = [], props = new Set(), t0 = performance.now();
+    const step = now => {
+      for (const a of sheet.getAnimations({ subtree: true })) for (const k of a.effect.getKeyframes()) for (const p of Object.keys(k)) props.add(p);
+      const cut = (/inset\(([^)]*)\)/.exec(getComputedStyle(body).clipPath)?.[1] ?? '').split(/\s+/).filter(Boolean).map(parseFloat);
+      frames.push({ at: now, top: sheet.getBoundingClientRect().top, foot: foot.getBoundingClientRect().top, bottom: body.getBoundingClientRect().bottom - (cut[cut.length >= 3 ? 2 : 0] || 0) });
+      if (performance.now() - t0 < 900) requestAnimationFrame(step);
+      else done({ frames, props: [...props], left: [sheet, foot, body].flatMap(n => n.getAnimations()).length, held: sheet.style.minHeight });
+    };
+    requestAnimationFrame(step);
+  }));
+  const check = (what, seen, from, to) => {
+    assert.deepEqual(seen.props.filter(p => /height|width|top|bottom|left|right|margin|padding|inset/i.test(p)), [], `${what}: no size or place in the layout animates (${seen.props})`);
+    const feet = seen.frames.map(f => Math.round(f.foot));
+    assert.ok(Math.max(...feet) - Math.min(...feet) <= 1, `${what}: the footer and its buttons stay where they are (${[...new Set(feet)]})`);
+    assert.ok(seen.frames.every(f => f.bottom <= f.foot + 1), `${what}: the body never draws over the footer`);
+    const tops = seen.frames.map(f => Math.round(f.top));
+    assert.ok(Math.abs(tops[0] - from) <= 1 && Math.abs(tops.at(-1) - to) <= 1, `${what}: the top edge goes from ${from} to ${to} (${tops[0]} to ${tops.at(-1)})`);
+    assert.ok(new Set(tops).size > 4, `${what}: it glides, over several frames (${[...new Set(tops)]})`);
+    // no faster than the drawer curve can carry it (a jump is a whole chip's height in one frame)
+    seen.frames.slice(1).forEach((f, i) => { const step = Math.abs(f.top - seen.frames[i].top), gap = f.at - seen.frames[i].at;
+      assert.ok(step <= 0.5 * gap + 4, `${what}: no jump on the way (${step.toFixed(1)}px in ${gap.toFixed(0)}ms)`); });
+    assert.equal(seen.left, 0, `${what}: nothing is still running on the sheet once it has settled`);
+    assert.equal(seen.held, '', `${what}: and it is not held at any height`);
+  };
+  const rest = await top();
+  let seen = watch(); await page.keyboard.type(' tomorrow');
+  seen = await seen;
+  assert.equal(await page.isVisible('#quick-when'), true, 'the date chip shows');
+  const grown = await top();
+  assert.ok(rest - grown > 20, `the sheet is taller with the chip (${rest} to ${grown})`);
+  check('chip arrives', seen, rest, grown);
+  seen = watch(); for (let i = 0; i < 9; i++) await page.keyboard.press('Backspace');
+  check('chip leaves', await seen, grown, rest);
+  // turned round: Enter takes the date while the sheet is still growing for it
+  seen = watch(); await page.keyboard.type(' tomorrow'); await page.waitForTimeout(80); await page.keyboard.press('Enter');
+  seen = await seen;
+  check('chip taken by Enter part-way', seen, rest, rest);
+  assert.equal(await page.isVisible('#quick-when'), false);
+  assert.match(await page.textContent('#quick-status'), /Added/);
+};
+// A card opening for editing grows to its new height with a whole lower edge on every frame: round corners, border
+// and ring travel down with it (a short stand-in, its lip), never a box cut off flat; the lip always meets the cut
+// exactly, and nothing of it is left once the card is open.
+const motionEditEdge = async page => {
+  await page.evaluate(() => {
+    window.__edge = [];
+    const step = () => {
+      const card = document.querySelector('#open .card.editing'), lip = document.querySelector('.grow-lip');
+      if (card) {
+        const box = card.getBoundingClientRect(), cut = parseFloat(getComputedStyle(card).getPropertyValue('--grow-cut')) || 0;
+        const edge = lip?.getBoundingClientRect();
+        window.__edge.push({ clip: getComputedStyle(card).clipPath, shown: box.bottom - cut, lipTop: edge?.top, lipBottom: edge?.bottom, round: getComputedStyle(lip ?? card).borderBottomLeftRadius });
+      }
+      if (!card || window.__edge.length < 40) requestAnimationFrame(step);
+    };
+    requestAnimationFrame(step);
+  });
+  await page.tap('#open .row:nth-child(2) .text'); await page.waitForTimeout(800);
+  const frames = await page.evaluate(() => window.__edge);
+  const moving = frames.filter(f => f.clip !== 'none');
+  assert.ok(moving.length >= 4, `the card is seen growing over several frames (${moving.length})`);
+  for (const f of moving) {
+    assert.ok(f.lipBottom != null, `while it grows, its lower edge is drawn on every frame (${f.clip})`);
+    assert.ok(Math.abs(f.lipBottom - f.shown) < 0.6, `and meets the cut exactly (${f.lipBottom.toFixed(1)} vs ${f.shown.toFixed(1)})`);
+    assert.ok(parseFloat(f.round) > 4, `with the card's round corners (${f.round})`);
+  }
+  assert.ok(moving.some((f, i) => i && f.lipBottom > moving[i - 1].lipBottom + 2), 'the edge travels down');
+  assert.equal(frames.at(-1).clip, 'none', 'once open, the card is whole and uncut');
+  assert.equal(await leftovers(page), 0, 'and its lip is gone');
+};
+// Match phone, before the stylesheet has arrived (boot.js only): the page is already in the phone's look. A phone
+// that has turned light since last time is light at once, and from then on each look opens in its own room colour.
+const motionAutoBoot = async page => {
+  const context = page.context(), root = () => page.evaluate(() => ({ scheme: document.documentElement.style.colorScheme, bg: document.documentElement.style.backgroundColor, booting: document.documentElement.hasAttribute('data-boot') }));
+  const early = async scheme => {
+    const url = page.url();
+    await page.evaluate(async () => { for (const worker of await navigator.serviceWorker?.getRegistrations() ?? []) await worker.unregister(); });     // (so the stylesheet comes from the network, late)
+    await page.goto(new URL('model.js', url).href);     // (a plain page of the same site: the app is closed)
+    await page.emulateMedia({ colorScheme: scheme });     // (the phone turns while the app is closed)
+    await context.route(/style\.css/, async route => { await new Promise(r => setTimeout(r, 1500)); await route.continue().catch(() => {}); });
+    await page.goto(url, { waitUntil: 'commit' }); await page.waitForTimeout(400);
+    const seen = await root();
+    await context.unroute(/style\.css/);
+    await page.waitForSelector('#app:not([hidden])'); await page.waitForTimeout(1600);
+    return seen;
+  };
+  const rooms = () => page.evaluate(() => JSON.parse(localStorage.getItem('quiet-list-look')).rooms ?? {});
+  assert.equal(await page.getAttribute('html', 'data-theme'), 'jewel');
+  let seen = await early('light');
+  assert.equal(seen.booting, true, '(seen before the app has drawn anything)');
+  assert.equal(seen.scheme, 'light', 'a phone that has turned light: the page is light before the stylesheet arrives');
+  assert.equal(seen.bg, '', 'and not in the dark room colour it was last seen in');
+  const both = await rooms();
+  assert.ok(both.jewel && both.light && both.jewel !== both.light, `a room colour is kept for each look (${JSON.stringify(both)})`);
+  seen = await early('light');
+  assert.equal(seen.bg, await page.evaluate(hex => { const d = document.createElement('div'); d.style.color = hex; return d.style.color; }, both.light), 'the light look opens in its own room colour');
+  seen = await early('dark');
+  assert.equal(seen.scheme, 'dark');
+  assert.equal(seen.bg, await page.evaluate(hex => { const d = document.createElement('div'); d.style.color = hex; return d.style.color; }, both.jewel), 'and the dark look in its own');
+  assert.deepEqual(await root(), { scheme: '', bg: '', booting: false }, 'once the app has drawn, the stylesheet holds both');
+};
+
 (async () => {
   const { startServer } = await import('../server/node.js');
   ({ sample } = await import('../dist/model.js'));
@@ -5086,6 +5609,21 @@ const cardHoldsTheRoom = watched(async page => {
   await run('Rewards on a 320px phone at the largest text size: pill, cards, rings, path, note and locks fit', { ...devices['iPhone SE'], viewport: { width: 320, height: 568 }, fixture: rewardData({ open: 2, done: 36 }) }, smallLargeText);
   await run('Rewards: a sweep that comes to less elsewhere takes back what was put to use from it', { ...devices['iPhone 13'], fixture: rewardData({ open: 1, done: 5, stats: { swept: 226, sweeps: 3 } }) }, countedForLess);
   await run('Rewards: a card holds the room (desktop)', { ...desktop, fixture: rewardData({ open: 1, done: 5, stats: { swept: 226, sweeps: 3 } }) }, cardHoldsTheRoom);
+  // round 8: motion and sound
+  await run('Motion: sheets settle once, turn round either way, one cue each', devices['iPhone 13'], motionSheets);
+  await run('Motion: tile into header and back, nothing clipped, nothing left, tiles never blink', devices['iPhone 13'], motionNavigation);
+  await run('Motion: rows kept across redraws, Done rides with its section, toast replaced in place, presses', devices['iPhone 13'], motionTasks);
+  await run('Motion: launch in the saved look, on the saved screen', devices['iPhone 13'], motionLaunch);
+  await run('Motion: one cue for each moment', devices['iPhone 13'], motionCues);
+  await run('Motion: Back turned round by a tap on either tile; focus kept on the tile', devices['iPhone 13'], motionTurnRound);
+  await run('Motion: a short task swipe glides home (phone)', devices['iPhone 13'], motionSwipeHome);
+  await run('Motion: a task card follows the mouse 1:1 (desktop)', desktop, motionMouseSwipe);
+  await run('Motion: the segmented thumb sits on the chosen option, 320 wide, every text size', { ...devices['iPhone 13'], viewport: { width: 320, height: 568 } }, motionSegmentThumb);
+  await run('Motion: a tap ticks the task the finger came down on, while the rows close up', devices['iPhone 13'], motionTickTarget);
+  await run('Frame times per everyday move, CPU slowed 4x (Motion)', devices['Pixel 7'], motionFrameBudget);
+  await run('Motion: a sheet that changes height moves by transform and clip, its buttons held still (phone)', devices['Pixel 7'], motionSheetGrows);
+  await run('Motion: a card opening for editing has a whole lower edge on every frame', devices['iPhone 13'], motionEditEdge);
+  await run('Motion: Match phone opens in the phone\'s look before the stylesheet arrives', { ...devices['iPhone 13'], colorScheme: 'dark', theme: 'auto' }, motionAutoBoot);
   if (!process.env.ONLY || /account|sync/i.test(process.env.ONLY)) await accountFlows();
   running.server.close(); previewServer.close();
   for (const r of results) console.log(r.join('  '));

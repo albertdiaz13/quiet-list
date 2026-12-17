@@ -5,3 +5,4 @@ data/
 tests/fail-*.png
 .review/
 .impeccable/
+shots/

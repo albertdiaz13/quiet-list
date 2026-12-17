@@ -36,18 +36,24 @@ const score = v => ({
   undone: () => v.chime([10, 5], { gap: 0.07, length: 0.16, level: 0.12 }),
   delete: () => { v.tone({ from: 440, to: 130, length: 0.2, level: 0.18, shape: 'triangle' }); v.air({ length: 0.16, from: 1800, to: 500, level: 0.04 }); },
   undo: () => { v.tone({ from: 180, to: 520, length: 0.18, level: 0.16, shape: 'triangle' }); v.tone({ at: 0.12, from: NOTE(12), length: 0.16, level: 0.1 }); },
-  lift: () => v.tone({ from: 260, to: 390, length: 0.07, level: 0.14, shape: 'triangle' }),
-  drop: () => { v.tone({ from: 300, to: 170, length: 0.09, level: 0.2, shape: 'triangle' }); v.tone({ at: 0.01, from: 900, to: 600, length: 0.04, level: 0.05 }); },
+  // lift, drop and nope are low, lower than a phone's small speaker carries well. Each has a quiet partial two
+  // octaves up on the same envelope, so its shape is still heard where its body is not.
+  lift: () => { v.tone({ from: 260, to: 390, length: 0.07, level: 0.14, shape: 'triangle' }); v.tone({ from: 1040, to: 1560, length: 0.07, level: 0.035 }); },
+  drop: () => { v.tone({ from: 300, to: 170, length: 0.09, level: 0.2, shape: 'triangle' }); v.tone({ from: 1200, to: 680, length: 0.09, level: 0.05 }); v.tone({ at: 0.01, from: 900, to: 600, length: 0.04, level: 0.05 }); },
   // Each list has its own note, so moving between lists plays a little scale.
   nav: ({ index = 0, direction = 1 } = {}) => {
-    v.air({ length: 0.16, from: direction > 0 ? 700 : 2400, to: direction > 0 ? 2400 : 700, level: 0.05 });
-    v.chime([PENTATONIC[index % PENTATONIC.length]], { at: 0.05, length: 0.26, level: 0.13 });
+    // (paging is travel, so it sits a rung under adding a task)
+    v.air({ length: 0.16, from: direction > 0 ? 700 : 2400, to: direction > 0 ? 2400 : 700, level: 0.035 });
+    v.chime([PENTATONIC[index % PENTATONIC.length]], { at: 0.05, length: 0.26, level: 0.085 });
   },
   open: () => v.chime([5, 12], { gap: 0.04, length: 0.12, level: 0.1 }),
   back: () => v.chime([12, 5], { gap: 0.04, length: 0.12, level: 0.1 }),
   pop: () => v.tone({ from: 520, to: 780, length: 0.06, level: 0.12 }),
   close: () => v.tone({ from: 700, to: 460, length: 0.06, level: 0.1 }),
-  nope: () => { v.tone({ from: 150, length: 0.07, level: 0.2, shape: 'triangle' }); v.tone({ at: 0.1, from: 130, length: 0.09, level: 0.2, shape: 'triangle' }); },
+  nope: () => {
+    v.tone({ from: 150, length: 0.07, level: 0.2, shape: 'triangle' }); v.tone({ at: 0.1, from: 130, length: 0.09, level: 0.2, shape: 'triangle' });
+    v.tone({ from: 600, length: 0.07, level: 0.05 }); v.tone({ at: 0.1, from: 520, length: 0.09, level: 0.05 });
+  },
   spread: () => { v.tone({ from: 300, to: 520, length: 0.09, level: 0.1, shape: 'triangle' }); v.air({ length: 0.1, from: 600, to: 1800, level: 0.03 }); },
   move: () => { v.air({ length: 0.18, from: 500, to: 2600, level: 0.05 }); v.chime([10, 15], { at: 0.06, gap: 0.05, length: 0.16, level: 0.11 }); },
   // A step is smaller than a task, so its note is too: one soft, short blip.
@@ -58,6 +64,8 @@ const score = v => ({
   streak: () => { v.chime([0, 4, 7, 12], { gap: 0.08, length: 0.3, level: 0.15 }); v.chime([16, 19], { at: 0.36, gap: 0.08, length: 0.5, level: 0.12 }); },
   // A due date is set: a soft two-note bell.
   due: () => { v.chime([12, 19], { gap: 0.09, length: 0.3, level: 0.12 }); },
+  // A star: one bright note with a glint of air, its own voice (it used to borrow the due bell).
+  star: () => { v.chime([19], { length: 0.2, level: 0.1 }); v.air({ at: 0.02, length: 0.16, from: 3500, to: 7500, level: 0.014 }); },
   pick: () => v.chime([15, 10, 12, 19], { gap: 0.06, length: 0.14, level: 0.11 }),
   // A brush of air across the strings, then a bright little lift: done tasks swept away. The more tasks
   // go at once, the longer the brush and the further up the run reaches (two or three: the original).
@@ -84,8 +92,9 @@ const score = v => ({
     v.chime([27], { at: 0.42, length: 0.7, level: 0.11 });
     v.air({ at: 0.36, length: 0.6, from: 3000, to: 8000, level: 0.025 });
   },
-  // A gesture reaches the point where letting go will act: the smallest tick there is.
-  arm: () => v.tone({ from: 2000, to: 1600, length: 0.02, level: 0.05 }),
+  // A gesture reaches the point where letting go will act: the smallest tick there is, but one that can be heard.
+  // On an iPhone, which cannot vibrate, it is the only sign besides the picture that a gesture is armed.
+  arm: () => v.tone({ from: 2000, to: 1600, length: 0.028, level: 0.1 }),
   // A sheet rises or leaves: softer than open and back, which belong to whole screens.
   sheet: () => { v.air({ length: 0.12, from: 500, to: 1500, level: 0.03 }); v.chime([5], { at: 0.02, length: 0.12, level: 0.06 }); },
   dismiss: () => { v.air({ length: 0.12, from: 1500, to: 500, level: 0.03 }); v.chime([0], { at: 0.02, length: 0.1, level: 0.05 }); },
@@ -151,7 +160,8 @@ const VOICES = {
     const room = s.room({ ceiling: 4600, echo: 0.11, wet: 0.2 }), pulse = s.pulse(0.25);
     const blip = (at, hz, length, level) => s.osc(room, { at, from: hz, length, level, shape: pulse, attack: 0.002 });
     return {
-      tone: ({ shape, level = 0.2, ...note }) => s.osc(room, { ...note, shape: shape === 'triangle' ? shape : pulse, level: level * (shape === 'triangle' ? 1.3 : 0.9), attack: 0.002, steps: 5 }),
+      // (a note under 40ms is over before this voice has spoken, so the shortest ones are lifted to be heard at all)
+      tone: ({ shape, level = 0.2, ...note }) => s.osc(room, { ...note, shape: shape === 'triangle' ? shape : pulse, level: level * (shape === 'triangle' ? 1.3 : 0.9) * ((note.length ?? 0.12) < 0.04 ? 1.6 : 1), attack: 0.002, steps: 5 }),
       air: ({ level = 0.08, ...breath }) => s.hiss(room, { ...breath, level: level * 0.9, q: 0.8, rate: 0.22 }),
       // a run's last note jumps an octave, the way a coin does; a held note is a quieter pulse left on
       strike: (step, { at, length, level, last, hold = 0 }) => {
@@ -168,7 +178,8 @@ const VOICES = {
   hush: s => {
     const room = s.room({ level: 0.45, ceiling: 2600, tail: 1.1, wet: 0.3 });
     return {
-      tone: ({ length = 0.12, level = 0.2, ...note }) => s.osc(room, { ...note, length: length * 1.25, level: level * 0.9, attack: Math.min(0.014, length * 0.4) }),
+      // (the shortest notes are lifted a little: swelled in this softly they would otherwise be gone before they are heard)
+      tone: ({ length = 0.12, level = 0.2, ...note }) => s.osc(room, { ...note, length: length * 1.25, level: level * 0.9 * (length < 0.04 ? 1.6 : 1), attack: Math.min(0.014, length * 0.4) }),
       air: ({ from = 900, to = 2400, level = 0.08, ...breath }) => s.hiss(room, { ...breath, from: from * 0.6, to: to * 0.6, level: level * 0.8, q: 0.8, swell: 0.45 }),
       strike: (step, { at, length, level }) => {
         const hz = NOTE(step - 5);
@@ -305,7 +316,9 @@ export function createSound({ enabled = true, pack = 'classic' } = {}) {
   // Lets tests (and nothing else) observe which cues were asked for.
   const tell = detail => document.dispatchEvent(new CustomEvent('quiet:cue', { detail }));
 
+  let lastAt = -Infinity;          // when a cue was last asked for: lets a smaller cue give way to one that has just sounded
   function play(name, detail) {
+    lastAt = performance.now();
     const played = SOUND_CUES.includes(name) && sounding(() => kit(current).cues[name](detail));
     tell({ name, played, step: detail?.step, pack: current });
     return played;
@@ -318,7 +331,9 @@ export function createSound({ enabled = true, pack = 'classic' } = {}) {
   }
 
   // The first real touch or key press allows audio. Until then every cue is silently skipped.
-  const unlock = () => { unlocked = true; report(); };
+  // The engine is also built then, a moment after the touch, so the first cue of a session only has to play:
+  // building it inside that cue cost the first completing tap a visible frame or two on a slow phone.
+  const unlock = () => { unlocked = true; report(); setTimeout(engine, 0); };
   for (const type of ['pointerdown', 'keydown']) addEventListener(type, unlock, { capture: true, once: true, passive: true });
   // A sleeping engine takes a moment to wake (longest on phones). A cue follows a finger going down, so the
   // engine is woken as the finger lands and is running by the time the cue is asked for.
@@ -331,6 +346,7 @@ export function createSound({ enabled = true, pack = 'classic' } = {}) {
   return {
     play,
     demo,
+    get lastAt() { return lastAt; },
     get enabled() { return on; },
     setEnabled(value) {
       on = !!value;

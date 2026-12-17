@@ -257,3 +257,64 @@ test('a touch wakes a sleeping engine before any cue is asked for, and it sleeps
   touch();
   assert.equal(context.calls.filter(call => call === 'resume').length, 2, 'off means off: a touch wakes nothing');
 });
+
+// How loud a cue is, read from what it schedules: the voices' envelopes summed, as the loudest 50ms of it (RMS of
+// the summed levels), in dB. A breath of band-passed noise counts for less than a tone at the same gain. It ignores
+// the shape of each wave and the rooms, so it is a ruler for comparing cues within a pack, not a meter.
+const levelAt = (plan, t) => {
+  let value = 0, time = 0;
+  for (const [kind, v, at] of plan) {
+    if (kind === 'set') { if (t < at) return value; value = v; time = at; continue; }
+    if (t <= at) return t < time ? value : value * (v / value) ** ((t - time) / (at - time || 1e-9));
+    value = v; time = at;
+  }
+  return value;
+};
+function loudness(sound, cue, detail) {
+  const context = engine(), from = context.nodes.length, t0 = context.currentTime;
+  sound.play(cue, detail);
+  const voices = context.nodes.slice(from).filter(n => n instanceof Source).map(source => {
+    let node = [...source.to][0];
+    while (node && node.kind !== 'gain') node = [...node.to][0];
+    return { plan: node.gain.plan, end: source.stoppedAt, weight: source.kind === 'noise' ? 0.3 : 1 };
+  });
+  let loudest = 0;
+  for (let w = 0; w < 1.2; w += 0.01) {
+    let sum = 0, n = 0;
+    for (let t = w; t < w + 0.05; t += 0.002, n++) {
+      let a = 0;
+      for (const v of voices) if (t0 + t <= v.end) a += v.weight * levelAt(v.plan, t0 + t);
+      sum += a * a;
+    }
+    loudest = Math.max(loudest, Math.sqrt(sum / n));
+  }
+  return 20 * Math.log10(loudest);
+}
+
+test('the loudness ladder: one rung per kind of moment, so no cue drifts louder than its place', t => {
+  const sound = ready(t);
+  sound.play('tick');                                            // (the engine is built by the first cue)
+  const dB = {};
+  for (const cue of SOUND_CUES) dB[cue] = loudness(sound, cue);
+  const quietest = names => Math.min(...names.map(n => dB[n])), loudest = names => Math.max(...names.map(n => dB[n]));
+  const REWARDS = ['clear', 'streak', 'cleansweep', 'unlock', 'focus'];          // (trophy went with the trophies)
+  const RESULTS = ['add', 'undo', 'move', 'due', 'pick'];
+  const SCREENS = ['open', 'back', 'star', 'nav'];
+  const SMALL = ['sheet', 'dismiss', 'pop', 'close', 'spread', 'step'];
+  // Classic, the voice the ladder was measured in
+  assert.ok(quietest(REWARDS) >= dB.done - 0.5, 'a reward is never smaller than a finished task');
+  const everyday = SOUND_CUES.filter(c => !REWARDS.includes(c) && c !== 'done' && c !== 'sweep');
+  assert.ok(dB.done > loudest(everyday), `finishing a task is the loudest thing that happens every day (${everyday.find(c => dB[c] >= dB.done)})`);
+  assert.ok(dB.add > dB.nav, 'paging between lists sits under adding a task');
+  assert.ok(Math.min(dB.open, dB.back) > Math.max(dB.sheet, dB.dismiss), 'a sheet is quieter than a whole screen changing');
+  assert.ok(quietest([...RESULTS, ...SCREENS]) > loudest(SMALL), 'the small cues of sheets and steps stay under every result and screen');
+  assert.ok(Math.max(dB.tick, dB.arm) < quietest(SMALL), 'tick and arm are the smallest cues of all');
+  // every pack: the arming tick can be heard (it used to sit far under the tick) and both stay well under done
+  for (const [pack] of SOUND_PACKS) {
+    sound.setPack(pack);
+    const tick = loudness(sound, 'tick'), arm = loudness(sound, 'arm'), done = loudness(sound, 'done');
+    assert.ok(arm >= tick - 1.5, `${pack}: arm (${arm.toFixed(1)}) is as easy to hear as tick (${tick.toFixed(1)})`);
+    assert.ok(Math.max(tick, arm) <= done - 3, `${pack}: tick and arm stay under done`);
+    assert.ok(loudness(sound, 'star') < done && loudness(sound, 'nav') < done, `${pack}: a star and a page sit under done`);
+  }
+});

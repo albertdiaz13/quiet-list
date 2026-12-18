@@ -5731,6 +5731,21 @@ const replayKeepsOne = async page => {
   await page.tap('#unlock-later').catch(() => {}); await page.waitForTimeout(2500);
   assert.deepEqual(await page.$$eval('#empty-next button', b => b.filter(n => n.offsetParent).map(n => n.textContent)), ['Make a new list']);
 };
+// "Swipe me left for more" swiped too far: it holds at its steps and opens them; it is never deleted.
+const leftTeacherKept = async page => {
+  await page.waitForSelector('#open .row'); await page.waitForTimeout(500);
+  const from = await center(page, '#open .row:nth-child(4) .text');
+  await finger(page, [from, { x: from.x - 120, y: from.y }, { x: from.x - 300, y: from.y }]);
+  await page.waitForTimeout(600);
+  assert.deepEqual(await openTexts(page), START_HERE, 'nothing deleted');
+  assert.equal(await page.isVisible('#toast-text'), false);
+  assert.equal(await page.locator('#open .row:nth-child(4) .step-new').count(), 1, 'its steps open instead');
+  // any other task still deletes as before
+  const other = await center(page, '#open .row:nth-child(3) .text');
+  await finger(page, [other, { x: other.x - 120, y: other.y }, { x: other.x - 300, y: other.y }]);
+  await page.waitForTimeout(600);
+  assert.equal((await openTexts(page)).includes(START_HERE[2]), false);
+};
 // ---- end of [f1] ----
 
 (async () => {
@@ -5867,6 +5882,7 @@ const replayKeepsOne = async page => {
   await run('[f1] Settings, About: Replay the welcome puts Start here at the top, beside what is there', devices['iPhone 13'], replayWelcome);
   await run('[f1] First run: adding your own task still ends Start here with the card, the finale and Fireworks; next steps under it', { ...devices['iPhone 13'], firstRun: true }, startHereOwnTask);
   await run('[f1] Replay the welcome never makes a second Start here; See an example never adds lists already there', devices['iPhone 13'], replayKeepsOne);
+  await run('[f1] Swipe me left for more, swiped too far, opens its steps and is never deleted', { ...devices['iPhone 13'], firstRun: true }, leftTeacherKept);
   if (!process.env.ONLY || new RegExp(process.env.ONLY, 'i').test('[f1] Share-link arrival')) {
     await run('[f1] Share-link arrival: a new phone opens the invitation and lands in the shared list', { ...devices['Pixel 7'], firstRun: true }, shareLinkArrival, '/#join-' + await f1Invite());
   }

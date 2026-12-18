@@ -1618,8 +1618,10 @@ function watchItems(container, { scrollBox, itemSelector, onDrop, swipe, onSteps
           snapTimer = setTimeout(() => { if (!stop) card.classList.remove('snap'); }, 280);
         }
       }
-      card.style.transform = `translateX(${Math.sign(dx) * (magnetic ? place(reach) : reach)}px)`;
-      const inSweep = tiered && level === 1, now = tiered ? level === 2 : level === 1;
+      // Start here's "Swipe me left for more" goes no further than its steps: an overshoot must not delete the task that teaches it
+      const keep = dx < 0 && hintKind(li.dataset.id) === 'left';
+      card.style.transform = `translateX(${Math.sign(dx) * (keep && reach > near ? near + (reach - near) * 0.28 : magnetic ? place(reach) : reach)}px)`;
+      const inSweep = tiered && level === 1, now = !keep && (tiered ? level === 2 : level === 1);
       if (inSweep !== (li.dataset.zone === 'sweep')) { if (inSweep) { li.dataset.zone = 'sweep'; buzz(6); sound.play('arm'); } else delete li.dataset.zone; }
       if (now !== armed) { armed = now; li.toggleAttribute('data-armed', armed); if (armed) { buzz(6); sound.play('arm'); } }
       if (canStep) {

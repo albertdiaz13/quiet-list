@@ -1058,8 +1058,14 @@ dialog.stage::backdrop { background: var(--bg); animation: scrim-in var(--t-quic
    letters, so its punctuation lands at its own end and a task lines up from the right. Names keep their place beside
    their dot or ring (a list's tile becomes its header without crossing the screen). */
 :is(.row .text, .edit-text, .step-text, .focus-card b, .result > span, .agenda-text, .pick-task, .choice > span, .trash-list li > span, .rename-field),
-#move-targets button > span, #thought, #search-text, #quick-text, #list-name { unicode-bidi: plaintext; text-align: start; }
-:is(.tile-name, .focus-card small span, .pick-group > h3) { unicode-bidi: plaintext; }
+#thought, #search-text, #quick-text, #list-name { unicode-bidi: plaintext; text-align: start; }
+:is(.tile-name, .focus-card small span, .pick-group > h3, #move-targets button > span) { unicode-bidi: plaintext; }
+/* A tile (or a list to move to) shows three lines of a long name at most; a word longer than a line breaks rather than leaving its box. */
+:is(.tile-name, #move-targets button > span) { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; line-clamp: 3; overflow: hidden; }
+/* Held (before a rename), a clamped name glows by a filter, which is drawn outside its own clipped box. */
+.bar .title.holding, .tile .tile-name.holding { animation-name: hold-swell-clamped; }
+@keyframes hold-swell-clamped { to { transform: scale(1.035); filter: drop-shadow(0 0 9px color-mix(in oklch, currentColor 45%, transparent)); } }
+#toast-text, #move-text, #due-task { overflow-wrap: anywhere; }
 .bar .title { unicode-bidi: plaintext; text-align: left; }      /* (like a phone's own large titles: at the leading edge, whatever the script) */
 
 /* ---------- wide screens: lists become a sidebar ---------- */

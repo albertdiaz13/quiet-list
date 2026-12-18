@@ -676,17 +676,20 @@ function insertBelow(taskId) {
 }
 function cancelDraft() { if (!draft) return; draft = null; render({ flip: true }); }
 // The composer becomes the task it holds: it closes up into the new row as the rows below glide back (the row is
-// never shown arriving from nothing where the composer just stood).
-function commitDraft({ keepFocus = true } = {}) {
+// never shown arriving from nothing where the composer just stood). `leaving`: its list is being left (Back, another
+// list), and the words typed are kept as the task, as an edit is kept: quietly, with no closing up drawn over the
+// screen arriving, and no redraw (the list is redrawn as it goes).
+function commitDraft({ keepFocus = true, leaving = false } = {}) {
   if (!draft) return;
   const field = content.querySelector('.draft-text'), text = field?.value ?? '';
   const { beforeId } = draft;
   draft = null;
   let id = null, hand = () => {};
   if (text.trim()) {
-    const fresh = crypto.randomUUID(), closing = shrinkingRow(field.closest('.row'));
-    if (act({ type: 'add_item', listId: current().id, id: fresh, text, ...(beforeId ? { beforeId } : {}) })) { id = enteringId = fresh; hand = closing; sound.play('add'); }
+    const fresh = crypto.randomUUID(), closing = leaving ? null : shrinkingRow(field.closest('.row'));
+    if (act({ type: 'add_item', listId: current().id, id: fresh, text, ...(beforeId ? { beforeId } : {}) }) && !leaving) { id = enteringId = fresh; hand = closing; sound.play('add'); }
   }
+  if (leaving) return;
   render({ focus: keepFocus && id ? 't:' + id : null });
   const row = id && rowOf(id);
   if (row) { row.classList.remove('entering'); hand(row); }    // (marked entering only so the redraw leaves its arrival to this)
@@ -1278,6 +1281,7 @@ function runMorph(to, tileRow, place = null) {
 function showHome({ focus = true, fold = false } = {}) {
   const wasList = view === 'list';
   const folding = fold && wasList && !wide.matches && !calm.matches;
+  commitDraft({ leaving: true });           // (its words are kept: the field's own leaving would come too late, see focusout)
   view = 'home';
   editingId = null; draft = null; expandedId = null;
   applyView({ later: folding });
@@ -1298,7 +1302,7 @@ function openList(listId, { replace = false, focus = false, from = null } = {}) 
   const changed = listId !== activeId, wasHome = view === 'home';
   const growing = !!from && wasHome && !wide.matches && !calm.matches;
   const scrolled = scroller.scrollTop;
-  if (changed) { run = 0; draft = null; expandedId = null; $('combo').hidden = true; }
+  if (changed) { run = 0; commitDraft({ leaving: true }); expandedId = null; $('combo').hidden = true; }
   activeId = listId;
   view = 'list';
   editingId = null;

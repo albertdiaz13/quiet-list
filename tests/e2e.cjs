@@ -8425,6 +8425,40 @@ const bvMarks = async page => {
     assert.equal(await page.evaluate(() => localStorage.getItem('quiet-list-v1')), local, 'the browser\'s own list is untouched');
   });
 
+  // Words typed in "New task here" are kept when their list is left, as an edit is: Back, or another list's pager dot,
+  // adds them where they were typed (once, with no copy left over the screen arriving); an empty one simply closes.
+  const zfaLists = { version: 2, lists: [
+    { id: 'c0000000-0000-4000-8000-0000000000f1', name: 'Sample today', color: 'marigold', rev: 1, tasks: [1, 2, 3].map(n => ({ id: `b0000000-0000-4000-8000-0000000001f${n}`, text: `Sample open task ${n}`, done: false, rev: 1 })) },
+    { id: 'c0000000-0000-4000-8000-0000000000f2', name: 'Sample errands', color: 'teal', rev: 1, tasks: [{ id: 'b0000000-0000-4000-8000-0000000002f1', text: 'Sample errand', done: false, rev: 1 }] }] };
+  for (const calmly of [false, true]) await run(`[z-final-a] Words typed in "New task here" are kept when the list is left by Back or a pager dot${calmly ? ' (Reduce Motion)' : ''}`, { ...devices['iPhone 13'], fixture: zfaLists, ...(calmly ? { reducedMotion: 'reduce' } : {}) }, async page => {
+    const [today, errands] = zfaLists.lists.map(l => l.id);
+    const stored = () => page.evaluate(id => JSON.parse(localStorage.getItem('quiet-list-v1')).lists.find(l => l.id === id).tasks.map(t => t.text), today);
+    const below = async () => { const last = await center(page, '#open .row:last-child'); await page.touchscreen.tap(200, last.box.y + last.box.height + 40); await page.waitForSelector('#open .draft'); await page.waitForTimeout(400); };
+    // typed under the last task, then Back
+    await below(); await page.keyboard.type('Sample kept below'); await cues(page);
+    await page.tap('#back'); await page.waitForTimeout(1000);
+    assert.equal(await page.getAttribute('#app', 'data-view'), 'home');
+    assert.deepEqual(await cueNames(page), ['back'], 'kept quietly, as an edit is: Back is heard, not Add as well');
+    assert.deepEqual(await stored(), ['Sample open task 1', 'Sample open task 2', 'Sample open task 3', 'Sample kept below'], 'Back keeps the task typed, once, where it was typed');
+    assert.equal(await page.locator('.row-copy').count(), 0, 'and nothing of the composer is left over the Lists screen');
+    assert.match(await page.textContent(`#lists .tile-row[data-id="${today}"] .tile-count`), /^4 open/, 'its tile counts it');
+    await page.tap(`#lists .tile-row[data-id="${today}"] .tile-open`); await page.waitForTimeout(900);
+    assert.deepEqual(await openTexts(page), ['Sample open task 1', 'Sample open task 2', 'Sample open task 3', 'Sample kept below'], 'and it is there when the list opens again');
+    // typed between two (keyboard: + on a task), then another list's pager dot
+    await page.evaluate(() => document.querySelector('#open .row:nth-child(1) .text').focus()); await page.keyboard.press('+');
+    await page.waitForSelector('#open .draft'); await page.waitForTimeout(400);
+    await page.keyboard.type('Sample kept between');
+    await page.tap(`#pager button[data-id="${errands}"]`); await page.waitForTimeout(1000);
+    assert.equal(await page.textContent('#title'), 'Sample errands');
+    assert.deepEqual(await stored(), ['Sample open task 1', 'Sample kept between', 'Sample open task 2', 'Sample open task 3', 'Sample kept below'], 'a pager dot keeps it too, between the two');
+    assert.equal(await page.locator('.row-copy').count(), 0);
+    // an empty one simply closes
+    await page.tap(`#pager button[data-id="${today}"]`); await page.waitForTimeout(1000);
+    await below();
+    await page.tap('#back'); await page.waitForTimeout(1000);
+    assert.equal((await stored()).length, 5, 'an empty "New task here" adds nothing');
+  });
+
   if (!process.env.ONLY || /account|sync/i.test(process.env.ONLY)) await accountFlows();
   running.server.close(); previewServer.close();
   for (const r of results) console.log(r.join('  '));

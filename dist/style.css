@@ -1647,6 +1647,7 @@ fieldset:has(> .segmented) { container-type: inline-size; }
 @media (max-width: 899.98px) { #app[data-view="list"] #home::before { animation-play-state: paused; } }
 body.sheet-up #home::before { animation-play-state: paused; }
 /* A new look dissolves in from the old room's colour (script: swapLook). It lets every touch through. */
+:root.relooking *, :root.relooking ::before, :root.relooking ::after { transition: none !important; }      /* a theme landing (swapLook) */
 .look-veil { position: fixed; inset: 0; width: auto; height: auto; max-width: none; max-height: none; margin: 0; padding: 0; border: 0; pointer-events: none; }
 /* copies that stand in for a moment: a card closing up (row-copy), a tile or the Today tile leaving (leaving-copy) */
 .row-copy, .leaving-copy { z-index: 4; pointer-events: none; list-style: none; }

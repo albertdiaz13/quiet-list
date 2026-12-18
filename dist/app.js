@@ -3273,17 +3273,23 @@ $('theme-choice').addEventListener('change', event => {
 });
 // A change of theme is seen arriving rather than cut: the new look is applied at once (so every control under the
 // finger is live), and a veil of the old room's colour, laid over everything including the open sheet, dissolves
-// into it. Dark to light is a short rise in brightness, never one frame of full light. (A captured transition was
-// tried here: while it runs, taps are lost, so it is not used.) With Reduce Motion, or without a top layer, it cuts.
+// into it. Dark to light is a short rise in brightness, never one frame of full light; the veil starts thin enough
+// that the screen under it is already there (from 0.9 the first frame was a blank wall of the old colour). Under it
+// the new look lands in one piece: the small colour transitions that would replay it as a second wave are held off
+// for that frame. (A captured transition was tried here: while it runs, taps are lost, so it is not used.) With
+// Reduce Motion, or without a top layer, it cuts.
 function swapLook(apply) {
   if (calm.matches || !HTMLElement.prototype.showPopover) { apply(); return; }
-  const was = getComputedStyle(document.documentElement).backgroundColor;
+  const root = document.documentElement, was = getComputedStyle(root).backgroundColor;
+  root.classList.add('relooking');
   apply();
+  getComputedStyle(root).color;                      // the new look is styled now, while nothing transitions
+  root.classList.remove('relooking');
   const veil = el('div', 'look-veil');
   veil.popover = 'manual'; veil.setAttribute('aria-hidden', 'true'); veil.style.background = was;
   document.body.append(veil);
   try { veil.showPopover(); } catch { veil.remove(); return; }
-  afterMotion(veil.animate([{ opacity: 0.9 }, { opacity: 0 }], { duration: 360, easing: MOTION.out, fill: 'forwards' }), () => veil.remove());
+  afterMotion(veil.animate([{ opacity: 0.6 }, { opacity: 0 }], { duration: MOTION.move + 40, easing: MOTION.out, fill: 'forwards' }), () => veil.remove());
 }
 // A backup holds your own lists: not a list someone shares with you, not sharing markers, not pending suggestions.
 function backupDoc() {

@@ -234,12 +234,23 @@ function savePrefs() {
 }
 
 /* ---------- saving, undo, toast ---------- */
-function snapshot() { return { state: structuredClone(state), activeId, mark: account ? sync.mark() : 0 }; }
+// Signed out, another tab of this browser may have saved since this one last drew (its storage event is late, or
+// was set aside during an edit). A change goes onto that newer copy, so it never overwrites what the other tab did.
+function takeNewer() {
+  const newer = store.newer();
+  if (!newer) return;
+  state = newer;
+  if (!state.lists.some(l => l.id === activeId)) activeId = state.lists[0].id;
+  // the change itself may redraw only what it touched (an edit swaps one row): the rest follows once it has
+  setTimeout(() => { if (!editingId && !account) { recheckRewards(); render({ flip: false }); } });
+}
+function snapshot() { return { state: structuredClone(state), activeId, mark: account ? sync.mark() : store.mark() }; }
 
 // Applies one or more changes, saves them, and optionally offers Undo.
 // Returns false if the model refused; with { throws: true } the refusal is thrown instead.
 function act(ops, { toast: message, undo: offerUndo = false, throws = false, toastDelay = 0 } = {}) {
   ops = [].concat(ops);
+  if (!account) takeNewer();
   const before = offerUndo ? snapshot() : null;
   const applied = [];
   let failure = null;
@@ -247,7 +258,7 @@ function act(ops, { toast: message, undo: offerUndo = false, throws = false, toa
     try { applyOp(state, op); applied.push(op); } catch (error) { failure = error; break; }
   }
   let saved = true;
-  if (applied.length) { if (account) sync.record(applied); else saved = store.save(state); }
+  if (applied.length) { if (account) sync.record(applied); else saved = store.save(state, applied); }
   if (failure) { if (throws) throw failure; announce(failure.message); return false; }
   if (!saved) showToast('Could not save in this browser. Download a backup before closing.');
   else if (message) showToast(message, before, { delay: toastDelay });
@@ -306,7 +317,14 @@ function undo() {
   const wanted = undoSnapshot.activeId;
   let saved = true;
   if (account) { sync.rewind(undoSnapshot.mark); state = sync.current(); }
-  else { state = undoSnapshot.state; saved = store.save(state); }
+  else {
+    // this tab's document as it was, with what other tabs of the browser changed since then played over it
+    const others = store.othersSince(undoSnapshot.mark);
+    store.forget(undoSnapshot.mark);
+    state = undoSnapshot.state;
+    for (const op of others) { try { applyOp(state, op); } catch { /* it no longer applies here */ } }
+    saved = store.save(state);
+  }
   activeId = state.lists.some(l => l.id === wanted) ? wanted : state.lists[0].id;
   editingId = null;
   hideToast({ quick: true });
@@ -5427,7 +5445,7 @@ document.addEventListener('keydown', event => {
 
 /* ---------- start ---------- */
 store.watch(incoming => {
-  if (account || editingId) return;            // local mode only; do not pull the rug from under an open edit
+  if (account || editingId) return false;      // local mode only; do not pull the rug from under an open edit (the next change takes it in)
   state = incoming;
   if (!state.lists.some(l => l.id === activeId)) activeId = state.lists[0].id;
   recheckRewards();

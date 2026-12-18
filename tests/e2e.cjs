@@ -5500,6 +5500,80 @@ const motionAutoBoot = async page => {
   assert.deepEqual(await root(), { scheme: '', bg: '', booting: false }, 'once the app has drawn, the stylesheet holds both');
 };
 
+/* ---------- [ba] data safety: tabs, slow connections, letting go of an account ---------- */
+const baStored = page => page.evaluate(() => localStorage.getItem('quiet-list-v1') || '');
+// Two tabs of one browser, signed out: an Undo or an edit in one tab never deletes what the other tab added.
+const baTwoTabs = async page => {
+  const other = await page.context().newPage();
+  await other.goto(base + '/'); await other.waitForSelector('#open .row'); await other.waitForTimeout(450);
+  const [, gone] = await openTexts(page);
+  // Undo in this tab, after the other tab added a task
+  await page.click('#open .row:nth-child(2) .text'); await page.waitForTimeout(350);
+  await page.click('#open .card.editing .tool-delete'); await page.waitForTimeout(400);
+  assert.equal(await page.isVisible('#toast-undo'), true, '(Undo is on offer)');
+  await other.waitForTimeout(300);
+  await addThought(other, 'Added in the other tab');
+  await page.waitForTimeout(300);
+  await page.click('#toast-undo'); await page.waitForTimeout(500);
+  let saved = await baStored(page);
+  assert.ok(saved.includes(gone), 'Undo brings the deleted task back');
+  assert.ok(saved.includes('Added in the other tab'), 'and keeps what the other tab added');
+  assert.ok((await openTexts(page)).includes('Added in the other tab'), 'which this tab shows too');
+  await other.waitForTimeout(400);
+  assert.ok((await openTexts(other)).includes(gone), 'the other tab sees the task come back');
+  // an edit in this tab, begun before the other tab added a task and finished after
+  await page.click('#open .row:nth-child(3) .text'); await page.waitForTimeout(350);
+  await addThought(other, 'Second from the other tab');
+  await page.waitForTimeout(300);
+  await page.fill('#open .card.editing .edit-text', 'Edited in this tab');
+  await page.keyboard.press('Enter'); await page.waitForTimeout(400);
+  saved = await baStored(page);
+  assert.ok(saved.includes('Edited in this tab'), 'the edit is saved');
+  assert.ok(saved.includes('Second from the other tab') && saved.includes('Added in the other tab'), 'and nothing the other tab added is lost');
+  await page.waitForTimeout(400);
+  assert.ok((await openTexts(page)).includes('Second from the other tab'), 'this tab shows it once the edit is done');
+  await other.close();
+};
+// Signed in on a slow connection: Undo puts back everything it offered, and signing out waits for changes on their way.
+const baSlowConnection = async page => {
+  await page.evaluate(() => document.getElementById('open-settings').click());
+  await page.waitForSelector('#login-form:not([hidden])');
+  await page.click('#signup-toggle');
+  await page.fill('#login-name', 'ba-slow-sample'); await page.fill('#login-password', 'slow river lantern 27'); await page.fill('#login-setup', SETUP);
+  await page.click('#login-submit');
+  await page.waitForSelector('#account-in:not([hidden])');
+  await saveRecoveryCode(page);
+  if (await page.isVisible('#migrate-no')) await page.click('#migrate-no');
+  await closeSettings(page); await page.waitForTimeout(300);
+  await page.evaluate(() => { location.hash = 'list-' + JSON.parse(localStorage.getItem('quiet-list-account')).base.lists[0].id; }); await page.waitForTimeout(500);
+  const account = () => page.evaluate(() => JSON.parse(localStorage.getItem('quiet-list-account')));
+  const onServer = async text => (await e2e.db.get("SELECT d.json FROM docs d JOIN users u ON u.id = d.user_id WHERE u.username = 'ba-slow-sample'"))?.json.includes(text);
+  await addThought(page, 'Keep this one');                                    // (a new account's list starts empty)
+  await waitFor(async () => !(await account()).queue.length, '(sent)');
+  await page.context().route('**/api/ops', async route => { await new Promise(r => setTimeout(r, 1500)); await route.continue().catch(() => {}); });
+  // a first change is on its way when a task is deleted with Undo on offer; the first answer arrives meanwhile
+  await addThought(page, 'Sent on a slow line');
+  await page.waitForTimeout(200);
+  const gone = 'Keep this one';
+  await page.click('#open .row:last-child .text'); await page.waitForTimeout(350);
+  await page.click('#open .card.editing .tool-delete'); await page.waitForTimeout(300);
+  await waitFor(async () => (await account()).queue.length === 1, 'the first change is confirmed while Undo is on offer');
+  await page.click('#toast-undo'); await page.waitForTimeout(400);
+  assert.ok((await openTexts(page)).includes(gone), 'Undo brings the task back');
+  assert.equal((await account()).queue.length, 0, 'and nothing of the delete is left to send');
+  await page.waitForTimeout(8000);                                            // the time the offer would have lasted, and more
+  assert.ok(await onServer('Sent on a slow line'), '(the first change reached the account)');
+  const doc = JSON.parse((await e2e.db.get("SELECT d.json FROM docs d JOIN users u ON u.id = d.user_id WHERE u.username = 'ba-slow-sample'")).json);
+  assert.ok(doc.lists.some(l => l.tasks.some(t => t.text === gone)) && !(doc.trash ?? []).length, 'the account never deleted the task');
+  // signing out right after a change: it waits for that change to arrive, then signs out
+  await addThought(page, 'The last word before signing out');
+  await page.evaluate(() => document.getElementById('open-settings').click()); await page.waitForTimeout(300);
+  await page.click('#logout');
+  await waitFor(async () => /Signed out\./.test(await page.textContent('#settings-status')), 'signed out once the change has arrived');
+  assert.ok(await onServer('The last word before signing out'), 'the change is in the account, not lost with the device copy');
+  await page.context().unroute('**/api/ops');
+};
+
 (async () => {
   const { startServer } = await import('../server/node.js');
   ({ sample } = await import('../dist/model.js'));
@@ -5624,6 +5698,9 @@ const motionAutoBoot = async page => {
   await run('Motion: a sheet that changes height moves by transform and clip, its buttons held still (phone)', devices['Pixel 7'], motionSheetGrows);
   await run('Motion: a card opening for editing has a whole lower edge on every frame', devices['iPhone 13'], motionEditEdge);
   await run('Motion: Match phone opens in the phone\'s look before the stylesheet arrives', { ...devices['iPhone 13'], colorScheme: 'dark', theme: 'auto' }, motionAutoBoot);
+  // [ba] data, sync, store, accessibility and copy
+  await run('[ba] Two signed-out tabs: an Undo or an edit in one never deletes what the other added', desktop, baTwoTabs);
+  await run('[ba] Slow connection: Undo puts back everything it offered; signing out waits for changes on their way', desktop, baSlowConnection);
   if (!process.env.ONLY || /account|sync/i.test(process.env.ONLY)) await accountFlows();
   running.server.close(); previewServer.close();
   for (const r of results) console.log(r.join('  '));

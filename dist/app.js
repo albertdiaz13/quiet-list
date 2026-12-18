@@ -676,17 +676,20 @@ function insertBelow(taskId) {
 }
 function cancelDraft() { if (!draft) return; draft = null; render({ flip: true }); }
 // The composer becomes the task it holds: it closes up into the new row as the rows below glide back (the row is
-// never shown arriving from nothing where the composer just stood).
-function commitDraft({ keepFocus = true } = {}) {
+// never shown arriving from nothing where the composer just stood). `leaving`: its list is being left (Back, another
+// list), and the words typed are kept as the task, as an edit is kept: quietly, with no closing up drawn over the
+// screen arriving, and no redraw (the list is redrawn as it goes).
+function commitDraft({ keepFocus = true, leaving = false } = {}) {
   if (!draft) return;
   const field = content.querySelector('.draft-text'), text = field?.value ?? '';
   const { beforeId } = draft;
   draft = null;
   let id = null, hand = () => {};
   if (text.trim()) {
-    const fresh = crypto.randomUUID(), closing = shrinkingRow(field.closest('.row'));
-    if (act({ type: 'add_item', listId: current().id, id: fresh, text, ...(beforeId ? { beforeId } : {}) })) { id = enteringId = fresh; hand = closing; sound.play('add'); }
+    const fresh = crypto.randomUUID(), closing = leaving ? null : shrinkingRow(field.closest('.row'));
+    if (act({ type: 'add_item', listId: current().id, id: fresh, text, ...(beforeId ? { beforeId } : {}) }) && !leaving) { id = enteringId = fresh; hand = closing; sound.play('add'); }
   }
+  if (leaving) return;
   render({ focus: keepFocus && id ? 't:' + id : null });
   const row = id && rowOf(id);
   if (row) { row.classList.remove('entering'); hand(row); }    // (marked entering only so the redraw leaves its arrival to this)
@@ -1250,7 +1253,7 @@ function runMorph(to, tileRow, place = null) {
   // Going back, the list lets touches through to the Lists screen: a short one from the frame after the tap, a long
   // one once its rows have faded, setting them aside first (style.css: .set-aside), so that none of them is restyled.
   // (Letting touches through restyles every row not set aside: on a long list, a frame of a third of a second mid-fold
-  // at 4x.)
+  // at 4x.) Until then a touch on the list never reaches its rows: it lets touches through itself (see Back's listeners).
   const folding = () => morph?.plate === plate && listPane.classList.contains('folding');
   if (rowsGone && current().tasks.length > 20) rowsGone.finished.then(() => { if (folding()) letThrough({ setAside: true }); }, () => {});
   else if (rowsGone) afterPaint(() => { if (folding()) letThrough(); });
@@ -1278,6 +1281,7 @@ function runMorph(to, tileRow, place = null) {
 function showHome({ focus = true, fold = false } = {}) {
   const wasList = view === 'list';
   const folding = fold && wasList && !wide.matches && !calm.matches;
+  commitDraft({ leaving: true });           // (its words are kept: the field's own leaving would come too late, see focusout)
   view = 'home';
   editingId = null; draft = null; expandedId = null;
   applyView({ later: folding });
@@ -1298,7 +1302,7 @@ function openList(listId, { replace = false, focus = false, from = null } = {}) 
   const changed = listId !== activeId, wasHome = view === 'home';
   const growing = !!from && wasHome && !wide.matches && !calm.matches;
   const scrolled = scroller.scrollTop;
-  if (changed) { run = 0; draft = null; expandedId = null; $('combo').hidden = true; }
+  if (changed) { run = 0; commitDraft({ leaving: true }); expandedId = null; $('combo').hidden = true; }
   activeId = listId;
   view = 'list';
   editingId = null;
@@ -2856,6 +2860,15 @@ $('back').addEventListener('pointerdown', () => {
   if (home.classList.contains('asleep')) home.classList.remove('asleep');
   setTimeout(() => { if (view === 'list' && !morph) { sleepOffScreen(); drawFar(); } }, 1000);
 });
+// Going back, the list folding away is still drawn over the Lists screen until it lets touches through (a long one
+// only once its rows have faded, runMorph). A touch that comes sooner is for the Lists screen, which is already on
+// show: it never reaches the list's rows, and the list lets touches through at once, so the tap itself lands there.
+for (const type of ['pointerdown', 'touchstart', 'click']) listPane.addEventListener(type, event => {
+  if (!listPane.classList.contains('folding')) return;
+  event.stopPropagation();
+  if (type === 'click') event.preventDefault();
+  else listPane.classList.add('let-through');
+}, { capture: true, passive: type !== 'click' });
 $('pager').addEventListener('click', event => {
   const dot = event.target.closest('button');
   if (!dot || dot.dataset.id === activeId) return;
@@ -3959,10 +3972,11 @@ $('migrate-no').addEventListener('click', rememberMoveAsked);
 // The browser's lists that fit in the account, in order. The server refuses a copy that would take the account past
 // what it may hold (or past its number of lists), and would drop the whole copy without a word here, so only the
 // lists that fit are sent and the rest are named. Bring your lists has no such budget signed out, so a browser can
-// hold more than an account. A list copied before (the same id) adds nothing and always fits.
+// hold more than an account. A list copied before (the same id) adds nothing and always fits. Recently deleted is
+// not counted, as Bring your lists does not count it: the server lets its oldest entries go to make room.
 function listsThatFit(lists) {
   const trial = structuredClone(state), fit = [], left = [];
-  let size = JSON.stringify(trial).length;
+  let size = listsWeight(trial);
   for (const list of lists) {
     const had = trial.lists.length;
     try { applyOp(trial, { type: 'import_lists', lists: [list] }); } catch { left.push(list); continue; }

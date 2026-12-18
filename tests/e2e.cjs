@@ -8387,6 +8387,117 @@ const bvMarks = async page => {
     await cdp.detach();
   });
 
+  // Back on a long list lets touches through to the Lists screen only once its rows have faded (so none of them is
+  // restyled mid-fold). A tap that comes sooner is for the Lists screen, already on show: it opens the tile under the
+  // finger, and never ticks, nor opens for editing, a task of the list folding away out of sight.
+  await run('[z-final-a] Back on a 300-task list, then a tap at once: it opens the tile under it, never a hidden task of the list folding away', { ...devices['iPhone 13'], fixture: longListData() }, async page => {
+    const SHORT = 'b0000000-0000-4000-8000-000000000302';
+    await page.evaluate(() => { document.getElementById('scroller').scrollTop = 6000; }); await page.waitForTimeout(500);
+    await page.tap('#back'); await page.waitForTimeout(900);
+    const tile = await center(page, `#lists .tile-row[data-id="${SHORT}"] .tile-open`);
+    const longTasks = () => page.evaluate(id => JSON.stringify(JSON.parse(localStorage.getItem('quiet-list-v1')).lists.find(l => l.id === id).tasks), LONG_LIST);
+    const before = await longTasks();
+    await page.evaluate(() => addEventListener('pointerdown', () => window.zDowns?.push(document.getElementById('list').className), true));
+    for (const on of ['circle', 'words']) {
+      await page.tap(`#lists .tile-row[data-id="${LONG_LIST}"] .tile-open`); await page.waitForTimeout(1200);
+      await page.evaluate(() => { document.getElementById('scroller').scrollTop = 6000; }); await page.waitForTimeout(500);
+      // the task drawn under the tile, at its circle or its words
+      const aim = await page.evaluate(({ y, on }) => {
+        const row = [...document.querySelectorAll('#open > .row')].find(r => { const b = r.getBoundingClientRect(); return b.top < y && b.bottom > y; });
+        const part = row.querySelector(on === 'circle' ? '.check' : 'button.text').getBoundingClientRect();
+        const x = on === 'circle' ? part.left + part.width / 2 : Math.max(200, part.left + 10);
+        return { x, y, task: document.elementFromPoint(x, y)?.closest('.row')?.querySelector('.t')?.textContent };
+      }, { y: tile.y, on });
+      assert.ok(aim.task, `a task of the long list is under the tile's place (${on})`);
+      await page.evaluate(() => { window.zDowns = []; });
+      const back = await center(page, '#back'), cdp = await page.context().newCDPSession(page);
+      const touch = (type, at) => cdp.send('Input.dispatchTouchEvent', { type, touchPoints: at ? [at] : [] });
+      await touch('touchStart', back); await page.waitForTimeout(20); await touch('touchEnd');
+      await touch('touchStart', { x: aim.x, y: aim.y }); await page.waitForTimeout(5); await touch('touchEnd');
+      await cdp.detach(); await page.waitForTimeout(1200);
+      const down = await page.evaluate(() => window.zDowns[1]);       // (as the second finger came down)
+      assert.match(down, /folding/, `the tap came while the list was still folding away (${down})`);
+      assert.doesNotMatch(down, /let-through/, `and before it had let touches through by itself (${down})`);
+      assert.equal(await page.textContent('#title'), 'Short list 1', `the tap opens the tile under it (${on})`);
+      assert.equal(await longTasks(), before, `"${aim.task}" is not ticked, nor changed in any way (${on})`);
+      assert.equal(await page.locator('.card.editing').count(), 0, 'nothing is being edited');
+      assert.equal(await page.isVisible('#toast'), false, 'and there is nothing to undo');
+      assert.equal(await page.evaluate(() => document.activeElement?.closest('#list') ? 'list' : document.activeElement?.tagName), 'list', 'focus is in the list that opened');
+      await page.tap('#back'); await page.waitForTimeout(900);
+    }
+  }, `/#list-${LONG_LIST}`);
+
+  // An account whose lists are small but whose Recently deleted is large, and a browser list that fits beside those
+  // lists: Copy brings it in, as Bring your lists would, and the server lets the oldest of Recently deleted go to make
+  // room. (Only the lists themselves can leave no room: the [z-seams] scenario above.)
+  const zfaId = n => `c0000000-0000-4000-8000-0000000001${n}`;
+  const zfaBig = (n, name) => ({ id: zfaId(n), name, color: 'sage', rev: 1,
+    tasks: Array.from({ length: 2000 }, (_, k) => ({ id: `b0000000-0000-4000-80${n}-${String(k).padStart(12, '0')}`, text: `sample errand with a longer description so that each task weighs about a line of text in the file ${k}`, done: false, rev: 1 })) });
+  await run('[z-final-a] Copying a browser\'s list into an account whose Recently deleted is large: it is copied, as Bring your lists would bring it in', { ...devices['iPhone 13'], fixture: { version: 2, lists: [zfaBig(20, 'Sample from this browser')] } }, async page => {
+    const api = async (path, body, cookie) => fetch(base + path, { method: body ? 'POST' : 'GET', headers: { 'content-type': 'application/json', 'x-quiet': '1', ...(cookie ? { cookie } : {}) }, body: body && JSON.stringify(body) });
+    const password = 'lantern harbour quartz 41';
+    const cookie = (await api('/api/signup', { username: 'sample-binful', password, setupCode: SETUP })).headers.getSetCookie()[0].split(';')[0];
+    for (const n of [11, 12, 13]) {
+      for (const op of [{ type: 'import_lists', lists: [zfaBig(n, `Sample old ${n}`)] }, { type: 'delete_list', listId: zfaId(n) }]) {
+        const { results } = await (await api('/api/ops', { ops: [{ opId: crypto.randomUUID(), op }] }, cookie)).json();
+        assert.equal(results[0].ok, true, `${op.type} ${n}`);
+      }
+    }
+    const held = (await (await api('/api/state', null, cookie)).json()).doc;
+    assert.ok(JSON.stringify({ ...held, trash: [] }).length < 1000 && JSON.stringify(held).length > 600_000, 'the account: small lists, a large Recently deleted');
+    const local = await page.evaluate(() => localStorage.getItem('quiet-list-v1'));
+    assert.ok(local.length > 300_000 && local.length + JSON.stringify(held).length > 900_000, 'the browser\'s list fits beside the account\'s lists, not beside all it has deleted');
+    await page.evaluate(() => document.getElementById('open-settings').click()); await page.waitForTimeout(450);
+    await page.evaluate(() => document.getElementById('account').scrollIntoView({ block: 'start' }));
+    await page.fill('#login-name', 'sample-binful'); await page.fill('#login-password', password);
+    await page.click('#login-submit');
+    await page.waitForSelector('#migrate:not([hidden])'); await page.waitForTimeout(300);
+    await page.click('#migrate-yes');
+    assert.equal((await page.textContent('#settings-status')).replace(/[\u2068\u2069]/g, ''), 'Copied. The originals are still in this browser and return when you sign out.');
+    await closeSettings(page);
+    await waitFor(async () => /Synced to your account/.test(await page.textContent('#sync-line')), 'synced');
+    const doc = (await (await api('/api/state', null, cookie)).json()).doc;
+    assert.deepEqual(doc.lists.slice(1).map(l => [l.name, l.tasks.length]), [['Sample from this browser', 2000]], 'the account holds the list copied');
+    assert.ok(doc.trash.length < held.trash.length && JSON.stringify(doc).length <= 900_000, `the oldest of Recently deleted made room (${held.trash.length} to ${doc.trash.length})`);
+    await page.waitForTimeout(1000);
+    assert.deepEqual((await titles(page)).slice(1), ['Sample from this browser'], 'and it stays on screen');
+    assert.equal(await page.evaluate(() => localStorage.getItem('quiet-list-v1')), local, 'the browser\'s own list is untouched');
+  });
+
+  // Words typed in "New task here" are kept when their list is left, as an edit is: Back, or another list's pager dot,
+  // adds them where they were typed (once, with no copy left over the screen arriving); an empty one simply closes.
+  const zfaLists = { version: 2, lists: [
+    { id: 'c0000000-0000-4000-8000-0000000000f1', name: 'Sample today', color: 'marigold', rev: 1, tasks: [1, 2, 3].map(n => ({ id: `b0000000-0000-4000-8000-0000000001f${n}`, text: `Sample open task ${n}`, done: false, rev: 1 })) },
+    { id: 'c0000000-0000-4000-8000-0000000000f2', name: 'Sample errands', color: 'teal', rev: 1, tasks: [{ id: 'b0000000-0000-4000-8000-0000000002f1', text: 'Sample errand', done: false, rev: 1 }] }] };
+  for (const calmly of [false, true]) await run(`[z-final-a] Words typed in "New task here" are kept when the list is left by Back or a pager dot${calmly ? ' (Reduce Motion)' : ''}`, { ...devices['iPhone 13'], fixture: zfaLists, ...(calmly ? { reducedMotion: 'reduce' } : {}) }, async page => {
+    const [today, errands] = zfaLists.lists.map(l => l.id);
+    const stored = () => page.evaluate(id => JSON.parse(localStorage.getItem('quiet-list-v1')).lists.find(l => l.id === id).tasks.map(t => t.text), today);
+    const below = async () => { const last = await center(page, '#open .row:last-child'); await page.touchscreen.tap(200, last.box.y + last.box.height + 40); await page.waitForSelector('#open .draft'); await page.waitForTimeout(400); };
+    // typed under the last task, then Back
+    await below(); await page.keyboard.type('Sample kept below'); await cues(page);
+    await page.tap('#back'); await page.waitForTimeout(1000);
+    assert.equal(await page.getAttribute('#app', 'data-view'), 'home');
+    assert.deepEqual(await cueNames(page), ['back'], 'kept quietly, as an edit is: Back is heard, not Add as well');
+    assert.deepEqual(await stored(), ['Sample open task 1', 'Sample open task 2', 'Sample open task 3', 'Sample kept below'], 'Back keeps the task typed, once, where it was typed');
+    assert.equal(await page.locator('.row-copy').count(), 0, 'and nothing of the composer is left over the Lists screen');
+    assert.match(await page.textContent(`#lists .tile-row[data-id="${today}"] .tile-count`), /^4 open/, 'its tile counts it');
+    await page.tap(`#lists .tile-row[data-id="${today}"] .tile-open`); await page.waitForTimeout(900);
+    assert.deepEqual(await openTexts(page), ['Sample open task 1', 'Sample open task 2', 'Sample open task 3', 'Sample kept below'], 'and it is there when the list opens again');
+    // typed between two (keyboard: + on a task), then another list's pager dot
+    await page.evaluate(() => document.querySelector('#open .row:nth-child(1) .text').focus()); await page.keyboard.press('+');
+    await page.waitForSelector('#open .draft'); await page.waitForTimeout(400);
+    await page.keyboard.type('Sample kept between');
+    await page.tap(`#pager button[data-id="${errands}"]`); await page.waitForTimeout(1000);
+    assert.equal(await page.textContent('#title'), 'Sample errands');
+    assert.deepEqual(await stored(), ['Sample open task 1', 'Sample kept between', 'Sample open task 2', 'Sample open task 3', 'Sample kept below'], 'a pager dot keeps it too, between the two');
+    assert.equal(await page.locator('.row-copy').count(), 0);
+    // an empty one simply closes
+    await page.tap(`#pager button[data-id="${today}"]`); await page.waitForTimeout(1000);
+    await below();
+    await page.tap('#back'); await page.waitForTimeout(1000);
+    assert.equal((await stored()).length, 5, 'an empty "New task here" adds nothing');
+  });
+
   if (!process.env.ONLY || /account|sync/i.test(process.env.ONLY)) await accountFlows();
   running.server.close(); previewServer.close();
   for (const r of results) console.log(r.join('  '));

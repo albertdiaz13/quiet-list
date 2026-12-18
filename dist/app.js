@@ -5411,7 +5411,8 @@ function welcomeIds() {
 // A Start here list: again with the kept ids (as it was), or new. Returns the document it is the one list of.
 function plantWelcome(ids = null) {
   let doc;
-  try { doc = welcome(ids ?? {}); } catch { doc = welcome(); }
+  const touch = matchMedia('(pointer: coarse)').matches;        // its words teach the gestures there are: a touch screen's, or a mouse's
+  try { doc = welcome(ids ?? {}, { touch }); } catch { doc = welcome({}, { touch }); }
   const list = doc.lists[0];
   prefs.welcome = { ...(ids ? prefs.welcome : {}), ids: { list: list.id, ...Object.fromEntries(WELCOME.map(([kind], i) => [kind, list.tasks[i].id])) } };
   return doc;
@@ -5449,7 +5450,7 @@ function hintSoon(wait = HINT_PAUSE) {
 // done: before that, pulling up has nothing to sweep.
 function nextHint() {
   const list = current();
-  if (!isStartHere(list) || calm.matches) return null;
+  if (!isStartHere(list) || calm.matches || !touchFirst.matches) return null;          // (a finger's hints: with a mouse the words say it)
   const hinted = prefs.welcome.hinted ?? [], anyDone = list.tasks.some(t => t.done);
   for (const task of list.tasks) {
     const kind = !task.done && hintKind(task.id);
@@ -5476,7 +5477,8 @@ function showHint(li, kind) {
   endHint();
   const dot = el('span', 'hint-dot');
   dot.setAttribute('aria-hidden', 'true');
-  card.append(dot);
+  // (the sweep's finger comes down near the foot of the screen, where a real pull up starts)
+  if (kind === 'sweep') { dot.classList.add('at-foot'); pushEl.before(dot); } else card.append(dot);
   li.dataset.hint = kind;
   const T = 1700, anims = [];
   const run = (node, frames) => { const a = node.animate(frames, { duration: T, easing: 'linear' }); anims.push(a); return a; };
@@ -5505,14 +5507,23 @@ function showHint(li, kind) {
     run(strip, [{ offset: 0, opacity: 0 }, { offset: 0.26, opacity: 0 }, { offset: 0.44, opacity: 1 }, { offset: 0.72, opacity: 1 }, { offset: 0.9, opacity: 0 }, { offset: 1, opacity: 0 }]);
   } else if (down) {
     // as a pull: the list gives a little, as it does under a real pull, less far than the finger goes (pulled up,
-    // only once something is done)
+    // only once something is done), and what a real pull shows comes up with it: "Pull to add" in the gap above
+    // the list, or the sweep's pill with its own words
+    const give = down > 0 ? 40 : 26;
     run(content, [
       { offset: 0, transform: 'none' },
       { offset: 0.2, transform: 'none', easing: MOTION.ease },
-      { offset: 0.58, transform: `translateY(${down * 26}px)` },
-      { offset: 0.66, transform: `translateY(${down * 26}px)`, easing: MOTION.snap },
+      { offset: 0.58, transform: `translateY(${down * give}px)` },
+      { offset: 0.66, transform: `translateY(${down * give}px)`, easing: MOTION.snap },
       { offset: 1, transform: 'none' },
     ]);
+    const shows = [{ offset: 0, opacity: 0 }, { offset: 0.26, opacity: 0 }, { offset: 0.5, opacity: 1 }, { offset: 0.66, opacity: 1 }, { offset: 0.86, opacity: 0 }, { offset: 1, opacity: 0 }];
+    if (down > 0) run($('pull'), shows);
+    else {
+      $('push-pull').textContent = `Pull up to sweep ${sweepable()} done`;
+      delete pushEl.dataset.stage;
+      run(pushEl, shows.map((frame, i) => ({ ...frame, transform: `translateY(${[30, 30, 6, 0, 0, 0][i]}px)` })));
+    }
   } else {
     // as a hold: the card lifts once the finger has rested, travels a step down, and is set back in its place
     run(card, [
@@ -5528,12 +5539,19 @@ function showHint(li, kind) {
   hinting ??= { li, dot, anims, timers: [] };
   afterMotion(anims[0], () => { if (hinting?.dot === dot) endHint(); });
 }
+// Cut short (a finger landed), whatever moved goes home quickly from where it was, rather than jumping there under
+// the finger; played out, everything is already home.
 function endHint() {
   if (!hinting) return;
   const { li, dot, anims, timers } = hinting;
   hinting = null;
   for (const timer of timers) clearTimeout(timer);
-  for (const animation of anims) animation.cancel();
+  for (const animation of anims) {
+    const node = animation.effect?.target, was = node && ['running', 'paused'].includes(animation.playState) && !calm.matches ? getComputedStyle(node) : null;
+    const from = was && { offset: 0, transform: was.transform, opacity: was.opacity };
+    animation.cancel();
+    if (from && node !== dot) node.animate([from], { duration: 140, easing: MOTION.out });
+  }
   dot.remove();
   delete li.dataset.hint;
   li.classList.remove('lifted');
@@ -5542,6 +5560,17 @@ function endHint() {
 addEventListener('pointerdown', e => { fingersDown.add(e.pointerId); touchedAt = performance.now(); endHint(); if (nextHint()) hintSoon(); }, true);
 for (const type of ['pointerup', 'pointercancel']) addEventListener(type, e => { fingersDown.delete(e.pointerId); touchedAt = performance.now(); }, true);
 
+// Each teaching task also says, to a screen reader, what does the same without the gesture.
+const HINT_OR = { right: 'Or tick its circle.', add: 'Or type in Add a thought, at the top.', drag: 'Or press Alt with the up or down arrow.',
+  left: 'Or press S for its steps.', sweep: 'Or press the Sweep button.' };
+function describeWelcome(list) {
+  if (!isStartHere(list) && !openEl.querySelector('[aria-description]')) return;
+  for (const li of openEl.children) {
+    const kind = isStartHere(list) ? hintKind(li.dataset.id) : null, text = li.querySelector(':scope > .card > .text');
+    if (!text) continue;
+    if (kind) text.setAttribute('aria-description', HINT_OR[kind]); else text.removeAttribute('aria-description');
+  }
+}
 // Reduce Motion: a small still arrow beside each open teaching task, pointing the way of its gesture.
 const HINT_ARROWS = { right: 'M5 12h13M12.5 6.5L18 12l-5.5 5.5', add: 'M12 5v13M6.5 12.5L12 18l5.5-5.5', drag: 'M12 4.5v15M8 8.5l4-4 4 4M8 15.5l4 4 4-4',
   left: 'M19 12H6M11.5 6.5L6 12l5.5 5.5', sweep: 'M12 19V6M6.5 11.5L12 6l5.5 5.5' };
@@ -5583,6 +5612,7 @@ function welcomeRest(list) {
   if (below !== next.classList.contains('after-open')) { next.classList.toggle('after-open', below); (below ? $('open') : $('empty-text')).after(next); }
   fillNext(next, list);
   markWelcome(list);
+  describeWelcome(list);
   hintSoon();
 }
 // The same, for the list travelling in beside the open one (it must arrive looking exactly as it will be).
@@ -5619,7 +5649,7 @@ $('replay-welcome').addEventListener('click', () => {
 function replayHere(list) {
   const ids = { ...welcomeIds() }, ops = [];
   const missing = WELCOME.filter(([kind]) => !list.tasks.some(t => t.id === ids[kind]));
-  for (const [kind, text] of missing.reverse()) { ids[kind] = crypto.randomUUID(); ops.push({ type: 'add_item', listId: list.id, id: ids[kind], text, top: true }); }
+  for (const [kind, onTouch, onMouse] of missing.reverse()) { ids[kind] = crypto.randomUUID(); ops.push({ type: 'add_item', listId: list.id, id: ids[kind], text: touchFirst.matches ? onTouch : onMouse, top: true }); }
   for (const task of list.tasks) if (task.done && hintKind(task.id)) ops.push({ type: 'update_item', listId: list.id, itemId: task.id, done: false });
   if (state.lists[0] !== list) ops.push({ type: 'move_list', listId: list.id, beforeId: state.lists[0].id });
   if (!ops.length) return;

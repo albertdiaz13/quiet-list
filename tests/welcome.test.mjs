@@ -17,6 +17,15 @@ test('Start here is one list of five open tasks, in the order they teach', () =>
   assert.doesNotThrow(() => validate(structuredClone(doc)));
 });
 
+test('with a mouse, Start here teaches in a mouse\'s words, with the same ids kept', () => {
+  const touch = welcome(), ids = { list: touch.lists[0].id, ...Object.fromEntries(WELCOME.map(([kind], i) => [kind, touch.lists[0].tasks[i].id])) };
+  const mouse = welcome(ids, { touch: false });
+  assert.deepEqual(mouse.lists[0].tasks.map(t => t.text), [
+    'Drag me right to finish', 'Type above or press N to add your own', 'Drag my handle to reorder',
+    'Drag me left for more', 'All done? Press Sweep clean']);
+  assert.deepEqual(mouse.lists[0].tasks.map(t => t.id), touch.lists[0].tasks.map(t => t.id));
+});
+
 test('planted again with the same ids, it is the same document (an untouched Start here is not stored)', () => {
   const first = welcome();
   const ids = { list: first.lists[0].id, ...Object.fromEntries(WELCOME.map(([kind], i) => [kind, first.lists[0].tasks[i].id])) };

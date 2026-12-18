@@ -5558,6 +5558,7 @@ const startHereLands = async page => {
   await waitFor(async () => (await page.locator('#open .row[data-hint]').count()) > 0, 'the next hint', 5000);
   await page.tap('#title');
   assert.equal(await page.locator('#open .row[data-hint], .hint-dot').count(), 0, 'a touch takes over at once');
+  await page.waitForTimeout(200);                     // (what had moved eases home in 140ms rather than jumping under the finger)
   assert.equal(await page.evaluate(() => document.getElementById('content').getAnimations().length + [...document.querySelectorAll('#open .card')].reduce((n, c) => n + c.getAnimations().length, 0)), 0);
   // nothing about accounts on the Lists screen until Settings (or Sharing) has been opened
   await page.evaluate(() => document.getElementById('back').click()); await page.waitForTimeout(600);
@@ -5746,6 +5747,14 @@ const leftTeacherKept = async page => {
   await page.waitForTimeout(600);
   assert.equal((await openTexts(page)).includes(START_HERE[2]), false);
 };
+// With a mouse the words teach a mouse's ways, no finger plays over them, and each says what does the same without the gesture.
+const startHereMouse = async page => {
+  await page.addInitScript(HINT_LOG); await page.reload(); await page.waitForSelector('#open .row'); await page.waitForTimeout(3600);
+  assert.deepEqual(await openTexts(page), ['Drag me right to finish', 'Type above or press N to add your own', 'Drag my handle to reorder', 'Drag me left for more', 'All done? Press Sweep clean']);
+  assert.deepEqual(await hintsSeen(page), [], 'no finger hints with a mouse');
+  assert.deepEqual(await page.$$eval('#open .row .text', n => n.map(x => x.getAttribute('aria-description'))),
+    ['Or tick its circle.', 'Or type in Add a thought, at the top.', 'Or press Alt with the up or down arrow.', 'Or press S for its steps.', 'Or press the Sweep button.']);
+};
 // ---- end of [f1] ----
 
 (async () => {
@@ -5883,6 +5892,7 @@ const leftTeacherKept = async page => {
   await run('[f1] First run: adding your own task still ends Start here with the card, the finale and Fireworks; next steps under it', { ...devices['iPhone 13'], firstRun: true }, startHereOwnTask);
   await run('[f1] Replay the welcome never makes a second Start here; See an example never adds lists already there', devices['iPhone 13'], replayKeepsOne);
   await run('[f1] Swipe me left for more, swiped too far, opens its steps and is never deleted', { ...devices['iPhone 13'], firstRun: true }, leftTeacherKept);
+  await run('[f1] First run with a mouse: words for a mouse, no finger hints, and each task names its alternative', { viewport: { width: 1280, height: 800 }, firstRun: true }, startHereMouse);
   if (!process.env.ONLY || new RegExp(process.env.ONLY, 'i').test('[f1] Share-link arrival')) {
     await run('[f1] Share-link arrival: a new phone opens the invitation and lands in the shared list', { ...devices['Pixel 7'], firstRun: true }, shareLinkArrival, '/#join-' + await f1Invite());
   }

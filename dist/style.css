@@ -2105,3 +2105,5 @@ dialog.sheet.leaving { z-index: 60; pointer-events: none; }
 /* Settings, About: the Replay row sits one row-gap above the links, as if in the same stack. */
 .replay-stack { margin-bottom: 0; }
 .replay-stack + .stack { margin-top: 8px; }
+/* the sweep hint's finger: near the foot of the list, above where the sweep's pill comes up */
+.hint-dot.at-foot { top: auto; bottom: calc(104px + var(--sab)); left: 50%; z-index: 6; margin: 0 0 0 -20px; color: var(--ink); }

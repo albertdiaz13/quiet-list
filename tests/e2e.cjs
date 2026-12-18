@@ -5592,8 +5592,13 @@ const startHereSweep = async page => {
   assert.equal(await page.isVisible('#moment'), false);
   // All quiet, with two calm next steps
   assert.deepEqual(await texts(page, 'empty-title', 'empty-text'), ['All quiet', 'That is the whole trick: finish, then sweep.']);
-  assert.deepEqual(await page.$$eval('#empty-next button', b => b.filter(n => n.offsetParent).map(n => n.textContent)), ['Make your first list', 'See an example']);
+  assert.deepEqual(await page.$$eval('#empty-next button', b => b.filter(n => n.offsetParent).map(n => n.textContent)), ['Make your first list', 'See an example', 'Bring your lists']);
   await layoutChecks(page);
+  // Bring your lists: the importer's sheet, and Cancel comes straight back here
+  await page.tap('#bring-next'); await page.waitForTimeout(600);
+  assert.equal(await isOpen(page, 'bring-dialog'), true, 'the import sheet opens');
+  await page.keyboard.press('Escape'); await page.waitForTimeout(600);
+  assert.equal(await page.evaluate(() => document.querySelectorAll('dialog[open]').length), 0);
   // See an example: the sample lists with tasks in them, beside Start here, on the Lists screen; Undo takes them away
   await page.tap('#see-example'); await page.waitForTimeout(900);
   assert.equal(await page.getAttribute('#app', 'data-view'), 'home');
@@ -5603,7 +5608,7 @@ const startHereSweep = async page => {
   await page.tap('#toast-undo'); await page.waitForTimeout(500);
   assert.deepEqual(await tileNames(page), ['Start here']);
   await page.locator('#lists .tile-row .tile-open').first().tap(); await page.waitForTimeout(800);
-  assert.deepEqual(await page.$$eval('#empty-next button', b => b.filter(n => n.offsetParent).map(n => n.textContent)), ['Make your first list', 'See an example'], 'offered again after Undo');
+  assert.deepEqual(await page.$$eval('#empty-next button', b => b.filter(n => n.offsetParent).map(n => n.textContent)), ['Make your first list', 'See an example', 'Bring your lists'], 'offered again after Undo');
   // Make your first list: the new-list sheet
   await page.tap('#first-list'); await page.waitForTimeout(600);
   assert.equal(await isOpen(page, 'list-dialog'), true);
@@ -5693,7 +5698,7 @@ const startHereOwnTask = async page => {
   assert.deepEqual([await page.isVisible('#unlock-card'), await page.textContent('#unlock-title')], [true, 'Fireworks']);
   await page.tap('#unlock-later'); await page.waitForTimeout(2500);
   assert.deepEqual(await openTexts(page), ['Sample errand'], 'the task that was added stays, open');
-  assert.deepEqual(await page.$$eval('#empty-next button', b => b.filter(n => n.offsetParent).map(n => n.textContent)), ['Make your first list', 'See an example'], 'the next steps, under it');
+  assert.deepEqual(await page.$$eval('#empty-next button', b => b.filter(n => n.offsetParent).map(n => n.textContent)), ['Make your first list', 'See an example', 'Bring your lists'], 'the next steps, under it');
   const [row, next] = [await boxOf(page, '#open .row'), await boxOf(page, '#empty-next')];
   assert.ok(next.top > row.bottom, 'below the open task');
   await layoutChecks(page);
@@ -5731,7 +5736,7 @@ const replayKeepsOne = async page => {
   await page.tap('#clear-done'); await page.waitForTimeout(1500);
   await page.tap('#sweep-card').catch(() => {}); await page.waitForTimeout(600);
   await page.tap('#unlock-later').catch(() => {}); await page.waitForTimeout(2500);
-  assert.deepEqual(await page.$$eval('#empty-next button', b => b.filter(n => n.offsetParent).map(n => n.textContent)), ['Make a new list']);
+  assert.deepEqual(await page.$$eval('#empty-next button', b => b.filter(n => n.offsetParent).map(n => n.textContent)), ['Make a new list', 'Bring your lists']);
 };
 // "Swipe me left for more" swiped too far: it holds at its steps and opens them; it is never deleted.
 const leftTeacherKept = async page => {

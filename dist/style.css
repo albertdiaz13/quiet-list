@@ -1036,6 +1036,11 @@ dialog.stage::backdrop { background: var(--bg); animation: scrim-in var(--t-quic
 .pick-group > h3::before { content: ""; width: 10px; height: 10px; border-radius: 50%; background: var(--jewel); flex: none; }
 .pick-group .stack { margin-top: 0; }
 
+/* ---------- long names, narrow phones, large text ---------- */
+/* A long list name keeps the header to two lines and the list in view; the Lists screen, the rename field and
+   screen readers still have all of it. */
+.bar .title:not(.renaming) { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; overflow: hidden; }
+
 /* ---------- wide screens: lists become a sidebar ---------- */
 @media (min-width: 900px) {
   #app { display: grid; grid-template-columns: minmax(300px, 360px) minmax(0, 1fr); }

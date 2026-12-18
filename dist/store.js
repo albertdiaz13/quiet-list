@@ -11,12 +11,12 @@ import { validate, sample, STORAGE_KEY } from './model.js';
 // that an Undo in one tab can put its own document back and replay what the other tabs did meanwhile, instead of
 // throwing their work away. The document itself is stored exactly as before.
 //
-// The log is only for that, so it is kept short: the last LOG_MAX changes of the last LOG_KEEP_MS. A change that
-// carries whole lists, or ends something for good (emptying Recently deleted), is not kept at all, and neither is
-// anything before it: no text deleted for good stays behind in the log. What has gone is noted in one `cut` entry,
+// The log is only for that, so it is kept short: the last LOG_MAX changes of the last LOG_KEEP_MS. Nothing before
+// a change that ends something for good (emptying Recently deleted) is kept, so no text deleted for good stays behind
+// in the log; a change that carries whole lists is not kept either. What has gone is noted in one `cut` entry,
 // { seq, cut: { tab: its last change gone } }, so an Undo that needed it knows it cannot replay the other tabs.
 const LOG_MAX = 100, LOG_KEEP_MS = 10 * 60 * 1000;
-const CUT_OPS = new Set(['replace_all', 'import_lists', 'empty_trash']);
+const CUT_OPS = new Set(['replace_all', 'import_lists', 'empty_trash']), WHOLE_OPS = new Set(['replace_all', 'import_lists']);
 // `log` without what is too old or too many, and without everything up to a cutting change; returns a new array.
 export function trimLog(log, now = Date.now()) {
   let cut = log[0]?.cut ? { ...log[0], cut: { ...log[0].cut } } : null;
@@ -29,7 +29,8 @@ export function trimLog(log, now = Date.now()) {
   let kept = [];
   for (const entry of log.slice(cut ? 1 : 0)) {
     if (!entry || entry.cut) continue;
-    if (CUT_OPS.has(entry.op?.type)) { kept.forEach(drop); kept = []; drop(entry); continue; }
+    if (CUT_OPS.has(entry.op?.type)) { kept.forEach(drop); kept = []; }
+    if (WHOLE_OPS.has(entry.op?.type)) { drop(entry); continue; }
     kept.push(entry);
   }
   while (kept.length && (kept.length > LOG_MAX || !(now - kept[0].at < LOG_KEEP_MS))) drop(kept.shift());

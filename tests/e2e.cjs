@@ -5553,6 +5553,31 @@ const baTwoTabs = async page => {
     await other.waitForTimeout(300);
     assert.ok((await openTexts(other)).includes(text), 'and the other tab still shows it');
   }
+  // the other tab empties Recently deleted while this tab offers Undo: nothing of it is brought back, and it says so
+  await page.keyboard.press('Escape'); await page.waitForTimeout(500);                       // (the Focus stage)
+  await page.click('#open .row:nth-child(2) .text'); await page.waitForTimeout(350);
+  await page.click('#open .card.editing .tool-delete'); await page.waitForTimeout(400);
+  await other.evaluate(() => document.getElementById('open-settings').click()); await other.waitForTimeout(400);
+  await other.evaluate(() => document.getElementById('open-trash').click()); await other.waitForTimeout(500);
+  await other.evaluate(() => document.getElementById('trash-empty').click()); await other.waitForTimeout(300);
+  await other.evaluate(() => document.getElementById('trash-confirm-yes').click()); await other.waitForTimeout(400);
+  assert.ok(!(await page.evaluate(() => localStorage.getItem('quiet-list-v1-log') || '')).includes('Added in the other tab'), 'no task text is left in the change note');
+  const back = (await openTexts(page)).length;
+  await page.click('#toast-undo'); await page.waitForTimeout(400);
+  assert.equal((await openTexts(page)).length, back + 1, 'Undo brings the task back');
+  assert.equal(JSON.parse(await baStored(page)).trash?.length ?? 0, 0, 'and Recently deleted stays empty');
+  // what the other tab added after the offer and then emptied away cannot be replayed: Undo says so, and changes nothing
+  await page.click('#open .row:nth-child(2) .text'); await page.waitForTimeout(350);
+  await page.click('#open .card.editing .tool-delete'); await page.waitForTimeout(400);
+  await other.reload(); await other.waitForSelector('#open .row'); await other.waitForTimeout(400);
+  await addThought(other, 'Added, then emptied away');
+  await other.evaluate(() => document.getElementById('open-settings').click()); await other.waitForTimeout(400);
+  await other.evaluate(() => document.getElementById('open-trash').click()); await other.waitForTimeout(500);
+  await other.evaluate(() => { document.getElementById('trash-empty').click(); document.getElementById('trash-confirm-yes').click(); }); await other.waitForTimeout(400);
+  const stored = await baStored(page);
+  await page.click('#toast-undo'); await page.waitForTimeout(400);
+  assert.equal(await page.textContent('#toast-text'), 'Not undone: the lists were changed in another tab.');
+  assert.equal(await baStored(page), stored, 'nothing is put back over the other tab');
   await other.close();
 };
 // Signed in on a slow connection: Undo puts back everything it offered, and signing out waits for changes on their way.
@@ -5839,7 +5864,7 @@ const baListOptions = async page => {
   await run('Motion: a card opening for editing has a whole lower edge on every frame', devices['iPhone 13'], motionEditEdge);
   await run('Motion: Match phone opens in the phone\'s look before the stylesheet arrives', { ...devices['iPhone 13'], colorScheme: 'dark', theme: 'auto' }, motionAutoBoot);
   // [ba] data, sync, store, accessibility and copy
-  await run('[ba] Two signed-out tabs: an Undo, an edit, the pin switch or Focus in one never deletes what the other added', desktop, baTwoTabs);
+  await run('[ba] Two signed-out tabs: an Undo, an edit, the pin switch or Focus in one never deletes what the other added or emptied', desktop, baTwoTabs);
   await run('[ba] Slow connection: Undo puts back everything it offered; signing out waits for changes on their way', { ...desktop, expected: /Failed to load resource: the server responded with a status of 401/ }, baSlowConnection);
   await run('[ba] Two tabs signed in and offline: a change made in one is never lost to the other\'s save', { ...desktop, expected: /ERR_INTERNET_DISCONNECTED|Failed to fetch/ }, baTwoTabsSignedIn);
   await run('[ba] Controls and counts say task, in the right number', { ...devices['iPhone 13'], fixture: baWordsDoc }, baTaskWords);

@@ -3291,12 +3291,7 @@ $('look-choice').replaceChildren(...LOOKS.map(look => {
   if (rung) lock.append(icon('i-lock'), el('span', '', rung.at.toLocaleString()));
   lock.hidden = true;
   scene.append(el('span', 'look-head'), ...cards, ...(rung ? [lock] : []), el('span', 'look-bar'));
-  // (the picture is hidden from screen readers, so the lock is said with the name: shown and hidden with the padlock)
-  const said = el('span', 'sr lock-said', rung ? `, locked. ${rung.at.toLocaleString()} tasks cleared unlocks it. Choosing it shows a preview.` : '');
-  said.hidden = true;
-  const name = el('span', 'look-name', look.name);
-  if (rung) name.append(said);
-  const card = el('span', 'look-card'); card.append(scene, name);
+  const card = el('span', 'look-card'); card.append(scene, el('span', 'look-name', look.name));
   label.append(radio, card);
   return label;
 }));
@@ -3307,7 +3302,12 @@ function paintLook() {
     const look = LOOKS.find(l => l.id === radio.value), label = radio.closest('label'), locked = !canUse('theme', look.theme);
     radio.checked = look === on;
     if (label.hasAttribute('data-locked') !== locked) label.toggleAttribute('data-locked', locked);
-    for (const lock of label.querySelectorAll('.lock-at, .lock-said')) if (lock.hidden === locked) lock.hidden = !locked;
+    const lock = label.querySelector('.lock-at');
+    if (!lock || lock.hidden !== locked) continue;
+    lock.hidden = !locked;
+    // (the picture is hidden from screen readers, so a locked look says its padlock and total in its name)
+    if (locked) radio.setAttribute('aria-label', `${look.name}, locked. ${fmt(rungOf('theme', look.theme).at)} tasks cleared unlocks it. Choosing it shows a preview.`);
+    else radio.removeAttribute('aria-label');
   }
   const name = (list, id) => list.find(([key]) => key === id)[1];
   const sum = `${name(THEMES, themeChoice())} · ${name(CARD_STYLES, cardChoice())} · ${surfaceChoice() === 'glass' ? `Frosted glass ${glassLevel()}%` : 'Solid'}`;

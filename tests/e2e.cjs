@@ -5656,11 +5656,13 @@ const motionAutoBoot = async page => {
       assert.deepEqual(await page.$$eval('#settings-body > section:not([hidden]) > h3', hs => hs.map(h => h.textContent.trim())),
         ['Look', 'Sound and feel', 'Lists', 'Reminders', 'Account and sync', 'About'], 'the groups, in order (Advanced appears once signed in)');
       assert.equal(await page.isHidden('#advanced'), true);
-      assert.deepEqual(await page.$$eval('#look-choice .look-name', ns => ns.map(n => n.firstChild.textContent)), ['Jewel box', 'Midnight pool', 'Golden hour', 'Daylight', 'Neon nights', 'Northern lights']);
+      assert.deepEqual(await page.$$eval('#look-choice .look-name', ns => ns.map(n => n.textContent)), ['Jewel box', 'Midnight pool', 'Golden hour', 'Daylight', 'Neon nights', 'Northern lights']);
       assert.equal(await page.isChecked('#look-jewel'), true, 'the look on now is the one chosen');
       assert.equal(await page.textContent('#fine-sum'), 'Jewel · List colour · Solid', 'Fine-tune says what is on');
       assert.deepEqual(await page.$$eval('#look-choice label[data-locked]', ls => ls.map(l => `${l.querySelector('input').value} ${l.querySelector('.lock-at').textContent}`)),
-        ['aurora 120 tasks cleared unlocks it'], 'Neon nights is earned at 40; Northern lights shows its padlock and total');
+        ['aurora 120'], 'Neon nights is earned at 40; Northern lights shows its padlock and total');
+      assert.equal(await page.getAttribute('#look-aurora', 'aria-label'), 'Northern lights, locked. 120 tasks cleared unlocks it. Choosing it shows a preview.', 'and says them');
+      assert.equal(await page.getAttribute('#look-neon', 'aria-label'), null);
       assert.equal(await page.locator('#look-choice .lock-at:not([hidden]) svg').count(), 1);
       // the fine controls are one tap deeper
       assert.equal(await page.getAttribute('#fine-tune', 'aria-expanded'), 'false');
@@ -5754,6 +5756,10 @@ const motionAutoBoot = async page => {
       await goHome(page);
       await page.tap('#open-settings'); await page.waitForTimeout(400);
       await page.check('#size-xl', { force: true }); await page.waitForTimeout(300);
+      // a name that wraps to two lines gives its row's room to the names, not to its neighbour's picture
+      const tiles = await page.$$eval('#look-choice label', ls => ls.map(l => [l.querySelector('.look-scene').offsetHeight, Math.round(l.querySelector('.look-name').getBoundingClientRect().top)]));
+      assert.equal(new Set(tiles.map(([scene]) => scene)).size, 1, `every picture one height: ${JSON.stringify(tiles)}`);
+      for (let i = 0; i < tiles.length; i += 2) assert.equal(tiles[i][1], tiles[i + 1][1], 'the two names in a row start level');
       const worst = [];
       for (const pick of ['jewel', 'daylight', 'neon']) {
         await page.tap('#look-' + pick); await page.waitForTimeout(700);
@@ -5786,9 +5792,59 @@ const motionAutoBoot = async page => {
       assert.ok(worst[0].ratio >= 4.5, `${worst[0].where}: ${worst[0].ratio.toFixed(2)}`);
       await page.tap('#look-jewel'); await page.waitForTimeout(400);
     };
+    // A preview never outstays its welcome: whatever ends it (a change under Fine-tune, even a refused one; the slider;
+    // a tap on the look still marked as chosen) puts the chosen look back. Screen readers hear which looks are locked.
+    const lookNeverSticks = async page => {
+      await goHome(page);
+      await page.tap('#open-settings'); await page.waitForTimeout(500);
+      const said = await page.locator('#look-choice').ariaSnapshot();
+      assert.ok(said.includes('radio "Northern lights, locked. 120 tasks cleared unlocks it. Choosing it shows a preview."'), said);
+      assert.ok(said.includes('radio "Neon nights"\n'), 'an earned look is just its name');
+      // the look still marked as chosen is the way back
+      await page.tap('#look-aurora'); await page.waitForTimeout(300);
+      assert.deepEqual(await look(page), ['aurora', 'mint', 'glass']);
+      const stop = await page.evaluate(() => { const r = document.querySelector('#settings-status button').getBoundingClientRect(); return [r.width, r.height]; });
+      assert.ok(stop[0] >= 44 && stop[1] >= 44, `Stop is a 44px target: ${stop}`);
+      await page.tap('#look-jewel'); await page.waitForTimeout(400);
+      assert.deepEqual(await look(page), ['jewel', 'list', 'solid'], 'tapping the chosen look ends the preview');
+      assert.equal(await status(page), 'Back to Jewel box.');
+      assert.equal(await page.locator('#look-choice label[data-trying]').count(), 0);
+      // a locked theme under Fine-tune, during a preview: refused, and the chosen look is back at once
+      await page.tap('#look-aurora'); await page.waitForTimeout(300);
+      await fineTune(page);
+      await page.locator('#theme-deepsea').scrollIntoViewIfNeeded();
+      await page.tap('label:has(#theme-deepsea)'); await page.waitForTimeout(400);
+      assert.deepEqual(await look(page), ['jewel', 'list', 'solid'], 'a refused theme leaves the chosen look on, not the preview');
+      assert.match(await status(page), /^Deep Sea unlocks at 230 tasks cleared/);
+      assert.equal(await page.isChecked('#theme-jewel'), true);
+      // a theme that can be used: the chosen look comes back with it
+      await page.evaluate(() => document.getElementById('settings-body').scrollTo(0, 0));
+      await page.tap('#look-pool'); await page.waitForTimeout(400);
+      await page.tap('#look-aurora'); await page.waitForTimeout(300);
+      await page.locator('#theme-light').scrollIntoViewIfNeeded();
+      await page.tap('label:has(#theme-light)'); await page.waitForTimeout(500);
+      assert.deepEqual(await look(page), ['light', 'ocean', 'glass'], 'the new theme on the chosen cards and surface');
+      assert.equal(await page.locator('.look-veil').count(), 0, 'one quick veil, gone');
+      // the transparency slider, dragged during a preview: the chosen look is back as the drag starts
+      await page.evaluate(() => document.getElementById('settings-body').scrollTo(0, 0));
+      await page.tap('#look-aurora'); await page.waitForTimeout(300);
+      const slider = page.locator('#glass-level');
+      await slider.scrollIntoViewIfNeeded();
+      const b = await slider.boundingBox();
+      await page.mouse.move(b.x + b.width * 0.5, b.y + b.height / 2); await page.mouse.down();
+      await page.mouse.move(b.x + b.width * 0.6, b.y + b.height / 2, { steps: 2 });
+      assert.deepEqual(await look(page), ['light', 'ocean', 'glass'], 'mid-drag');
+      await page.mouse.move(b.x + b.width * 0.8, b.y + b.height / 2, { steps: 3 }); await page.mouse.up(); await page.waitForTimeout(300);
+      assert.deepEqual(await look(page), ['light', 'ocean', 'glass']);
+      assert.ok(await page.evaluate(() => JSON.parse(localStorage.getItem('quiet-list-ui')).glass) > 55, 'and the new transparency is kept');
+      await page.tap('#settings-close'); await page.waitForTimeout(500);
+      assert.deepEqual(await look(page), ['light', 'ocean', 'glass'], 'and so it stays after Settings closes');
+      assert.equal(await page.evaluate(() => JSON.parse(localStorage.getItem('quiet-list-look')).theme), 'light');
+    };
     await run('[f6] Settings: one Look in six ready-made looks, Fine-tune one tap deeper, a locked look previewed in place, the groups in order', { ...devices['iPhone 13'], viewport: { width: 390, height: 844 }, fixture: rewardData({ stats: { swept: 40 } }) }, lookAndGroups);
     await run('[f6] Look with Reduce Motion: Fine-tune at once, a still preview, arrow keys (desktop)', { viewport: { width: 1280, height: 800 }, reducedMotion: 'reduce', fixture: rewardData({ stats: { swept: 40 } }) }, lookCalm);
     await run('[f6] Look on a 320px phone at the largest text size: swatches, names and padlocks fit and keep contrast in three looks', { ...devices['iPhone SE'], viewport: { width: 320, height: 568 }, fixture: rewardData({ stats: { swept: 40 } }) }, lookSmall);
+    await run('[f6] A look preview never sticks: Fine-tune, the slider or the chosen look ends it, and screen readers hear the locks', { ...devices['iPhone 13'], viewport: { width: 390, height: 844 }, fixture: rewardData({ stats: { swept: 40 } }) }, lookNeverSticks);
   }
   if (!process.env.ONLY || /account|sync/i.test(process.env.ONLY)) await accountFlows();
   running.server.close(); previewServer.close();

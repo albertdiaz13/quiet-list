@@ -889,6 +889,10 @@ button.pulse-chip.streak:is(:active, [data-pressed]) { transform: scale(var(--pr
   padding: 4px 4px 4px 18px; min-height: 54px; border-radius: 20px;
   background: oklch(var(--ink-lc) var(--room-hue, var(--h)) / 0.95); color: var(--bg); box-shadow: 0 18px 40px -10px oklch(0 0 0 / 0.6); font-size: 0.9375rem; font-weight: 600;
 }
+/* On the warm pale rooms the ink is a warm near-black, fine for words but brown once it fills a pill: there the toast
+   (and a preview's note in Rewards) is the room's evening instead, the colour its clean sweep dims to. */
+:root[data-theme="sunset"] :is(#toast, .trying) { background: oklch(0.25 0.075 282 / 0.95); }
+:root[data-theme="blossom"] :is(#toast, .trying) { background: oklch(0.25 0.08 328 / 0.95); }
 #toast-text { flex: 1; min-width: 0; padding: 8px 8px 8px 0; }
 #toast-undo { min-height: 44px; padding: 0 16px; border-radius: 15px; font-weight: 800; color: inherit; background: oklch(var(--bg-lc) var(--room-hue, var(--h)) / 0.16); flex: none; }
 #toast-undo:focus-visible { outline-color: var(--bg); }

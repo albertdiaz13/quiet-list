@@ -1158,13 +1158,45 @@ function route() {
 let usingKeyboard = false;
 addEventListener('keydown', () => { usingKeyboard = true; }, true);
 addEventListener('pointerdown', () => { usingKeyboard = false; }, true);
+// A double tap is one tap. Thumbs double-tap by habit, and the first tap of the pair opens, reveals or moves
+// something, so the second comes down on whatever has just arrived under the finger: the next task's circle, a
+// task in the list being opened, the editor's text, a fresh draft, a sheet's backdrop. A touch that lands soon after
+// a tap, close to it, on anything but the control that tap pressed is the echo of that tap: if it lifts as a tap it
+// is swallowed whole (no press, no focus, no click). It can still scroll or swipe, and the same control tapped twice
+// (a star, a stepper) still counts twice. A mouse double click keeps its own meaning.
+const DOUBLE_TAP = { ms: 400, px: 30 };
+let lastTap = null;              // { key, x, y, at } the last touch that lifted as a tap
+let touchDown = null;            // { id, key, x, y, echo } the touch on the glass now
+let swallowTap = false;          // the touch now lifting is an echo
+const tapKey = node => {
+  const control = node?.closest?.('button, a, label, input, textarea, select, [role="button"], [role="switch"]');
+  return control ? `${control.closest('[data-id]')?.dataset.id ?? ''}|${control.id || control.className}` : null;     // null (no control) never matches
+};
+addEventListener('pointerdown', event => {
+  touchDown = null;
+  if (event.pointerType === 'mouse') return;
+  const key = tapKey(event.target);
+  const echo = !!lastTap && event.timeStamp - lastTap.at < DOUBLE_TAP.ms
+    && Math.hypot(event.clientX - lastTap.x, event.clientY - lastTap.y) < DOUBLE_TAP.px && (key === null || key !== lastTap.key);
+  touchDown = { id: event.pointerId, key, x: event.clientX, y: event.clientY, echo };
+}, true);
+addEventListener('pointerup', event => {
+  const down = touchDown;
+  touchDown = null;
+  if (down?.id !== event.pointerId || Math.hypot(event.clientX - down.x, event.clientY - down.y) > 10) return;
+  swallowTap = down.echo;
+  lastTap = { key: down.echo ? lastTap.key : down.key, x: down.x, y: down.y, at: event.timeStamp };      // an echo keeps the first tap's control
+}, true);
+addEventListener('pointercancel', () => { touchDown = null; }, true);
+// Cancelling the lift is what stops the browser's own tap: its focus, its click and a double click.
+document.addEventListener('touchend', event => { if (swallowTap && event.cancelable) event.preventDefault(); swallowTap = false; }, { capture: true, passive: false });
 // Every control answers a finger as it lands, not when it lifts: the thing pressed is marked (data-pressed) and
 // the stylesheet gives it its pressed look. A touch that turns into a scroll or a swipe (8px of travel) lets go.
 let pressed = null;              // { node, x, y, id } while something is held
 const letGo = () => { pressed?.node.removeAttribute('data-pressed'); pressed = null; };
 addEventListener('pointerdown', event => {
   letGo();
-  const node = event.button ? null : event.target.closest?.('button, label, [role="switch"], [role="button"]');
+  const node = event.button || touchDown?.echo ? null : event.target.closest?.('button, label, [role="switch"], [role="button"]');
   if (!node || node.disabled || node.closest('[inert]')) return;
   node.setAttribute('data-pressed', '');
   pressed = { node, x: event.clientX, y: event.clientY, id: event.pointerId };
@@ -2636,7 +2668,7 @@ listsEl.addEventListener('keydown', event => {
 // Light blooms under the finger while a list tile is pressed.
 listsEl.addEventListener('pointerdown', event => {
   const tile = event.target.closest('.tile');
-  if (!tile || event.target.closest('.handle')) return;
+  if (!tile || touchDown?.echo || event.target.closest('.handle')) return;
   const box = tile.getBoundingClientRect();
   tile.style.setProperty('--lx', `${event.clientX - box.left}px`);
   tile.style.setProperty('--ly', `${event.clientY - box.top}px`);

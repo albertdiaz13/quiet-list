@@ -5500,6 +5500,74 @@ const motionAutoBoot = async page => {
   assert.deepEqual(await root(), { scheme: '', bg: '', booting: false }, 'once the app has drawn, the stylesheet holds both');
 };
 
+// [bm] feel fixes. A double tap is one tap: the second tap of the pair lands on whatever the first brought under
+// the finger (the next task's circle, the list being opened, a fresh draft, a sheet's backdrop) and is swallowed;
+// the same control tapped twice still counts twice.
+const bmDoubleTap = async (page, selector, { gap = 150, point } = {}) => {
+  const { x, y } = point ?? await center(page, selector), p = { x, y }, cdp = await page.context().newCDPSession(page);
+  for (const pause of [gap, 0]) {
+    await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [p] }); await page.waitForTimeout(40);
+    await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] }); await page.waitForTimeout(pause);
+  }
+  await cdp.detach(); await page.waitForTimeout(900);
+};
+const bmFresh = async page => {
+  await page.evaluate(() => localStorage.clear()); await page.goto(page.url().split('#')[0]);
+  await page.waitForSelector('#open .row'); await page.waitForTimeout(450); await cues(page);
+};
+const bmDoubleTapFlow = async page => {
+  for (const gap of [90, 200, 320]) {
+    await bmFresh(page);
+    const [first, second] = await page.$$eval('#open .row .t', n => n.slice(0, 2).map(x => x.textContent));
+    await bmDoubleTap(page, '#open .row:nth-child(1) .check', { gap });
+    const done = await page.$$eval('#done .row .t', n => n.map(x => x.textContent));
+    assert.ok(done.includes(first) && !done.includes(second), `${gap}ms: a double tap on a circle ticks that task only (${done})`);
+    assert.deepEqual(await cueNames(page), ['done'], `${gap}ms: one tick, one sound`);
+
+    await bmFresh(page);
+    const blank = await page.evaluate(() => { const r = document.querySelector('#tail').getBoundingClientRect(); return { x: 200, y: Math.min(r.top + 60, innerHeight - 60) }; });
+    await bmDoubleTap(page, null, { gap, point: blank });
+    assert.ok(await page.evaluate(() => !!document.querySelector('#open .draft') && document.activeElement.matches('.draft-text')), `${gap}ms: the draft opened by the first tap stays open and ready`);
+
+    // the editor opened by the first tap: its text and tools are left alone (the lowest task on screen, where the
+    // list scrolls the card's tools up under the finger)
+    await bmFresh(page);
+    await page.setViewportSize({ width: 390, height: 664 });
+    const low = await page.evaluate(() => { const rows = [...document.querySelectorAll('#open > .row')].filter(r => r.querySelector('.text').getBoundingClientRect().bottom < innerHeight - 8);
+      const b = rows.at(-1).querySelector('.text').getBoundingClientRect(); return { id: rows.at(-1).dataset.id, x: b.x + b.width / 2, y: b.y + b.height / 2 }; });
+    await bmDoubleTap(page, null, { gap, point: low });
+    assert.deepEqual(await page.evaluate(id => ({ editing: document.querySelector('.row .card.editing')?.closest('.row').dataset.id, starred: document.querySelector(`.row[data-id="${id}"]`)?.hasAttribute("data-star") }), low.id),
+      { editing: low.id, starred: false }, `${gap}ms: the task opens for editing and nothing in it is pressed`);
+    assert.ok(!(await cueNames(page)).includes('star'), `${gap}ms: no star`);
+    await page.setViewportSize({ width: 390, height: 844 });
+
+    await bmFresh(page);
+    await page.tap('#back'); await page.waitForTimeout(800); await cues(page);
+    await bmDoubleTap(page, '#lists .tile-row:nth-child(2) .tile-name', { gap });
+    assert.deepEqual(await page.evaluate(() => ({ editing: !!document.querySelector('.card.editing'), renaming: !!document.querySelector('#list-bar input, #lists input'), focus: document.activeElement.id })),
+      { editing: false, renaming: false, focus: 'title' }, `${gap}ms: the list opens; its task and its name are left alone`);
+    assert.deepEqual(await cueNames(page), ['open']);
+
+    await page.tap('#back'); await page.waitForTimeout(800); await cues(page);
+    for (const button of ['#open-settings', '#open-rewards']) {
+      await bmDoubleTap(page, button, { gap });
+      assert.ok(await page.evaluate(() => !!document.querySelector('dialog.sheet[open]')), `${gap}ms: ${button}'s sheet stays up`);
+      assert.deepEqual(await cueNames(page), ['sheet'], `${gap}ms: ${button}: one cue, no dismissal`);
+      await page.keyboard.press('Escape'); await page.waitForTimeout(700); await cues(page);
+    }
+  }
+  // the same control twice still counts twice, and a slower second tap is a tap of its own
+  await bmFresh(page);
+  const expanded = () => page.$eval('#done-toggle', b => b.getAttribute('aria-expanded'));
+  const before = await expanded();
+  await bmDoubleTap(page, '#done-toggle', { gap: 150 });
+  assert.equal(await expanded(), before, 'the Done toggle, tapped twice, opened and closed');
+  const [first, second] = await page.$$eval('#open .row .t', n => n.slice(0, 2).map(x => x.textContent));
+  await bmDoubleTap(page, '#open .row:nth-child(1) .check', { gap: 600 });
+  const done = await page.$$eval('#done .row .t', n => n.map(x => x.textContent));
+  assert.ok(done.includes(first) && done.includes(second), `a second tap 600ms on ticks the task that has settled under the finger (${done})`);
+};
+
 (async () => {
   const { startServer } = await import('../server/node.js');
   ({ sample } = await import('../dist/model.js'));
@@ -5624,6 +5692,8 @@ const motionAutoBoot = async page => {
   await run('Motion: a sheet that changes height moves by transform and clip, its buttons held still (phone)', devices['Pixel 7'], motionSheetGrows);
   await run('Motion: a card opening for editing has a whole lower edge on every frame', devices['iPhone 13'], motionEditEdge);
   await run('Motion: Match phone opens in the phone\'s look before the stylesheet arrives', { ...devices['iPhone 13'], colorScheme: 'dark', theme: 'auto' }, motionAutoBoot);
+  // [bm] feel fixes
+  await run('[bm] A double tap is one tap: circles, drafts, a list opening, sheets; the same control twice still counts', { ...devices['iPhone 13'], viewport: { width: 390, height: 844 } }, bmDoubleTapFlow);
   if (!process.env.ONLY || /account|sync/i.test(process.env.ONLY)) await accountFlows();
   running.server.close(); previewServer.close();
   for (const r of results) console.log(r.join('  '));

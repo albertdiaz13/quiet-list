@@ -8388,6 +8388,43 @@ const bvMarks = async page => {
     }
   }, `/#list-${LONG_LIST}`);
 
+  // An account whose lists are small but whose Recently deleted is large, and a browser list that fits beside those
+  // lists: Copy brings it in, as Bring your lists would, and the server lets the oldest of Recently deleted go to make
+  // room. (Only the lists themselves can leave no room: the [z-seams] scenario above.)
+  const zfaId = n => `c0000000-0000-4000-8000-0000000001${n}`;
+  const zfaBig = (n, name) => ({ id: zfaId(n), name, color: 'sage', rev: 1,
+    tasks: Array.from({ length: 2000 }, (_, k) => ({ id: `b0000000-0000-4000-80${n}-${String(k).padStart(12, '0')}`, text: `sample errand with a longer description so that each task weighs about a line of text in the file ${k}`, done: false, rev: 1 })) });
+  await run('[z-final-a] Copying a browser\'s list into an account whose Recently deleted is large: it is copied, as Bring your lists would bring it in', { ...devices['iPhone 13'], fixture: { version: 2, lists: [zfaBig(20, 'Sample from this browser')] } }, async page => {
+    const api = async (path, body, cookie) => fetch(base + path, { method: body ? 'POST' : 'GET', headers: { 'content-type': 'application/json', 'x-quiet': '1', ...(cookie ? { cookie } : {}) }, body: body && JSON.stringify(body) });
+    const password = 'lantern harbour quartz 41';
+    const cookie = (await api('/api/signup', { username: 'sample-binful', password, setupCode: SETUP })).headers.getSetCookie()[0].split(';')[0];
+    for (const n of [11, 12, 13]) {
+      for (const op of [{ type: 'import_lists', lists: [zfaBig(n, `Sample old ${n}`)] }, { type: 'delete_list', listId: zfaId(n) }]) {
+        const { results } = await (await api('/api/ops', { ops: [{ opId: crypto.randomUUID(), op }] }, cookie)).json();
+        assert.equal(results[0].ok, true, `${op.type} ${n}`);
+      }
+    }
+    const held = (await (await api('/api/state', null, cookie)).json()).doc;
+    assert.ok(JSON.stringify({ ...held, trash: [] }).length < 1000 && JSON.stringify(held).length > 600_000, 'the account: small lists, a large Recently deleted');
+    const local = await page.evaluate(() => localStorage.getItem('quiet-list-v1'));
+    assert.ok(local.length > 300_000 && local.length + JSON.stringify(held).length > 900_000, 'the browser\'s list fits beside the account\'s lists, not beside all it has deleted');
+    await page.evaluate(() => document.getElementById('open-settings').click()); await page.waitForTimeout(450);
+    await page.evaluate(() => document.getElementById('account').scrollIntoView({ block: 'start' }));
+    await page.fill('#login-name', 'sample-binful'); await page.fill('#login-password', password);
+    await page.click('#login-submit');
+    await page.waitForSelector('#migrate:not([hidden])'); await page.waitForTimeout(300);
+    await page.click('#migrate-yes');
+    assert.equal((await page.textContent('#settings-status')).replace(/[\u2068\u2069]/g, ''), 'Copied. The originals are still in this browser and return when you sign out.');
+    await closeSettings(page);
+    await waitFor(async () => /Synced to your account/.test(await page.textContent('#sync-line')), 'synced');
+    const doc = (await (await api('/api/state', null, cookie)).json()).doc;
+    assert.deepEqual(doc.lists.slice(1).map(l => [l.name, l.tasks.length]), [['Sample from this browser', 2000]], 'the account holds the list copied');
+    assert.ok(doc.trash.length < held.trash.length && JSON.stringify(doc).length <= 900_000, `the oldest of Recently deleted made room (${held.trash.length} to ${doc.trash.length})`);
+    await page.waitForTimeout(1000);
+    assert.deepEqual((await titles(page)).slice(1), ['Sample from this browser'], 'and it stays on screen');
+    assert.equal(await page.evaluate(() => localStorage.getItem('quiet-list-v1')), local, 'the browser\'s own list is untouched');
+  });
+
   if (!process.env.ONLY || /account|sync/i.test(process.env.ONLY)) await accountFlows();
   running.server.close(); previewServer.close();
   for (const r of results) console.log(r.join('  '));

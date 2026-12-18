@@ -3962,10 +3962,11 @@ $('migrate-no').addEventListener('click', rememberMoveAsked);
 // The browser's lists that fit in the account, in order. The server refuses a copy that would take the account past
 // what it may hold (or past its number of lists), and would drop the whole copy without a word here, so only the
 // lists that fit are sent and the rest are named. Bring your lists has no such budget signed out, so a browser can
-// hold more than an account. A list copied before (the same id) adds nothing and always fits.
+// hold more than an account. A list copied before (the same id) adds nothing and always fits. Recently deleted is
+// not counted, as Bring your lists does not count it: the server lets its oldest entries go to make room.
 function listsThatFit(lists) {
   const trial = structuredClone(state), fit = [], left = [];
-  let size = JSON.stringify(trial).length;
+  let size = listsWeight(trial);
   for (const list of lists) {
     const had = trial.lists.length;
     try { applyOp(trial, { type: 'import_lists', lists: [list] }); } catch { left.push(list); continue; }

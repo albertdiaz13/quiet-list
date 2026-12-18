@@ -670,6 +670,9 @@ button.pulse-chip.streak:is(:active, [data-pressed]) { transform: scale(var(--pr
 .count svg { width: 16px; height: 16px; }
 .pager { display: flex; justify-content: center; flex-wrap: wrap; min-height: 12px; padding: 0 16px; }
 .pager button, .pager span { width: 28px; height: 28px; display: grid; place-items: center; border-radius: 50%; }
+.pager { flex-wrap: nowrap; z-index: 2; }      /* (above the header's lower edge, which its targets reach into) */
+.pager :is(button, span) { position: relative; flex: 0 1 44px; min-width: 0; border-radius: 14px; }      /* a whole fingertip wide (eight lists share a narrow phone; the paging copy matches) */
+.pager button::after { content: ""; position: absolute; inset: -16px 0 0; }      /* and tall, reaching up into the quiet gap under the progress line, never down onto the list */
 .pager button::before, .pager span::before {
   content: ""; width: 20px; height: 7px; border-radius: 4px; background: oklch(var(--ink-lc) var(--h) / 0.26);
   clip-path: inset(0 6.5px round 3.5px);        /* a dot is the pill, clipped: growing into the pill moves nothing around it */
@@ -838,7 +841,13 @@ button.pulse-chip.streak:is(:active, [data-pressed]) { transform: scale(var(--pr
 @media (hover: hover) and (pointer: fine) { .edit-tools button:hover:not(:disabled) { background: oklch(var(--ink-lc) var(--h) / 0.1); color: var(--ink); } }
 .edit-tools button:disabled { opacity: 0.35; cursor: default; }
 .edit-tools svg { width: 20px; height: 20px; }
+.edit-tools .icon-only { min-width: 44px; justify-content: center; padding: 0; }      /* every tool is a whole fingertip wide */
 .edit-tools .icon-only span { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+/* A phone: two even rows of five, Save taking the last two places, so nothing is left alone on a row. */
+@media (max-width: 479px) {
+  .edit-tools:has(> .icon-only) { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 0; padding: 0 4px 6px; }
+  .edit-tools .tool-save { grid-column: span 2; justify-self: end; }
+}
 @media (hover: hover) and (pointer: fine) { .edit-tools .tool-delete:hover { color: var(--danger); } }
 .edit-tools .tool-save { margin-left: auto; color: var(--accent); font-weight: 700; padding: 0 12px; }
 @media (hover: hover) and (pointer: fine) { .edit-tools .tool-save, .edit-tools .tool-save:hover:not(:disabled) { background: var(--jewel); color: var(--on-tile); padding: 0 18px; box-shadow: inset 0 1px 0 oklch(1 0 0 / 0.3); } }
@@ -930,6 +939,15 @@ dialog.sheet::backdrop { background: var(--scrim); --dim: inherit; opacity: var(
 .kb-open .sheet-foot { padding-bottom: 12px; }                 /* the keyboard already covers the home indicator */
 .kb-open .sheet-body:last-child { padding-bottom: 22px; }
 .sheet-foot .note { flex: 1; min-width: 0; }
+/* A footer's labels never split over two lines. Its last two buttons travel together: on a narrow phone or with
+   large text they take the row under the other action, never one alone; if even they cannot share a row, each
+   takes a whole row, the main one last. */
+:is(.sheet-foot, .dialog-actions) button { white-space: nowrap; }
+.btn-pair { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; margin-left: auto; }
+.btn-pair > button { flex: 1 0 auto; }
+#settings-confirm .dialog-actions { width: fit-content; max-width: 100%; margin-left: auto; }      /* Settings' Replace confirm is a pair the same way, by style alone */
+#settings-confirm .dialog-actions > .spacer { display: none; }
+#settings-confirm .dialog-actions > button { flex: 1 0 auto; }
 :where(.sheet, .stage) h2 { font: 700 1.375rem/1.15 var(--font-display); letter-spacing: -0.02em; overflow-wrap: anywhere; }
 :where(.sheet) h3 { font: 700 1.0625rem/1.2 var(--font-display); letter-spacing: -0.01em; margin: 24px 0 10px; }
 :where(.sheet) section:first-child > h3 { margin-top: 6px; }
@@ -1186,7 +1204,12 @@ dialog.stage::backdrop { background: var(--bg); animation: scrim-in var(--t-quic
 .pips { display: flex; align-items: center; gap: 8px; margin-top: 12px; font-size: 0.875rem; font-weight: 600; color: var(--muted); font-variant-numeric: tabular-nums; }
 .pips i { width: 26px; height: 6px; border-radius: 3px; background: oklch(var(--ink-lc) var(--h) / 0.18); transition: background-color var(--t-quick); }
 .pips i.on { background: var(--accent); }
-.focus-cards { flex: 1; min-height: 0; display: grid; grid-auto-rows: minmax(0, 1fr); gap: 12px; overflow-y: auto; }
+.focus-cards { flex: 1; min-height: 0; display: grid; grid-auto-rows: minmax(min-content, 1fr); gap: 12px; overflow-y: auto; overscroll-behavior: contain; }      /* a card is never shorter than its words: three long ones scroll */
+/* When they scroll, the edge with more beyond it fades, so a card out of sight is still felt (no overflow: no fade). */
+@property --more-above { syntax: "<length>"; inherits: false; initial-value: 0px; }
+@property --more-below { syntax: "<length>"; inherits: false; initial-value: 0px; }
+.focus-cards { mask-image: linear-gradient(transparent, #000 var(--more-above), #000 calc(100% - var(--more-below)), transparent); animation: more-beyond linear both; animation-timeline: scroll(self); }
+@keyframes more-beyond { from { --more-above: 0px; --more-below: 32px; } 8% { --more-above: 32px; } 92% { --more-below: 32px; } to { --more-above: 32px; --more-below: 0px; } }
 .focus-card {
   position: relative; display: grid; grid-template-columns: 58px minmax(0, 1fr); align-items: center; min-height: 96px; padding: 10px 18px 10px 6px;
   border-radius: 24px; background: var(--card); border: 1px solid var(--edge); box-shadow: var(--shadow); cursor: pointer;
@@ -1196,12 +1219,18 @@ dialog.stage::backdrop { background: var(--bg); animation: scrim-in var(--t-quic
 .focus-card .check input { width: 32px; height: 32px; border-width: 2.5px; }
 .focus-card .check input::after { width: 14px; height: 7.5px; border-width: 0 0 3px 3px; }
 .focus-card b { display: block; font: 700 1.5rem/1.22 var(--font-display); letter-spacing: -0.02em; overflow-wrap: anywhere; }
-.focus-card small { display: flex; align-items: center; gap: 7px; margin-top: 6px; font-size: 0.875rem; font-weight: 500; color: var(--muted); }
+.stage[data-long] .focus-card b { font-size: 1.25rem; }      /* one long task steps all three down together, so they stay a set */
+@media (max-height: 700px) { .stage[data-long] .focus-card b { font-size: 1.125rem; } }      /* and once more on a short phone, so the third is in sight */
+.focus-card small { display: flex; align-items: center; gap: 7px; margin-top: 6px; font-size: 0.875rem; font-weight: 500; color: var(--muted); white-space: nowrap; }
+.focus-card small span { min-width: 0; overflow: hidden; text-overflow: ellipsis; }      /* one line: a long list name gives way, the steps count stays whole */
+.focus-card small span + span { flex: none; }
 .focus-card small::before { content: ""; width: 10px; height: 10px; border-radius: 50%; background: var(--jewel); flex: none; }
 .focus-card[data-done] { background: oklch(var(--sunk-lc) var(--room-hue, var(--h)) / calc(var(--sa) * 0.6)); box-shadow: none; }
 .focus-card[data-done] b { color: var(--muted); text-decoration: line-through; text-decoration-thickness: 2px; }
 .stage-foot { flex: none; display: flex; align-items: center; gap: 8px; min-height: 54px; }
-.stage.finished .focus-cards { flex: 0 1 auto; grid-auto-rows: auto; }
+.stage-foot > button { min-width: 0; line-height: 1.15; text-wrap: balance; }      /* one row always: the cards need the height more; only the largest text on the narrowest phone splits a label */
+@media (max-width: 359px) { .stage-foot > .quiet-btn { padding: 0 12px; } }
+.stage.finished .focus-cards { flex: 0 1 auto; grid-auto-rows: minmax(min-content, auto); }      /* (never shorter than the words, as above) */
 .stage.finished .focus-card { min-height: 64px; cursor: default; }
 .stage.finished .focus-card b { font-size: 1.125rem; }
 .stage.finished h2 { font-size: 2.25rem; animation: roll var(--t-pop) var(--spring-pop); }
@@ -1210,6 +1239,27 @@ dialog.stage::backdrop { background: var(--bg); animation: scrim-in var(--t-quic
 .pick-group > h3 { display: flex; align-items: center; gap: 8px; margin: 0 0 8px; }
 .pick-group > h3::before { content: ""; width: 10px; height: 10px; border-radius: 50%; background: var(--jewel); flex: none; }
 .pick-group .stack { margin-top: 0; }
+
+/* ---------- long names, narrow phones, large text ---------- */
+/* A long list name keeps the header to two lines and the list in view; the Lists screen, the rename field and
+   screen readers still have all of it. */
+.bar .title:not(.renaming) { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; overflow: hidden; }
+/* Hebrew, Arabic and other right-to-left words: each task, name and field takes its direction from its own first
+   letters, so its punctuation lands at its own end and its lines line up from the right. A list's name is as wide
+   as its words, so a one-line name keeps its place beside its dot or ring whatever the script (a list's tile becomes
+   its header without crossing the screen); only a name of several lines lines up from its own side. */
+:is(.row .text, .edit-text, .step-text, .focus-card b, .result > span, .agenda-text, .pick-task, .choice > span, .trash-list li > span, .rename-field),
+#thought, #search-text, #quick-text, #list-name { unicode-bidi: plaintext; text-align: start; }
+:is(.tile-name, .focus-card small span, .pick-group > h3, #move-targets button > span) { unicode-bidi: plaintext; }
+:is(.tile-name, #move-targets button > span) { text-align: start; }
+/* A tile (or a list to move to) shows three lines of a long name at most; a word longer than a line breaks rather than leaving its box. */
+:is(.tile-name, #move-targets button > span) { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; line-clamp: 3; overflow: hidden; }
+/* Held (before a rename), a clamped name glows by a filter, which is drawn outside its own clipped box. */
+.bar .title.holding, .tile .tile-name.holding { animation-name: hold-swell-clamped; }
+@keyframes hold-swell-clamped { to { transform: scale(1.035); filter: drop-shadow(0 0 9px color-mix(in oklch, currentColor 45%, transparent)); } }
+#toast-text, #move-text, #due-task { overflow-wrap: anywhere; }
+.bar .title { unicode-bidi: plaintext; text-align: start; }
+.bar .title:not(.renaming) { width: fit-content; max-width: 100%; }
 
 /* ---------- wide screens: lists become a sidebar ---------- */
 @media (min-width: 900px) {
@@ -1440,10 +1490,10 @@ dialog.stage::backdrop { background: var(--bg); animation: scrim-in var(--t-quic
 .due-quick button small { color: var(--muted); font-size: 0.8125rem; font-weight: 500; }
 .due-quick button[aria-pressed="true"] { border-color: var(--accent); background: oklch(var(--fill-lc, var(--accent-lc)) var(--accent-h, var(--h)) / 0.15); }
 .due-quick button:is(:active, [data-pressed]) { transform: scale(var(--press-m)); transition-duration: var(--t-press); transition-timing-function: var(--ease-out); }
-.due-fields { display: grid; grid-template-columns: minmax(0, 1.3fr) minmax(0, 1fr); gap: 10px; margin-bottom: 8px; }
+.due-fields { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 9.5em), 1fr)); gap: 0 10px; margin-bottom: 8px; }      /* side by side while a whole date fits; one above the other on a narrow phone or with large text */
 .due-fields label { display: grid; gap: 6px; font-weight: 700; font-size: 0.875rem; }
 .due-fields label small { font-weight: 500; color: var(--muted); }
-.due-fields .field { min-width: 0; width: 100%; }
+.due-fields .field { min-width: 0; width: 100%; font-size: max(16px, 1rem); }      /* (16px or more, even at Small: a phone does not zoom into it) */
 .switch:disabled { opacity: 0.4; cursor: default; }
 .agenda-group { margin-bottom: 18px; }
 .agenda-group > h3 { display: flex; align-items: center; gap: 8px; margin: 0 0 8px; font-size: 0.875rem; text-transform: uppercase; letter-spacing: 0.06em; color: var(--muted); }
@@ -1491,10 +1541,20 @@ dialog.stage::backdrop { background: var(--bg); animation: scrim-in var(--t-quic
 .ghost-content > .when-chip { animation: none; }           /* a stand-in shows it as it stands, without the entrance */
 
 /* Repeat */
-.repeat-picks { clear: both; display: flex; flex-wrap: wrap; gap: 6px; padding-top: 4px; }
+/* Repeat: two even rows, three then two, both edge to edge; where three will not fit, Never has the first row and
+   the four rhythms share two. Each choice is drawn as a chip of its own on the well. */
+fieldset:has(> .repeat-picks) { container-type: inline-size; }
+.repeat-picks { clear: both; display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 6px; padding-top: 4px; }
 .repeat-picks button {
-  min-height: 40px; padding: 0 14px; border-radius: 20px; font-size: 0.875rem; font-weight: 700; color: var(--muted);
-  background: var(--well); border: 1.5px solid transparent; transition: transform var(--t-quick) var(--spring-snap), border-color var(--t-quick), color var(--t-quick);
+  grid-column: span 2; min-width: 0; min-height: 44px; padding: 0 8px; border-radius: 22px; font-size: 0.875rem; font-weight: 700; color: var(--muted); white-space: nowrap;
+  background: oklch(var(--ink-lc) var(--room-hue, var(--h)) / 0.07); border: 1.5px solid oklch(var(--ink-lc) var(--room-hue, var(--h)) / 0.14);
+  transition: transform var(--t-quick) var(--spring-snap), border-color var(--t-quick), color var(--t-quick), background-color var(--t-quick);
+}
+.repeat-picks button:nth-child(n + 4) { grid-column: span 3; }
+@container (max-width: 17.5em) {
+  .repeat-picks { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .repeat-picks button, .repeat-picks button:nth-child(n + 4) { grid-column: auto; }
+  .repeat-picks button:first-child { grid-column: 1 / -1; }
 }
 .repeat-picks button[aria-checked="true"] { color: var(--ink); border-color: var(--accent); background: oklch(var(--fill-lc, var(--accent-lc)) var(--accent-h, var(--h)) / 0.15); }
 .repeat-picks button:is(:active, [data-pressed]) { transform: scale(var(--press-m)); transition-duration: var(--t-press); transition-timing-function: var(--ease-out); }
@@ -1763,6 +1823,11 @@ dialog.stage::backdrop { background: var(--bg); animation: scrim-in var(--t-quic
 /* The sync dot beside the app's name (script: syncDot). The words in the sync line stay the full answer. It hangs
    off the name rather than taking a place in the row, so the header's buttons fit as they did on the narrowest phone. */
 .brand > span { position: relative; }
+/* The wordmark is a logo: one line, the same size at every text size, and on a phone too narrow for it beside the
+   buttons the mark stands alone (with the sync dot beside it). */
+.brand { container-type: inline-size; min-width: 0; }
+.brand > span { font-size: 22px; white-space: nowrap; }
+@container (max-width: 136px) { .brand > span { font-size: 0; } }
 .sync-dot { position: absolute; left: 100%; top: 50%; width: 6px; height: 6px; margin: -3px 0 0 6px; border-radius: 50%; pointer-events: none; background: var(--muted); opacity: 0; transform: scale(0.6); transition: opacity var(--t-quick), transform var(--t-quick) var(--ease-out), background-color var(--t-quick); }
 .sync-dot[data-state] { opacity: 1; transform: none; }
 .sync-dot[data-state="waiting"] { background: var(--accent); animation: sync-wait 1.2s ease-in-out infinite alternate; }
@@ -2198,9 +2263,16 @@ dialog.sheet.leaving { z-index: 60; pointer-events: none; }
 .rung-main:active { transform: scale(0.98); }
 @media (hover: hover) { .rung-main:hover { background: oklch(var(--ink-lc) var(--h) / 0.07); } }
 .rung-main b { font: 700 1.0625rem/1.2 var(--font-display); letter-spacing: -0.01em; overflow-wrap: anywhere; }
-.rung-main small { display: flex; align-items: center; gap: 5px; font-size: 0.8125rem; font-weight: 600; color: var(--muted); }
-.rung-main small svg { width: 14px; height: 14px; flex: none; }
+.rung-main small { display: flex; align-items: flex-start; gap: 5px; font-size: 0.8125rem; font-weight: 600; line-height: 1.3; color: var(--muted); }
+.rung-main small svg { width: 14px; height: 14px; flex: none; margin-top: calc(0.65em - 7px); }
 .rung-main .phrase { white-space: nowrap; }
+/* (dots: a dot that starts a line sits in the 0.6em the line is pulled left by, out of sight) */
+.phrases { flex: 1; min-width: 0; overflow: hidden; }
+.phrases > span { display: block; margin-left: -0.6em; }
+.piece { white-space: nowrap; }
+.piece:first-child { padding-left: 0.6em; }
+.piece.state { display: block; }
+.sep { display: inline-block; width: 0.6em; white-space: pre; }
 .rung:is([data-state="use"], [data-state="open"]) small { color: var(--ink); }
 .rung[data-state="use"] small svg { width: 16px; height: 16px; padding: 2px; border-radius: 50%; background: var(--jewel); color: var(--on-tile); }
 .rung[data-state="use"] .rw-swatch { box-shadow: 0 0 0 2px var(--panel), 0 0 0 4px var(--rw); }

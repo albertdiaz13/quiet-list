@@ -3062,7 +3062,7 @@ let pendingDeleteId = null;
 function askDeleteList(listId) {
   const list = state.lists.find(l => l.id === listId);
   if (!list) return;
-  if (isGuest(list)) { refuse(); showToast(`“${list.name}” is shared with you. Open it and use List options to leave it.`); return; }
+  if (isGuest(list)) { refuse(); showToast(`${quoted(list.name)} is shared with you. Open it and use List options to leave it.`); return; }
   if (state.lists.length === 1) {
     refuse();
     showToast('This is your only list, so it stays. Make another one first.');
@@ -3082,7 +3082,7 @@ function deleteListNow(listId) {
   if (!list) return false;
   const index = state.lists.indexOf(list);
   const tile = homeOnShow() ? listsEl.querySelector(`.tile-row[data-id="${CSS.escape(listId)}"]`) : null;
-  if (!act({ type: 'delete_list', listId }, { toast: `Deleted “${list.name}”`, undo: true })) return false;
+  if (!act({ type: 'delete_list', listId }, { toast: `Deleted ${quoted(list.name)}`, undo: true })) return false;
   sound.play('delete'); haptics.play('warn');
   leaveAsCopy(tile);
   if (activeId === listId) {
@@ -3279,7 +3279,7 @@ function endRename(save) {
   node?.classList.remove('renaming');
   input.remove();
   let changed = false;
-  if (save && list && name && name !== list.name) changed = !!act({ type: 'update_list', listId, name }, { toast: `Renamed to “${name}”`, undo: true });
+  if (save && list && name && name !== list.name) changed = !!act({ type: 'update_list', listId, name }, { toast: `Renamed to ${quoted(name)}`, undo: true });
   render({ flip: false });
   if (changed) {
     sound.play('step');
@@ -4050,7 +4050,7 @@ function openMove(taskId) {
       moveDialog.close();
       const before = from.tasks.length;
       const row = content.querySelector(`.row[data-id="${CSS.escape(taskId)}"]`);
-      if (!act({ type: 'transfer_item', listId: from.id, itemId: taskId, toListId: list.id }, { toast: `Moved to “${list.name}”`, undo: true, toastDelay: 140 })) return;
+      if (!act({ type: 'transfer_item', listId: from.id, itemId: taskId, toListId: list.id }, { toast: `Moved to ${quoted(list.name)}`, undo: true, toastDelay: 140 })) return;
       editingId = null;
       sound.play('move');
       // it leaves toward the side its new list is on, as paging there would travel; the toast waits for the sheet to clear
@@ -4972,10 +4972,18 @@ function renderWeek() {
   $('rw-best').textContent = `Best: ${plural(best, 'day')}`;
   $('rw-quiet').hidden = !quiet;
 }
-// A line of short phrases joined by dots that, on a narrow phone, wraps between phrases and never inside one.
-// Each phrase keeps together with the dot after it: a line that wraps breaks only between phrases, and never starts
-// with a dot.
-const phrases = (...words) => { const line = el('span'); line.append(...words.flatMap((w, i) => [...(i ? [' '] : []), el('span', 'phrase', i < words.length - 1 ? `${w} ·` : w)])); return line; };
+// Short phrases joined by dots that, on a narrow phone, wrap between phrases and never inside one. Each dot keeps
+// together with the phrase after it, and a dot that would start a line is drawn just out of sight (CSS), so no line
+// starts or ends with one. `state` (Tap to use, In use, 33 to go) always has a line of its own: every rung reads the
+// same way and stands the same height.
+function phrases(words, state) {
+  const line = el('span', 'phrases'), inner = el('span');
+  const piece = (w, i) => { const p = el('span', 'piece'); if (i) p.append(el('span', 'sep', '· ')); p.append(el('span', 'phrase', w)); return p; };
+  inner.append(...[...words, ...(state ? [state] : [])].flatMap((w, i) => [...(i ? [' '] : []), piece(w, i)]));
+  if (state) inner.lastChild.classList.add('state');
+  line.append(inner);
+  return line;
+}
 // Each rung's state, written onto the rows already there, so choosing one never rebuilds (or moves) the list:
 // in use, unlocked (tap to use), next (with progress), or locked (and what unlocks it).
 function paintPath() {
@@ -4991,8 +4999,8 @@ function paintPath() {
     main.toggleAttribute('aria-disabled', !open);
     const locked = el('span', 'sr', 'Locked. ');
     const at = rung.at ? [`${fmt(rung.at)} cleared`] : [];     // where on the path it is (the one there from the start has no total)
-    meta.replaceChildren(...(state === 'use' ? [icon('i-check'), phrases(kind, ...at, 'In use')] : state === 'open' ? [phrases(kind, ...at, 'Tap to use')]
-      : state === 'next' ? [icon('i-lock'), locked, phrases(kind, ...at, `${fmt(to.left)} to go`)] : [icon('i-lock'), locked, phrases(kind, ...at)]));
+    meta.replaceChildren(...(state === 'use' ? [icon('i-check'), phrases([kind, ...at], 'In use')] : state === 'open' ? [phrases([kind, ...at], 'Tap to use')]
+      : state === 'next' ? [icon('i-lock'), locked, phrases([kind, ...at], `${fmt(to.left)} to go`)] : [icon('i-lock'), locked, phrases([kind, ...at])]));
     main.querySelector('.rung-bar').style.setProperty('--p', String(state === 'next' ? Math.round(to.share * 100) : 0));
     li.querySelector('.preview-btn').setAttribute('aria-label', `Preview ${rung.name}${open ? '' : ', still locked'}`);
   }
@@ -5740,6 +5748,7 @@ function renderStage() {
   const doneCount = entries.filter(entry => entry.task.done).length, total = entries.length;
   const finished = doneCount === total && !!session.celebrated;
   stage.classList.toggle('finished', finished);
+  stage.toggleAttribute('data-long', entries.some(({ task }) => task.text.length > 56));
   tint(stage, (entries.find(entry => !entry.task.done)?.list ?? entries[0].list)?.color);
   $('focus-kicker').textContent = finished ? 'Focus complete' : 'Focus';
   $('focus-title').textContent = FOCUS_TITLES[finished ? 'done' : 'open'][total - 1];
@@ -5765,7 +5774,10 @@ function renderStage() {
     box.checked = task.done; box.disabled = finished; box.dataset.fk = 'f:' + task.id;
     box.setAttribute('aria-label', (task.done ? 'Reopen: ' : 'Done: ') + task.text);
     const steps = stepsOf(task);
-    li.lastElementChild.replaceChildren(el('b', '', task.text), el('small', '', (list.icon ? list.icon + ' ' : '') + list.name + (steps.length ? ` · ${steps.filter(s => s.done).length}/${steps.length} ${steps.length === 1 ? 'step' : 'steps'}` : '')));
+    const where = el('small');
+    where.append(el('span', '', (list.icon ? list.icon + ' ' : '') + list.name));
+    if (steps.length) where.append(el('span', '', `· ${steps.filter(s => s.done).length}/${steps.length} ${steps.length === 1 ? 'step' : 'steps'}`));
+    li.lastElementChild.replaceChildren(el('b', '', task.text), where);
     return li;
   }));
   $('focus-done-text').hidden = !finished;
@@ -5838,6 +5850,17 @@ function renderTidyNotice() {
   $('tidy-count').textContent = `${plural(count, 'suggestion')} from your assistant`;
 }
 const clip = (text, max = 90) => (text.length > max ? text.slice(0, max) + '…' : text);
+// A name quoted in a toast: short enough to keep the toast to a line or two (cut at a word when one is near), and
+// isolated, so a Hebrew or Arabic name keeps its own direction and punctuation inside an English sentence.
+function quoted(name, max = 30) {
+  const chars = Array.from(name);
+  let shown = name;
+  if (chars.length > max) {
+    const cut = chars.slice(0, max - 1).join(''), space = cut.lastIndexOf(' ');
+    shown = (space > max * 0.6 ? cut.slice(0, space) : cut).replace(/[\s,.;:–-]+$/, '') + '…';
+  }
+  return `“\u2068${shown}\u2069”`;
+}
 function tidyCard(proposal) {
   const list = state.lists.find(l => l.id === proposal.listId);
   const fits = !!list && proposalFits(state, proposal);
@@ -5904,8 +5927,8 @@ $('tidy-list').addEventListener('click', event => {
   if (!proposal) return;
   const accept = !!event.target.closest('.tidy-yes');
   if (!accept && !event.target.closest('.tidy-no')) return;
-  const listName = state.lists.find(l => l.id === proposal.listId)?.name ?? 'the list';
-  const text = proposal.kind === 'merge' ? `Merged in “${listName}”. The duplicates are in Recently deleted.` : `Reordered “${listName}”.`;
+  const listName = state.lists.find(l => l.id === proposal.listId)?.name, named = listName ? quoted(listName) : 'the list';
+  const text = proposal.kind === 'merge' ? `Merged in ${named}. The duplicates are in Recently deleted.` : `Reordered ${named}.`;
   if (!act({ type: 'resolve_proposal', proposalId: proposal.id, accept }, accept ? { toast: text, undo: true } : {})) return;
   sound.play(accept ? 'move' : 'tick');
   tidyUndo = accept ? { text, snapshot: undoSnapshot } : null;
@@ -5981,7 +6004,7 @@ $('share-end').addEventListener('click', async () => {
     if (!result.ok) { $('share-status').textContent = result.data?.error ?? 'That did not work. Try again.'; return; }
     shareLink = null;
     await sync.pull();
-    if (guest) { listDialog.close(); showHome(); showToast(`You left “${list.name}”.`); return; }
+    if (guest) { listDialog.close(); showHome(); showToast(`You left ${quoted(list.name)}.`); return; }
     $('share-status').textContent = 'Sharing has ended. The list and its tasks stay with you.';
     renderShare();
   } catch { $('share-status').textContent = 'Could not reach the server. Check the connection and try again.'; }
@@ -6052,7 +6075,7 @@ $('join-form').addEventListener('submit', async event => {
     joinDialog.close();
     sound.play('done');
     render({ flip: false });
-    if (state.lists.some(l => l.id === listId)) { openList(listId, { replace: true }); showToast(`Joined “${current().name}”.`); }
+    if (state.lists.some(l => l.id === listId)) { openList(listId, { replace: true }); showToast(`Joined ${quoted(current().name)}.`); }
     accountTools.showCode(recoveryCode);                       // an account made through the invitation gets its recovery code too
   } catch { error.textContent = 'Could not reach the server. Check the connection and try again.'; }
   finally { submit.disabled = false; }

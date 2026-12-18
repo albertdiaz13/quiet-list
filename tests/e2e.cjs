@@ -94,6 +94,18 @@ const layoutChecks = async page => {
     .filter(r => (r.w < 44 || r.h < 44) && !/^$/.test(r.id) && r.id !== 'add-btn' && !/pager/.test(r.id)));
   const realSmall = small.filter(r => r.w < 28 || r.h < 28);
   assert.deepEqual(realSmall, [], 'touch targets');
+  // A whole fingertip (44px) where the app now gives one: the header's buttons, the pager dots (seven or eight of them
+  // share a narrow phone, at 36px at least), the editing tools and the row and step controls.
+  const fingertip = await page.$$eval('#list-bar button, #pager button, .edit-tools button, #list .handle, #list .row-x, #list .step-x, #list .steps-chip, #done-toggle',
+    nodes => nodes.filter(n => n.offsetParent && !n.closest('[inert]')).map(n => { const r = n.getBoundingClientRect(), crowded = n.parentNode.id === 'pager' && n.parentNode.children.length > 6;
+      const after = getComputedStyle(n, '::after'), reach = after.position === 'absolute' ? Math.max(0, -parseFloat(after.top) || 0) : 0;      // (a dot's reach upward is drawn by ::after)
+      return { id: n.id || n.className || 'pager dot', w: r.width, h: r.height + reach, need: crowded ? 36 : 44 }; }).filter(r => r.w < r.need || r.h < 44));
+  assert.deepEqual(fingertip, [], 'touch targets of 44px');
+  // The dots' reach never lands on the list under them, nor on the count above them.
+  assert.deepEqual(await page.evaluate(() => [...document.querySelectorAll('#pager button')].filter(n => n.offsetParent).flatMap(n => {
+    const r = n.getBoundingClientRect(), x = r.left + r.width / 2, list = document.getElementById('scroller').getBoundingClientRect(), count = document.getElementById('count').getBoundingClientRect();
+    return [list.top + 1, count.bottom - 1].filter(y => y > 0 && y < innerHeight && document.elementFromPoint(x, y)?.closest('#pager')).map(y => `${n.getAttribute('aria-label')} at ${Math.round(y)}`);
+  })), [], 'pager dots keep off the list and the count');
   const unnamed = await page.$$eval('button, input, textarea', nodes => nodes.filter(n => n.type !== 'file' && !n.hidden
     && !(n.getAttribute('aria-label') || n.textContent.trim() || (n.id && document.querySelector(`label[for="${n.id}"]`))
       || n.closest('label')?.textContent.trim() || document.getElementById(n.getAttribute('aria-labelledby') || '')?.textContent.trim())).map(n => n.outerHTML.slice(0, 80)));
@@ -1284,7 +1296,7 @@ const searchMovePickBin = async page => {
   assert.deepEqual(await page.$$eval('#move-targets .target-btn span', n => n.map(x => x.textContent)), ['Weekend', 'Someday', 'Gift ideas']);
   await page.tap('#move-targets .target-btn:nth-child(1)'); await page.waitForTimeout(500);
   assert.deepEqual(await openTexts(page), now.slice(1));
-  assert.match(await page.textContent('#toast-text'), /Moved to “Weekend”/);
+  assert.match((await page.textContent('#toast-text')).replace(/[\u2068\u2069]/g, ''), /Moved to “Weekend”/);      // (the name is isolated for right-to-left names)
   await page.tap('#back'); await page.waitForTimeout(450);
   assert.equal(await page.textContent('#lists .tile-row:nth-child(2) .tile-count'), '4 open');
   // search across lists
@@ -4555,7 +4567,11 @@ const rewardsSheet = watched(async page => {
     'Deep Sea | Locked. Theme · 230 cleared | locked', 'Arcade | Locked. Sounds · 300 cleared | locked', 'Shooting stars | Locked. Finale · 400 cleared | locked',
     'Blossom | Locked. Theme · 520 cleared | locked', 'Hush | Locked. Sounds · 650 cleared | locked', 'Moonstone | Locked. Theme · 800 cleared | locked',
     'Supernova | Locked. Finale · 1,000 cleared | locked', 'Black Gold | Locked. Theme · 1,500 cleared | locked']);
-  assert.equal(await page.evaluate(() => [...document.querySelectorAll('#rw-path .rung small')].some(s => /^·/.test(s.innerText.split('\n').at(-1).trim()) || /\n\s*·/.test(s.innerText))), false, 'no line of a rung starts with a dot');
+  assert.equal(await page.evaluate(() => [...document.querySelectorAll('#rw-path .rung small .sep')].some(sep => {
+    const r = sep.getBoundingClientRect(), edge = sep.closest('.phrases').getBoundingClientRect().left;
+    return r.right > edge + 1 && r.left < edge + 2;           // a dot drawn at the start of a line (one that starts a line is pulled out of sight)
+  })), false, 'no line of a rung starts with a dot');
+  assert.equal(await page.evaluate(() => [...document.querySelectorAll('#rw-path .rung small .sep')].some(sep => sep.getBoundingClientRect().top !== sep.nextElementSibling.getBoundingClientRect().top)), false, 'no line of a rung ends with a dot');
   assert.equal(await page.locator('#rw-path .rung:is([data-state="locked"], [data-state="next"]) small svg use[href="#i-lock"]').count(), 9, 'locked rungs wear a padlock as well as the word');
   assert.equal(await page.evaluate(() => getComputedStyle(document.querySelector('#rw-path .rung[data-id="poppers"] .rung-bar')).getPropertyValue('--p').trim()), '34', 'the next one shows how far along it is');
   assert.deepEqual(await page.$$eval('#rw-path .preview-btn', list => [list.length, list[0].getAttribute('aria-label'), list.at(-1).getAttribute('aria-label')]), [16, 'Preview Confetti', 'Preview Black Gold, still locked']);
@@ -7390,6 +7406,137 @@ const bvMarks = async page => {
   await run('[bv] Warm washes stay light on the dark themes; Light, Sunset and Blossom keep their own room and accent', { ...devices['iPhone 13'], fixture: bvLooks() }, bvWashes);
   await run('[bv] A theme change lands in one piece under a thin veil, with no second wave', { ...devices['iPhone 13'], fixture: bvLooks() }, bvThemeSwap);
   await run('[bv] Header dot, disclosure chevron, flame, brand mark and the clean-sweep dim on pale themes', { ...devices['iPhone 13'], reducedMotion: 'reduce', fixture: bvLooks() }, bvMarks);
+  // [bl] The worst realistic names (the longest list name allowed, unbroken words, one letter, emoji, Hebrew and Arabic) on a 320px phone at the largest text size.
+  const blNames = (() => {
+    let n = 0;
+    const id = (kind, k) => `${kind}0000000-0000-4000-8000-${String(k).padStart(12, '0')}`;
+    const task = text => ({ id: id('b', ++n), text, done: false, rev: 1 });
+    return { version: 2, lists: [
+      { id: id('c', 1), name: 'Sample errands for the weekend before we go away to the coast for the long trip!', color: 'butter', rev: 1,
+        tasks: [task('Sample Pneumonoultramicroscopicsilicovolcanoconiosis reading notes for the seminar on Thursday'), task('J'), task('לקנות חלב, לחם וביצים לשבת'), task('📦🎁🧸 sample party things')] },
+      { id: id('c', 2), name: 'J', color: 'sage', rev: 1, tasks: [task('Sample one-letter list task')] },
+      { id: id('c', 3), name: 'קניות לשבת עם המשפחה הגדולה', color: 'sky', rev: 1, tasks: [task('شراء الحليب والخبز')] },
+      { id: id('c', 4), name: 'Supercalifragilisticexpialidociousplanningsamples', color: 'rose', rev: 1, tasks: [task('Sample task')] },
+    ] };
+  })();
+  const blLines = (page, selector) => page.$$eval(selector, nodes => nodes.filter(n => n.getClientRects().length)
+    .map(n => Math.round(n.getBoundingClientRect().height / parseFloat(getComputedStyle(n).lineHeight))));
+  await run('[bl] Long names, narrow phones and the largest text: header, cards, sheets, toast and tiles keep their shape (320px)', { ...devices['iPhone SE'], viewport: { width: 320, height: 568 }, fixture: blNames }, async page => {
+    const doc = await stored(page), first = doc.lists[0];
+    await page.evaluate(focus => localStorage.setItem('quiet-list-ui', JSON.stringify({ size: 'xl', focus })), { items: first.tasks.slice(0, 3).map(t => ({ listId: first.id, taskId: t.id })), celebrated: false });
+    await page.reload(); await page.waitForSelector('#open .row'); await page.waitForTimeout(450);
+    assert.equal(await page.getAttribute('html', 'data-size'), 'xl');
+    await layoutChecks(page);
+    assert.deepEqual(await blLines(page, '#title'), [2], 'a long list name keeps the header to two lines');
+    assert.deepEqual(await page.evaluate(() => [...document.querySelectorAll('#open .row .text')].filter(t => /[\u0590-\u05ff]/.test(t.textContent)).map(t => {
+      const range = document.createRange(); range.selectNodeContents(t); const r = range.getBoundingClientRect(), box = t.getBoundingClientRect();
+      return box.right - r.right < r.left - box.left;
+    })), [true], 'a Hebrew task reads from the right');
+
+    // Focus: three cards, a long one among them, each check beside its words and inside its card
+    await page.evaluate(() => document.getElementById('focus-open').click()); await page.waitForTimeout(900);
+    assert.deepEqual(await page.evaluate(() => [...document.querySelectorAll('.focus-card')].map(c => {
+      const r = c.getBoundingClientRect(), k = c.querySelector('.check').getBoundingClientRect();
+      return k.left >= r.left - 1 && k.right <= r.right + 1 && k.top >= r.top - 1 && k.bottom <= r.bottom + 1 && r.right <= innerWidth;
+    })), [true, true, true], 'each check sits inside its card');
+    await page.evaluate(() => document.querySelectorAll('dialog[open]').forEach(d => d.close())); await page.waitForTimeout(300);
+
+    // List options: Save keeps Cancel company
+    await page.evaluate(() => document.getElementById('list-more').click()); await page.waitForTimeout(500);
+    const [cancel, save] = [await boxOf(page, '#list-cancel'), await boxOf(page, '#list-save')];
+    assert.ok(Math.abs(cancel.top - save.top) < 1 && save.right <= 320, `Cancel and Save share a row (${Math.round(cancel.top)} / ${Math.round(save.top)})`);
+    await page.evaluate(() => document.getElementById('list-dialog').close()); await page.waitForTimeout(300);
+
+    // Due date: the fields stack, the repeat choices sit in even rows, the buttons pair up
+    await page.click('#open .row:nth-child(1) .text'); await page.waitForTimeout(450);
+    await page.click('.edit-tools .tool-due'); await page.waitForTimeout(600);
+    const [date, time] = [await boxOf(page, '#due-date'), await boxOf(page, '#due-time')];
+    assert.ok(time.top >= date.bottom && date.right <= 320, `the date and time fields stack (${Math.round(date.bottom)} / ${Math.round(time.top)})`);
+    assert.deepEqual(await page.evaluate(() => {
+      const rows = {};
+      for (const b of document.querySelectorAll('#due-repeat button')) { const r = b.getBoundingClientRect(); (rows[Math.round(r.top)] ??= []).push(Math.round(r.width)); if (b.scrollWidth > b.clientWidth || r.height < 44) return 'cramped: ' + b.textContent; }
+      return Object.values(rows).map(widths => new Set(widths).size);
+    }), [1, 1, 1], 'repeat choices in rows of even chips, none cramped');
+    const [dueCancel, dueSave] = [await boxOf(page, '#due-dialog .btn-pair [data-close]'), await boxOf(page, '#due-save')];
+    assert.ok(Math.abs(dueCancel.top - dueSave.top) < 1, 'Cancel and Save share a row');
+    await page.click('#due-dialog .btn-pair [data-close]'); await page.waitForTimeout(400);
+
+    // Move to a list with a long unbroken name: the toast quotes a short form and stays small
+    if (!await page.isVisible('.edit-tools .tool-move')) { await page.click('#open .row:nth-child(1) .text'); await page.waitForTimeout(450); }
+    await page.click('.edit-tools .tool-move'); await page.waitForTimeout(600);
+    await page.evaluate(() => [...document.querySelectorAll('#move-targets button')].find(b => /Supercali/.test(b.textContent)).click()); await page.waitForTimeout(800);
+    const toast = await page.textContent('#toast-text');
+    assert.match(toast, /Moved to “\u2068Supercalifragilistic[a-z]+…\u2069”/, 'the name is shortened and kept apart from the sentence');
+    const toastBox = await boxOf(page, '#toast');
+    const toastLines = await page.evaluate(() => { const range = document.createRange(); range.selectNodeContents(document.getElementById('toast-text')); return new Set([...range.getClientRects()].map(r => Math.round(r.bottom))).size; });
+    assert.ok(toastLines <= 3 && toastBox.bottom <= 568 && toastBox.right <= 320, `the toast keeps to three lines at most, on screen (${toastLines} lines, bottom ${Math.round(toastBox.bottom)})`);
+    await page.waitForTimeout(300);
+    assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), 'no sideways scroll');
+
+    // All lists: the wordmark never wraps, and each tile name keeps to three lines
+    await page.tap('#back'); await page.waitForTimeout(800);
+    assert.ok(await page.evaluate(() => document.querySelector('#home .brand > span').getClientRects().length <= 1), 'the wordmark stays on one line');
+    const tiles = await blLines(page, '.tile-name');
+    assert.ok(tiles.length >= 4 && tiles.every(n => n <= 3), `tile names keep to three lines (${tiles})`);
+    assert.deepEqual(await page.evaluate(() => [...document.querySelectorAll('.tile-name')].filter(t => /[\u0590-\u05ff]/.test(t.textContent)).map(t => {
+      const range = document.createRange(); range.selectNodeContents(t); const lines = [...range.getClientRects()], box = t.getBoundingClientRect();
+      return lines.length > 1 && lines.every(r => box.right - r.right < 2);
+    })), [true], 'a Hebrew list name of several lines lines up from the right');
+    assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), 'no sideways scroll on All lists');
+
+    // Settings' Replace confirm: its two buttons share a row, or each takes a whole one, Replace last
+    const confirmPair = await page.evaluate(() => {
+      const d = document.getElementById('settings-dialog'); d.showModal(); document.getElementById('settings-confirm').hidden = false;
+      const [no, yes] = ['settings-confirm-no', 'settings-confirm-yes'].map(id => document.getElementById(id).getBoundingClientRect());
+      document.getElementById('settings-confirm').hidden = true; d.close();
+      return no.top === yes.top || (yes.top > no.top && Math.round(no.left) === Math.round(yes.left) && Math.round(no.right) === Math.round(yes.right));
+    });
+    assert.ok(confirmPair, 'Replace is never left alone under Cancel');
+
+    // The assistant's tidy-up toast quotes the long name short, too
+    await page.evaluate(() => {
+      const doc = JSON.parse(localStorage.getItem('quiet-list-v1')), first = doc.lists[0];
+      doc.proposals = [{ id: 'd0000000-0000-4000-8000-000000000001', kind: 'reorder', listId: first.id, order: first.tasks.map(t => t.id).reverse(), reason: 'Sample reason' }];
+      localStorage.setItem('quiet-list-v1', JSON.stringify(doc));
+    });
+    await page.reload(); await page.waitForSelector('#lists .tile-row'); await page.waitForTimeout(600);
+    if (await page.isVisible('#back')) { await page.tap('#back'); await page.waitForTimeout(800); }
+    await page.evaluate(() => document.getElementById('tidy-open').click()); await page.waitForTimeout(700);
+    await page.evaluate(() => document.querySelector('#tidy-list .tidy-yes').click()); await page.waitForTimeout(500);
+    assert.match(await page.textContent('#toast-text'), /^Reordered “\u2068Sample errands for the…\u2069”\.$/, 'the tidy toast shortens and isolates the name');
+  });
+  // [bl] Focus on the smallest phone: ordinary three-line tasks, while the session runs and once it is complete.
+  const blFocus = done => {
+    const id = (kind, k) => `${kind}0000000-0000-4000-8000-${String(k).padStart(12, '0')}`;
+    const texts = ['Sample call about moving the cleaning appointment to next Tuesday', 'Sample pick-up of the dry cleaning and the parcel from the post office', 'Sample email about the leaking kitchen tap and the broken blind upstairs'];
+    return { version: 2, lists: [{ id: id('c', 1), name: 'Sample home', color: 'sage', rev: 1, tasks: [...texts.map((text, k) => ({ id: id('b', k + 1), text, done, rev: 1 })), { id: id('b', 9), text: 'Sample other', done: false, rev: 1 }] }] };
+  };
+  const blFocusCards = page => page.evaluate(() => {
+    const box = document.getElementById('focus-cards').getBoundingClientRect();
+    return [...document.querySelectorAll('.focus-card')].map((c, i, all) => {
+      const r = c.getBoundingClientRect(), k = c.querySelector('.check').getBoundingClientRect(), words = c.lastElementChild.getBoundingClientRect(), next = all[i + 1]?.getBoundingClientRect();
+      return { inside: words.top >= r.top - 1 && words.bottom <= r.bottom + 1 && k.top >= r.top - 1 && k.bottom <= r.bottom + 1, apart: !next || r.bottom <= next.top + 1, inView: Math.round(Math.min(r.bottom, box.bottom) - Math.max(r.top, box.top)) };
+    });
+  });
+  for (const done of [false, true]) await run(`[bl] Focus on a 320px phone: three ordinary long tasks fit their cards${done ? ', once complete too' : ', the foot on one row'}`, { ...devices['iPhone SE'], viewport: { width: 320, height: 568 }, fixture: blFocus(done) }, async page => {
+    const doc = await stored(page), list = doc.lists[0];
+    await page.evaluate(focus => localStorage.setItem('quiet-list-ui', JSON.stringify({ focus })), { items: list.tasks.slice(0, 3).map(t => ({ listId: list.id, taskId: t.id })), celebrated: done });
+    await page.reload(); await page.waitForSelector('#open .row'); await page.waitForTimeout(450);
+    await page.evaluate(() => document.getElementById('focus-open').click()); await page.waitForTimeout(1100);
+    assert.equal(await page.evaluate(() => document.getElementById('focus-dialog').classList.contains('finished')), done);
+    const cards = await blFocusCards(page);
+    assert.deepEqual(cards.map(c => [c.inside, c.apart]), [[true, true], [true, true], [true, true]], `each card holds its words and its check, apart from the next (${JSON.stringify(cards)})`);
+    if (!done) {
+      assert.ok(cards[2].inView >= 40, `the third card is in sight (${cards[2].inView}px)`);
+      const foot = await page.$$eval('.stage-foot > button:not([hidden])', nodes => nodes.map(n => Math.round(n.getBoundingClientRect().top)));
+      assert.equal(new Set(foot).size, 1, `End session and Back to lists share a row (${foot})`);
+    }
+    // the cards scroll to the last one, which then sits whole in view
+    await page.evaluate(() => { const fc = document.getElementById('focus-cards'); fc.scrollTop = fc.scrollHeight; }); await page.waitForTimeout(200);
+    const last = await page.evaluate(() => { const r = document.querySelector('.focus-card:last-child').getBoundingClientRect(), box = document.getElementById('focus-cards').getBoundingClientRect(); return r.top >= box.top - 1 && r.bottom <= box.bottom + 1; });
+    assert.ok(last, 'the last card scrolls whole into view');
+    assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), 'no sideways scroll');
+  });
   if (!process.env.ONLY || /account|sync/i.test(process.env.ONLY)) await accountFlows();
   running.server.close(); previewServer.close();
   for (const r of results) console.log(r.join('  '));

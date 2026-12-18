@@ -1307,9 +1307,9 @@ addEventListener('pointerdown', () => { usingKeyboard = false; }, true);
 // The window runs from the last tap that counted, never from an echo, so only every other tap of a fast rhythm is
 // ever lost, never a run of them. When the touch lands on the same kind of control (the next task's circle, slid up
 // under the finger) it may well be the next beat of a rhythm, ticking tasks off one by one on one spot: there the
-// window is only as long as a double tap (lift to land, Android's own double-tap timeout), so a steady rhythm a
-// little slower than that all counts.
-const DOUBLE_TAP = { ms: 400, again: 300, px: 30 };
+// window is only as long as a thumb's double tap (lift to land; a habit's second tap comes down well inside it), so
+// a quick run of about three taps a second all counts.
+const DOUBLE_TAP = { ms: 400, again: 250, px: 30 };
 let lastTap = null;              // { key, x, y, at } the last touch that lifted as a tap and counted
 let touchDown = null;            // { id, key, x, y, echo } the touch on the glass now
 let swallowTap = false;          // the touch now lifting is an echo

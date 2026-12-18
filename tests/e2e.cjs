@@ -7650,6 +7650,20 @@ const bvMarks = async page => {
     }
   });
 
+  await run('[z-motion] A quick run on the top circle, three taps a second, ticks a task for every tap; a thumb\'s double tap still ticks one', { ...devices['iPhone 13'], fixture: { version: 2, lists: [{ id: 'c0000000-0000-4000-8000-0000000000e2', name: 'Sample run', color: 'teal', rev: 1, tasks: [1, 2, 3, 4, 5, 6].map(n => ({ id: `b0000000-0000-4000-8000-0000000000f${n}`, text: `Sample run task ${n}`, done: false, rev: 1 })) }] } }, async page => {
+    await page.tap('#title'); await page.waitForTimeout(300); await cues(page);
+    const { x, y } = await center(page, '#open .row:nth-child(1) .check'), cdp = await page.context().newCDPSession(page);
+    const tap = async rest => { await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x, y }] }); await page.waitForTimeout(40); await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] }); await page.waitForTimeout(rest); };
+    for (let i = 0; i < 4; i++) await tap(265);           // (lift to land 265ms: a beat of a quick run, not a double tap's echo)
+    await page.waitForTimeout(700);
+    assert.deepEqual(await cueNames(page), ['done', 'done', 'done', 'done'], 'every beat of the run is heard');
+    assert.equal(await page.locator('#done .row').count(), 4, 'and ticks its task');
+    await tap(150); await tap(0); await page.waitForTimeout(900);      // a thumb's double tap
+    assert.equal(await page.locator('#done .row').count(), 5, 'a double tap ticks one task');
+    assert.deepEqual(await cueNames(page), ['done']);
+    await cdp.detach();
+  });
+
   if (!process.env.ONLY || /account|sync/i.test(process.env.ONLY)) await accountFlows();
   running.server.close(); previewServer.close();
   for (const r of results) console.log(r.join('  '));

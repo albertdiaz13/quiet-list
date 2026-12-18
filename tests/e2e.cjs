@@ -5681,6 +5681,26 @@ const bmCardCalm = watched(async page => {
   assert.ok(glow.length >= 4 && Math.max(...glow) > 0.8, `a sweep on the Lists screen lights its tile (${glow.length} frames, up to ${Math.max(...glow, 0)})`);
   assert.ok(glow.filter(o => o > 0.08 && o < 0.92).length >= 2, `and the light comes and goes softly, never a stripe switched on and off (${glow.map(o => o.toFixed(2))})`);
 });
+// [bm] The reward pill, frame by frame: it keeps one width from the moment it arrives (room for the longer of its two
+//      lines), so nothing in it jumps sideways when the news turns over; and its count only ever climbs.
+const bmPillFlow = watched(async page => {
+  await page.evaluate(() => {
+    window.__pill = []; const t0 = performance.now();
+    const look = () => {
+      const pill = document.getElementById('tally');
+      if (!pill.hidden && !pill.hasAttribute('data-off')) window.__pill.push({ width: pill.offsetWidth, total: document.getElementById('tally-total').textContent, next: document.getElementById('tally-next').textContent });
+      if (performance.now() - t0 < 2600) requestAnimationFrame(look);
+    };
+    requestAnimationFrame(look);
+  });
+  await page.tap('#clear-done'); await page.waitForTimeout(2700);       // 226 to 231: past Deep Sea at 230, three tasks still open
+  const frames = await page.evaluate(() => window.__pill);
+  assert.ok(frames.length >= 10, `the pill was seen (${frames.length} frames)`);
+  assert.deepEqual([...new Set(frames.map(f => f.width))].length, 1, `one width throughout (${[...new Set(frames.map(f => f.width))]})`);
+  assert.ok(frames.some(f => f.next === '4 to Deep Sea') && frames.at(-1).next === 'Deep Sea unlocked', 'and the news did turn over in it');
+  const counts = frames.map(f => Number(f.total.replace(/[^\d-]/g, '')));
+  assert.ok(counts.every((n, i) => n >= 226 && (i === 0 || n >= counts[i - 1])) && !frames.some(f => f.total.includes('-')), `the count only climbs (${[...new Set(counts)]})`);
+});
 
 (async () => {
   const { startServer } = await import('../server/node.js');
@@ -5811,6 +5831,7 @@ const bmCardCalm = watched(async page => {
   await run('[bm] A double tap is one tap: circles, drafts, a list opening, sheets; the same control twice and a steady rhythm still count', { ...devices['iPhone 13'], viewport: { width: 390, height: 844 } }, bmDoubleTapFlow);
   await run('[bm] The clean-sweep card lands on a dimmed room, its news turns as the count lands, and it crossfades into the unlock card', { ...devices['iPhone 13'], viewport: { width: 390, height: 844 }, fixture: rewardData({ open: 1, done: 5, stats: { swept: 226, sweeps: 3 } }) }, bmCardFlow);
   await run('[bm] Reduce Motion: the card comes with its news, hands over without travel, and a swept tile warms instead of a stripe', { ...devices['iPhone 13'], viewport: { width: 390, height: 844 }, reducedMotion: 'reduce', fixture: rewardData({ open: 1, done: 5, stats: { swept: 226, sweeps: 3 } }) }, bmCardCalm);
+  await run('[bm] The reward pill keeps one width while its news turns over, and its count only climbs', { ...devices['iPhone 13'], viewport: { width: 390, height: 844 }, fixture: rewardData({ open: 3, done: 5, stats: { swept: 226, sweeps: 3 } }) }, bmPillFlow);
   if (!process.env.ONLY || /account|sync/i.test(process.env.ONLY)) await accountFlows();
   running.server.close(); previewServer.close();
   for (const r of results) console.log(r.join('  '));

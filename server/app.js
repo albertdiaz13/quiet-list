@@ -951,9 +951,9 @@ ul{margin:6px 0 0;padding-left:20px}code{word-break:break-all}.check{display:fle
       return page('Connect an assistant', `<h1>Connect ${escapeHtml(req.client.name)}?</h1>
 <p>Signed in as <b>${escapeHtml(user.username)}</b>.</p>
 <div class="box">It will be able to:<ul><li>See your lists and the tasks in them</li></ul>
-${wantsWrite ? '<label class="check"><input type="checkbox" name="allow_write" value="1" checked form="consent"> <span>Make changes: add, edit, complete, star, move and delete tasks and their steps, set dates and reminders; create, rename, recolour, reorder and delete lists; restore from Recently deleted; and suggest tidy-ups for you to approve</span></label>' : ''}</div>
-<p>Anything it deletes goes to Recently deleted, where you can restore it for ${TRASH_DAYS} days. It cannot empty Recently deleted, share a list or change who it is shared with, change lists someone else shared with you, change your account, or see your password.</p>
-<p>After you choose, you return to <code>${escapeHtml(hostOf(req.redirectUri))}</code>. Only continue if you started this from your own assistant just now. You can disconnect it later under Backup and account.</p>
+${wantsWrite ? '<label class="check"><input type="checkbox" name="allow_write" value="1" checked form="consent"> <span>Make changes: add, edit, complete, star, move, sweep and delete tasks and their steps, set dates and reminders; create, rename, recolour, reorder and delete lists; restore from Recently deleted; and suggest tidy-ups for you to approve</span></label>' : ''}</div>
+<p>Anything it deletes goes to Recently deleted, where you can restore it for ${TRASH_DAYS} days. It cannot empty Recently deleted, share a list or change who it is shared with, change lists someone else shared with you, add to your tasks cleared or streak, change your account, or see your password.</p>
+<p>After you choose, you return to <code>${escapeHtml(hostOf(req.redirectUri))}</code>. Only continue if you started this from your own assistant just now. You can disconnect it later in Quiet List, under Settings › Advanced › Assistants.</p>
 <form id="consent" method="post" action="/oauth/authorize">${hiddenFields(params)}<input type="hidden" name="csrf" value="${csrf}">
 <div class="row"><button class="no" name="decision" value="deny">Cancel</button><button class="go" name="decision" value="allow">Connect</button></div></form>`,
         { formAction: `'self' ${returnOrigin}` });

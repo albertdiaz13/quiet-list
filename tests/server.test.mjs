@@ -262,6 +262,9 @@ test('OAuth refuses the usual attacks', async () => {
   // app names are shown on the consent page as text
   const reg = await (await fetch(base + '/oauth/register', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ client_name: '<script>alert(1)</script>', redirect_uris: ['https://a.example/cb'] }) })).json();
   assert.ok(!reg.client_name.includes('<'));
+  // the consent page says where to disconnect, as Settings names it, and what an assistant's sweep can never do
+  assert.match(flow.html, /under Settings › Advanced › Assistants/);
+  assert.match(flow.html, /add to your tasks cleared or streak/);
   // an access token is not a session, and a session is not an access token
   assert.equal((await fetch(base + '/api/state', { headers: { authorization: `Bearer ${flow.tokens.access_token}` } })).status, 401);
   assert.equal((await mcp(phone.cookie.split('=')[1], 'tools/list')).status, 401);

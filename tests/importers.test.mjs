@@ -169,3 +169,13 @@ test('a plan never goes past the list limit, and says how many lists did not fit
   for (const op of plan.ops) applyOp(state, op);
   assert.equal(state.lists.length, LIMITS.lists);
 });
+
+test('a very large import is cut to what one batch can carry, and says how much was left out', () => {
+  const lists = Array.from({ length: 6 }, (_, i) => ({ name: `Big ${i}`, tasks: Array.from({ length: 900 }, (_, j) => ({ text: `Task ${j} `.padEnd(300, 'x'), done: false })) }));
+  const plan = planImport(sample(), lists, { newId: () => crypto.randomUUID() });
+  const size = JSON.stringify(plan.ops).length;
+  assert.ok(size < 1_000_000, `batch is ${size} characters`);
+  assert.ok(plan.cut > 0);
+  assert.equal(plan.added.reduce((n, a) => n + a.tasks, 0) + plan.cut, 6 * 900);
+  assert.ok(plan.added.every(a => a.tasks > 0));
+});

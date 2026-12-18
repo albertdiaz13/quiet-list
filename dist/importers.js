@@ -14,10 +14,9 @@ import { LIMITS, STEP_MAX, STEP_TEXT, parseWhen } from './model.js';
 
 const IMPORT_NAME_MAX = LIMITS.name;
 const IMPORT_TEXT_MAX = LIMITS.text;
-// One import adds at most this many tasks to a list, and keeps each list's change well under what one request
-// to the server may carry.
-export const IMPORT_TASKS_MAX = 1000;
-const IMPORT_BYTES_MAX = 600_000;
+// One import carries at most this much (as the changes are written down), so the batch that brings it in stays well
+// under what one request to the server may carry, however the lists are split.
+export const IMPORT_BYTES_MAX = 800_000;
 
 const importClip = (text, max) => { const s = String(text ?? '').replace(/\s+/g, ' ').trim(); return s.length > max ? s.slice(0, max - 1).trimEnd() + '…' : s; };
 
@@ -275,13 +274,13 @@ function pickColors(state, n) {
 /**
  * The changes that bring `lists` in, as one batch (one Undo). Each list either becomes a new list or, when `merge`
  * is on and you already have a list of that name, is added to the end of it. Done tasks stay done and carry the
- * `swept` mark, so sweeping them later never counts them as tasks cleared. Returns { ops, added: [{ name, tasks,
- * merged }], skipped } where skipped counts lists that did not fit (at most LIMITS.lists in all).
+ * `swept` mark, so sweeping them later never counts them as tasks cleared. Returns { ops, added: [{ name, color,
+ * tasks, merged }], skipped, cut }: `skipped` lists did not fit (a hundred lists in all), `cut` tasks were past
+ * what one import carries or what a list holds.
  */
 export function planImport(state, lists, { merge = false, newId = () => crypto.randomUUID() } = {}) {
-  const ops = [], added = [];
-  const fresh = [];
-  let room = LIMITS.lists - state.lists.length, skipped = 0;
+  const ops = [], added = [], fresh = [];
+  let room = LIMITS.lists - state.lists.length, skipped = 0, cut = 0, budget = IMPORT_BYTES_MAX;
   const toTask = task => {
     const out = { id: newId(), text: task.text, done: !!task.done };
     if (task.done) out.swept = true;
@@ -291,32 +290,33 @@ export function planImport(state, lists, { merge = false, newId = () => crypto.r
   };
   const fit = (tasks, roomLeft) => {
     const out = [];
-    let bytes = 0;
     for (const task of tasks) {
-      if (out.length >= Math.min(IMPORT_TASKS_MAX, roomLeft)) break;
-      bytes += task.text.length + 120;
-      if (bytes > IMPORT_BYTES_MAX) break;
-      out.push(toTask(task));
+      const made = toTask(task), size = JSON.stringify(made).length + 1;
+      if (out.length >= roomLeft || size > budget) break;
+      budget -= size;
+      out.push(made);
     }
+    cut += tasks.length - out.length;
     return out;
   };
+  const colors = pickColors(state, lists.length);
   for (const list of lists) {
     const name = importClip(list.name, IMPORT_NAME_MAX) || 'Imported';
     const into = merge ? matchFor(state, name) : null;
     if (into) {
       const tasks = fit(list.tasks, LIMITS.tasks - into.tasks.length);
-      if (!tasks.length) continue;
-      ops.push({ type: 'import_tasks', listId: into.id, tasks });
-      added.push({ name: into.name, tasks: tasks.length, merged: true });
+      if (tasks.length) ops.push({ type: 'import_tasks', listId: into.id, tasks });
+      added.push({ name: into.name, color: into.color, tasks: tasks.length, merged: true });
       continue;
     }
-    if (room <= 0) { skipped += 1; continue; }
+    if (room <= 0) { skipped += 1; cut += list.tasks.length; continue; }
+    const made = { id: newId(), name, color: colors[fresh.length], tasks: fit(list.tasks, LIMITS.tasks) };
+    if (!made.tasks.length) continue;                         // nothing of it fitted: no empty list either
     room -= 1;
-    fresh.push({ id: newId(), name, tasks: fit(list.tasks, LIMITS.tasks) });
-    added.push({ name, tasks: fresh.at(-1).tasks.length, merged: false });
+    fresh.push(made);
+    added.push({ name, color: made.color, tasks: made.tasks.length, merged: false });
   }
-  const colors = pickColors(state, fresh.length);
-  // One change per new list keeps each request to the server small, however many lists arrive.
-  fresh.forEach((list, i) => ops.push({ type: 'import_lists', lists: [{ ...list, color: colors[i] }] }));
-  return { ops, added, skipped };
+  // One change per new list keeps each change small, however many lists arrive.
+  for (const list of fresh) ops.push({ type: 'import_lists', lists: [list] });
+  return { ops, added, skipped, cut };
 }

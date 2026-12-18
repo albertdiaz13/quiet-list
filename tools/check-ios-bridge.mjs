@@ -86,8 +86,13 @@ try {
   const fetched = await app.page.evaluate(() => window.fetched);
   check('/api/session is asked of the server, not of the phone', fetched.includes(`${SERVER}/api/session`), fetched.filter(url => url.includes('api/')).join(', '));
   check('the status bar is styled from the theme colour', await app.asked('StatusBar', 'setStyle', o => o.style === 'DARK'));
-  // the first list (lavender) has a pale header: dark words over it, light ones again over the Jewel room
+  // A first launch opens Start here, whose deep cobalt header takes light words. A phone used before opens in
+  // its lists: the first sample list (lavender) has a pale header, so dark words over it, light ones again over
+  // the Jewel room.
   const lastStyle = () => app.page.evaluate(() => window.asked.filter(c => c[0] === 'StatusBar' && c[1] === 'setStyle').at(-1)?.[2].style);
+  check('light status bar words over Start here\'s deep header on a first launch', await lastStyle() === 'DARK', await lastStyle());
+  await app.page.evaluate(() => { localStorage.setItem('quiet-list-ui', '{}'); localStorage.removeItem('quiet-list-v1'); });
+  await app.page.reload(); await app.page.waitForSelector('#open .row'); await app.page.waitForTimeout(1200);
   check('dark status bar words over a pale list header', await lastStyle() === 'LIGHT', await lastStyle());
   await app.page.evaluate(() => { location.hash = 'overview'; });
   await app.page.waitForTimeout(800);

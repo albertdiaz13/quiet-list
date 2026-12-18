@@ -4175,8 +4175,8 @@ function roll(node, from, to, write, ms = 560, landed = null) {
   counting.delete(node);
   if (calm.matches || from === to) { node.textContent = write(to); landed?.(); return; }
   const start = performance.now();
-  const step = now => {
-    const p = Math.min(1, (now - start) / ms), value = Math.round(from + (to - from) * (1 - (1 - p) ** 3));
+  const step = now => {                     // (a frame's time can fall a little before `start`: never a "-0", never one less)
+    const p = Math.min(1, Math.max(0, (now - start) / ms)), value = Math.round(from + (to - from) * (1 - (1 - p) ** 3));
     node.textContent = write(value);
     if (value === to && landed) { landed(); landed = null; }
     if (p < 1) counting.set(node, requestAnimationFrame(step)); else counting.delete(node);
@@ -4200,6 +4200,17 @@ function turnNews(node, words, star) {
   now.animate([{ opacity: 0, transform: 'translateY(45%)' }, { opacity: 1, transform: 'none' }], timing).finished.then(() => { if (stack.isConnected) sayNews(node, words, star); }, () => {});
 }
 const standNews = (node, words) => { for (const running of node.getAnimations({ subtree: true })) running.cancel(); sayNews(node, words, false); };
+// A line that will turn over keeps room for the longer of its two sayings from the start (as the number beside it
+// does: fitTotal), so what it sits in never jumps wider, or narrower, in the frame the news comes: only the words move.
+// (Read from the layout, which an entrance's transform does not change; call it while the line is on screen.)
+function roomForNews(node, words, star) {
+  node.style.minWidth = '';
+  const was = [...node.childNodes], before = node.offsetWidth;
+  sayNews(node, words, star);
+  const after = node.offsetWidth;
+  node.replaceChildren(...was);
+  node.style.minWidth = `${Math.max(before, after)}px`;
+}
 // Calls off whatever a celebration is showing or was about to show. Nothing still to come happens; what is on
 // show goes as it would anyway, only sooner (a card leaves, the pill steps out, a finale fades where it is).
 function clearMoments() {
@@ -4273,6 +4284,7 @@ function showTally(won, from, list) {
   $('tally-total').textContent = words(won.before);
   setShare(tallyPill, was.next === now.next ? was.share : 0);
   showSoft(tallyPill);
+  roomForNews($('tally-next'), news, won.star);
   document.dispatchEvent(new CustomEvent('quiet:moment', { detail: { kind: 'tally', count: won.count, total: won.total, star: won.star } }));
   const land = () => {
     tallyPill.classList.add('caught');

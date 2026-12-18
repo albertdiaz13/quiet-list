@@ -2423,12 +2423,18 @@ $('fab').addEventListener('click', () => { sound.play('pop'); focusCapture(); })
 /* ---------- list pane events ---------- */
 // A tap ticks the box the finger came down on. The rows close up fast as a task leaves, so a resting finger can have
 // the next task slide under it before it lifts, and the click would land on that task's box instead: it is put back.
+// The box can also slide out from under a resting finger altogether, so the click lands in the gap between rows or on
+// the next task's words: a touch that came down on a box still ticks that box, and nothing else answers it.
 let pressedBox = null;
 content.addEventListener('pointerdown', event => { pressedBox = event.target.closest('.check')?.querySelector('input') ?? null; }, true);
 content.addEventListener('click', event => {
   if (!event.pointerType) return;                     // a key, or the box's own click passed on by its label
   const box = event.target.closest('.check')?.querySelector('input');
-  if (!box || box === pressedBox) return;
+  if (box === pressedBox) return;
+  if (!box) {
+    if (!pressedBox || event.pointerType === 'mouse') return;     // a mouse let go elsewhere has let go of the box
+    event.stopPropagation();
+  }
   event.preventDefault();
   if (pressedBox?.isConnected && !pressedBox.disabled) pressedBox.click();
 }, true);

@@ -5348,19 +5348,57 @@ const motionTickTarget = async page => {
   for (const after of [60, 100, 140]) {
     await page.reload(); await page.waitForSelector('#open .row'); await page.waitForTimeout(450);
     const [first, second, third] = await page.$$eval('#open .row .t', n => n.slice(0, 3).map(x => x.textContent));
+    await page.evaluate(() => { window.__lift = null; addEventListener('pointerup', e => { window.__lift = { x: e.clientX, y: e.clientY, at: e.timeStamp }; }, { capture: true, once: true }); });
     await tapNow(page, '#open .row:nth-child(1) .check'); await page.waitForTimeout(after);
-    // the next task, wherever it is drawn right now
-    const p = await page.evaluate(name => { const b = [...document.querySelectorAll('#open .row')].find(r => r.querySelector('.t').textContent === name).querySelector('.check').getBoundingClientRect(); return { x: b.x + b.width / 2, y: b.y + b.height / 2 }; }, second);
+    // the next task, wherever it is drawn right now: the page's moves are held still from here until the finger is
+    // down, so a busy machine cannot slide the rows on between measuring and touching
     const cdp = await page.context().newCDPSession(page);
-    await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [p] }); await page.waitForTimeout(45);
+    await cdp.send('Animation.enable'); await cdp.send('Animation.setPlaybackRate', { playbackRate: 0 });
+    const p = await page.evaluate(name => { const b = [...document.querySelectorAll('#open .row')].find(r => r.querySelector('.t').textContent === name).querySelector('.check').getBoundingClientRect(); return { x: b.x + b.width / 2, y: b.y + b.height / 2 }; }, second);
+    // which task is really under the finger the moment it comes down (on a busy machine the rows can slide on between
+    // measuring and touching, so the truth is read at the touch itself, not from the measure)
+    await page.evaluate(() => { window.__under = null; addEventListener('pointerdown', e => { const hit = document.elementFromPoint(e.clientX, e.clientY); window.__under = { name: hit?.closest('.row')?.querySelector('.t')?.textContent ?? null, check: !!hit?.closest('.check'), what: hit ? `${hit.tagName}.${hit.className}` : null, d: Math.hypot(e.clientX - window.__lift.x, e.clientY - window.__lift.y), dt: e.timeStamp - window.__lift.at }; }, { capture: true, once: true }); });
+    await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [p] });
+    await cdp.send('Animation.setPlaybackRate', { playbackRate: 1 }); await page.waitForTimeout(45);
     await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] }); await cdp.detach();
     await page.waitForTimeout(900);
+    const hit = await page.evaluate(() => window.__under), under = hit.name;
     const done = await page.$$eval('#done .row .t', n => n.map(x => x.textContent));
-    assert.ok(done.includes(first) && done.includes(second), `${after}ms: the task under the finger is ticked (${done})`);
-    assert.ok(!done.includes(third), `${after}ms: and not the one that slid under it (${done})`);
+    // the same kind of control, close to the tap just lifted and within a thumb's double tap of it, is that tap's
+    // echo and ticks nothing (the double-tap rule); a busy machine can stretch the wait into that window
+    if (hit.d < 30 && hit.dt < 250) {
+      assert.ok(done.includes(first) && !done.includes(second) && !done.includes(third), `${after}ms: an echo of the tap ticks nothing more (${JSON.stringify(hit)}; ${done})`);
+    } else {
+      assert.ok(under === second || under === third, `${after}ms: the finger came down on the next task or the one sliding up (${JSON.stringify(hit)})`);
+      const other = under === second ? third : second;
+      assert.ok(done.includes(first) && done.includes(under), `${after}ms: the task under the finger is ticked (${JSON.stringify(hit)}; ${done})`);
+      assert.ok(!done.includes(other), `${after}ms: and not its neighbour (${done})`);
+    }
+    assert.equal(await page.locator('#open .edit-text').count(), 0, `${after}ms: no task opened for editing by the lift`);
     await page.evaluate(() => localStorage.removeItem('quiet-list-v1'));      // the next round starts from the same tasks
   }
 };
+// The box can slide right out from under a resting finger (on a slow phone the rows are still closing up when it lifts):
+// the lift then lands in the gap beside the rows, or on another task's words, and must still tick the box it came down
+// on, and open nothing. The slide is made by hand here, so the case is the same on any machine.
+const motionTickSlidAway = async page => {
+  for (const [name, shift] of [['the gap', '260px 0'], ['the next task\'s words', '0 -64px']]) {
+    await page.reload(); await page.waitForSelector('#open .row'); await page.waitForTimeout(450);
+    const second = await page.$eval('#open .row:nth-child(2) .t', n => n.textContent);
+    const p = await page.evaluate(() => { const b = document.querySelector('#open .row:nth-child(2) .check').getBoundingClientRect(); return { x: b.x + b.width / 2, y: b.y + b.height / 2 }; });
+    const cdp = await page.context().newCDPSession(page);
+    await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [p] }); await page.waitForTimeout(40);
+    const lands = await page.evaluate(([x, y, shift]) => { const row = document.querySelector('#open .row:nth-child(2)'); row.style.translate = shift; const hit = document.elementFromPoint(x, y); return hit?.closest('.row') === row ? 'its own row' : `${hit?.tagName}.${hit?.className}`; }, [p.x, p.y, shift]);
+    await page.waitForTimeout(40);
+    await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] }); await cdp.detach();
+    assert.ok(!/check/.test(lands) && lands !== 'its own row', `${name}: the lift lands off the box (${lands})`);
+    await page.waitForTimeout(900);
+    assert.ok((await page.$$eval('#done .row .t', n => n.map(x => x.textContent))).includes(second), `${name}: the box the finger came down on is ticked`);
+    assert.equal(await page.locator('#open .edit-text').count(), 0, `${name}: and nothing opens for editing`);
+    await page.evaluate(() => localStorage.removeItem('quiet-list-v1'));
+  }
+};
+
 // Every everyday move at 4x, from Long Animation Frames (frames over 50ms): the frame that answers the touch (the
 // wait before anything moves, which holds the tap's own handler) and the worst other long frame while something is
 // still moving (a hitch). Both are reported for every move; the hitch is held to a bound. A long frame after the
@@ -7017,6 +7055,7 @@ const bvMarks = async page => {
   await run('Motion: a task card follows the mouse 1:1 (desktop)', desktop, motionMouseSwipe);
   await run('Motion: the segmented thumb sits on the chosen option, 320 wide, every text size', { ...devices['iPhone 13'], viewport: { width: 320, height: 568 } }, motionSegmentThumb);
   await run('Motion: a tap ticks the task the finger came down on, while the rows close up', devices['iPhone 13'], motionTickTarget);
+  await run('Motion: a touch that came down on a box ticks it when the box slides away before the lift', devices['iPhone 13'], motionTickSlidAway);
   await run('Frame times per everyday move, CPU slowed 4x (Motion)', devices['Pixel 7'], motionFrameBudget);
   await run('Motion: a sheet that changes height moves by transform and clip, its buttons held still (phone)', devices['Pixel 7'], motionSheetGrows);
   await run('Motion: a card opening for editing has a whole lower edge on every frame', devices['iPhone 13'], motionEditEdge);

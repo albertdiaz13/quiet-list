@@ -656,16 +656,15 @@ kbd { font: 600 0.8em var(--font-body); padding: 1px 6px; border-radius: 6px; ba
 /* ---------- rows: the words are the loudest thing on the screen ---------- */
 .rows { display: grid; gap: 8px; }
 .row { position: relative; border-radius: var(--r-row); }
-/* A row a screen or more out of view (script: farRows) is passed over by styling and layout at the height it was
-   last drawn at (auto: remembered whenever it is drawn; 76px is never used, as a row is drawn before it is far). */
-#open > .row, #done > .row { contain-intrinsic-block-size: auto 76px; }
-#open > .row.far, #done > .row.far { content-visibility: auto; }
 .row[data-swipe="complete"] { background: var(--accent); color: var(--on-accent); }
 .row[data-swipe="delete"] { background: var(--danger); color: var(--on-danger); }
 /* An open task has a first stop on the way left: let go there and its steps open. Further, it deletes. */
 .row[data-swipe="delete"][data-can-step]:not([data-armed]) { background: var(--sunk); color: var(--ink); }
 .row[data-swipe], .tile-row[data-swipe] { overflow: hidden; }
 .reveal { position: absolute; top: 0; bottom: 0; width: 76px; display: grid; place-items: center; opacity: 0; }
+/* A task's swipe icons are drawn only while it is being swiped (they are unseen, and hidden from screen readers,
+   otherwise): every restyle of the page passes over the three icons of every row. */
+.row:not([data-swipe]) > .reveal { content-visibility: hidden; }
 .reveal svg { grid-area: 1 / 1; transition: transform var(--t-quick) var(--ease-out), opacity var(--t-press); }
 .reveal.left { left: 0; } .reveal.right { right: 0; }
 [data-swipe="complete"] > .reveal.left, [data-swipe="delete"] > .reveal.right { opacity: 1; }

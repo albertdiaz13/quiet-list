@@ -222,7 +222,8 @@ export function createSound({ enabled = true, pack = 'classic' } = {}) {
   const whenIdle = run => (window.requestIdleCallback ? requestIdleCallback(run, { timeout: 1000 }) : setTimeout(run, 200));
   function warm() {
     if (!context || !on) return;
-    try { kit(current); noiseBuffer(); } catch { /* the first cue builds them instead */ }
+    try { kit(current); } catch { return; }      // (the first cue builds what is missing instead)
+    whenIdle(() => { if (context && on) try { noiseBuffer(); } catch { /* as above */ } });    // a second, short pause
   }
   // Every voice unhooks itself when it has finished, so nothing is left connected between cues.
   const once = (source, ...chain) => { source.onended = () => { source.disconnect(); for (const node of chain) node.disconnect(); }; };

@@ -651,26 +651,6 @@ function keptRow(task, index, openTasks) {
   rowCache.set(task.id, { sig, li: fresh });
   return fresh;
 }
-// A long list costs what is near the screen, not its length. A row a screen or more out of view, once it has been
-// drawn (so its height is known), skips its styling and layout (style.css: .row.far) and keeps the height it was
-// last drawn at: every restyle of the page (a sheet opening, Back, the room's colour) then passes it by. A row on
-// show is never one, so nothing on the screen looks different. Whatever could change a row's height without
-// redrawing it (the look, the text size, the width) has them all drawn once more.
-const farRows = window.IntersectionObserver ? new IntersectionObserver(entries => {
-  for (const { target, isIntersecting, boundingClientRect } of entries) target.classList.toggle('far', !isIntersecting && boundingClientRect.height > 0);
-}, { root: scroller, rootMargin: '100% 0px' }) : null;
-const watchedRows = new Set();
-function watchRows() {
-  if (!farRows) return;
-  for (const li of watchedRows) if (!li.isConnected) { farRows.unobserve(li); li.classList.remove('far'); watchedRows.delete(li); }
-  for (const li of [...openEl.children, ...doneEl.children]) if (!watchedRows.has(li) && li.dataset.id !== 'draft') { farRows.observe(li); watchedRows.add(li); }
-}
-function redrawFarRows() {
-  for (const li of watchedRows) if (li.classList.contains('far')) { li.classList.remove('far'); farRows.unobserve(li); farRows.observe(li); }
-}
-new MutationObserver(redrawFarRows).observe(document.documentElement, { attributeFilter: ['data-theme', 'data-size', 'data-cards', 'data-surface'] });
-let rowsWidth = innerWidth;
-addEventListener('resize', () => { if (innerWidth !== rowsWidth) { rowsWidth = innerWidth; redrawFarRows(); } });
 let paintedListId = null;        // the list the header is showing
 function renderList({ landing = false } = {}) {
   const list = current();
@@ -704,7 +684,6 @@ function renderList({ landing = false } = {}) {
   arrange(doneEl, doneTasks.map(t => keptRow(t)));
   const live = new Set(list.tasks.map(t => t.id));
   for (const id of rowCache.keys()) if (!live.has(id)) rowCache.delete(id);
-  watchRows();
 
   $('empty').hidden = openTasks.length > 0 || !!draft;
   [$('empty-title').textContent, $('empty-text').textContent] = emptyWords(list);

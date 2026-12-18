@@ -976,6 +976,74 @@ legend b { color: var(--ink); font-weight: 800; }
 .slider-row.off { opacity: 0.45; }
 details { margin-top: 18px; }
 summary { min-height: 44px; display: flex; align-items: center; cursor: pointer; font-weight: 700; color: var(--muted); border-radius: 10px; }
+
+/* ---------- Settings, grouped: Look, Sound and feel, Lists, Reminders, Account and sync, Advanced, About ---------- */
+/* A group's own parts (Manage account, Backup, Assistants) are labelled quietly under its title. */
+:where(.sheet) h4 { margin: 22px 0 8px; font-size: 0.8125rem; font-weight: 700; letter-spacing: 0.04em; text-transform: uppercase; color: var(--muted); }
+/* A row that opens more below it (Fine-tune, Advanced): what it holds is one tap deeper, its chevron turns down. */
+.disclose { display: flex; align-items: center; justify-content: space-between; gap: 12px; width: 100%; text-align: left; }
+.disclose > span { display: grid; gap: 2px; min-width: 0; }
+.disclose small { font-size: 0.8125rem; font-weight: 400; color: var(--muted); overflow-wrap: anywhere; }
+.disclose::after {
+  content: ""; flex: none; width: 8px; height: 8px; margin: 0 6px 0 0; border: solid var(--muted); border-width: 0 2.4px 2.4px 0;
+  transform: rotate(-45deg);
+}
+.disclose[aria-expanded="true"]::after { transform: rotate(45deg) translate(-2px, -2px); }
+@media (prefers-reduced-motion: no-preference) { :is(.disclose, #about summary)::after { transition: transform var(--t-quick) var(--ease-out); } }
+.row-btn.disclose { min-height: 60px; margin: 10px 0 8px; padding-block: 9px; }
+#advanced-title .disclose { min-height: 44px; font: inherit; }
+#about summary { justify-content: space-between; list-style: none; }      /* (the help in About opens the same way, with the same chevron) */
+#about summary::-webkit-details-marker { display: none; }
+#about summary::after { content: ""; width: 8px; height: 8px; margin-right: 23px; border: solid currentColor; border-width: 0 2.4px 2.4px 0; transform: rotate(-45deg); }
+/* A chevron on a plain row (Advanced, the help in About) sits in line with those inside the row cards below it
+   (Fine-tune, Privacy): a card's border and padding (17px) plus the chevron's own 6px. */
+#advanced-title .disclose::after { margin-right: 23px; }
+#about details[open] > summary::after { transform: rotate(45deg) translate(-2px, -2px); }
+.unfold { padding-bottom: 2px; }
+/* The ready-made looks: each one a small picture of the app in it (its room, a list's header, three task cards in its
+   style; on frosted glass, light shows through the cards). One tap puts theme, cards and surface on together. */
+.look-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
+.look-grid label { position: relative; display: grid; margin: 0; cursor: pointer; }
+.look-grid input { position: absolute; inset: 0; z-index: 1; opacity: 0; margin: 0; cursor: pointer; }
+.look-card {
+  display: grid; grid-template-rows: auto 1fr; gap: 8px; padding: 5px 5px 9px; border-radius: 21px; border: 2px solid transparent;   /* (a neighbour's name on two lines gives the room to the name, not the picture) */
+  background: oklch(var(--ink-lc) var(--room-hue, var(--h)) / 0.07); color: var(--ink); text-align: center; font-size: 0.9375rem; font-weight: 700; line-height: 1.25;
+}
+.look-grid input:checked + .look-card { border-color: var(--accent); }
+.look-grid input:focus-visible + .look-card { outline: 3px solid var(--accent); outline-offset: 2px; }
+.look-scene {
+  position: relative; overflow: hidden; display: grid; align-content: start; gap: 5px; padding: 0 9px 10px;
+  border-radius: 16px; border: 1px solid oklch(0.5 0 0 / 0.28);
+}
+.look-head { display: flex; align-items: flex-end; height: 27px; margin: 0 -9px 3px; padding: 0 10px 7px; background: linear-gradient(160deg, oklch(0.8 0.11 300), oklch(0.74 0.13 325)); }
+.look-head::before { content: ""; width: 44%; height: 5px; border-radius: 3px; background: oklch(0.24 0.06 300); }
+.look-scene .card-chip { height: 21px; gap: 6px; padding: 0 7px; border-radius: 7px; }
+.look-scene .card-chip i { width: 10px; height: 10px; border-width: 1.5px; }
+.look-scene .card-chip b { flex: 0 1 70%; height: 4px; border-radius: 2px; }
+.look-scene .card-chip:nth-child(3) b { flex-basis: 52%; }
+.look-scene .card-chip:nth-child(4) b { flex-basis: 62%; }
+/* List colour cards are drawn in the look's own room (not the one on show while choosing) */
+.look-scene[data-look="jewel"] .card-chip { --card-bg: oklch(0.235 0.042 284); --card-rim: oklch(1 0 0 / 0.1); --ink: oklch(0.975 0.008 284); --accent: oklch(0.84 0.11 300); }
+/* frosted glass: a pool of light seen through the cards (one soft layer over them: nothing is made translucent) */
+.look-scene[data-surface="glass"]::after {
+  content: ""; position: absolute; inset: 34px -10% -30% 30%; pointer-events: none;
+  background: radial-gradient(closest-side, var(--look-light, oklch(0.78 0.14 200 / 0.42)), transparent);
+}
+.look-scene[data-look="neon"] { --look-light: oklch(0.72 0.25 335 / 0.4); }
+.look-scene[data-look="aurora"] { --look-light: oklch(0.8 0.15 165 / 0.42); }
+/* not yet earned: the padlock and its total, the picture a little hushed (one veil); choosing one puts it on for a few seconds */
+[data-locked] > .look-card { color: var(--muted); }
+[data-locked] .look-scene::before { content: ""; position: absolute; inset: 0; background: oklch(0.16 0.02 280 / 0.3); pointer-events: none; }
+.look-scene .lock-at { position: absolute; z-index: 1; top: 6px; right: 6px; }
+.look-bar { position: absolute; z-index: 1; left: 0; bottom: 0; width: 100%; height: 3px; background: var(--accent); transform-origin: 0 50%; display: none; }
+[data-trying] .look-bar { display: block; }          /* it runs down as the preview's time runs out (script) */
+/* A link in the Settings footer (Stop, See the whole path) is a whole 44px target without opening up its line of text */
+#settings-status .link-btn { min-width: 44px; margin-block: -11.5px; vertical-align: middle; }
+@media (prefers-reduced-motion: no-preference) {
+  .look-card { transition: transform var(--t-quick) var(--spring-snap), border-color var(--t-quick), filter var(--t-press); }
+  .look-grid label:is(:active, [data-pressed]) > .look-card { transform: scale(var(--press-l)); transition-duration: var(--t-press); transition-timing-function: var(--ease-out); }
+}
+@media (hover: hover) and (pointer: fine) { .look-grid label:hover > .look-card { filter: brightness(1.07); } }
 .keys { display: grid; grid-template-columns: auto 1fr; gap: 8px 14px; font-size: 0.875rem; line-height: 1.5; padding: 4px 0 8px; }
 .keys dt { font-weight: 700; }
 .keys dd { color: var(--muted); }
@@ -2136,7 +2204,6 @@ dialog.sheet.leaving { z-index: 60; pointer-events: none; }
 :root { --danger-ink: var(--danger); }
 :root[data-theme="light"], :root[data-theme="sunset"] { --danger-ink: oklch(0.45 0.2 25); }
 #migrate-stack:has(> #migrate-open[hidden]) { display: none; }       /* an empty stack would leave a gap */
-#account-in > h3 { margin-top: 20px; }
 .forgot { display: block; min-height: 44px; margin: -8px 0 0 -6px; padding: 0 6px; border-radius: 10px; font-size: 0.875rem; color: var(--muted); text-decoration: underline; text-underline-offset: 3px; }
 @media (hover: hover) { .forgot:hover { color: var(--ink); } }
 #login-form #signup-hint { margin: 2px 0 6px; }

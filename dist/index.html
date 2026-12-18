@@ -600,8 +600,50 @@
       <button type="button" id="settings-close-x" class="icon-btn" aria-label="Close settings"><svg><use href="#i-close"/></svg></button>
     </header>
     <div class="sheet-body" id="settings-body" tabindex="-1">
+      <section id="look-group" aria-labelledby="look-title">
+        <h3 id="look-title">Look</h3>
+        <fieldset class="looks">
+          <legend class="sr">Ready-made looks</legend>
+          <div class="look-grid" id="look-choice"></div>
+        </fieldset>
+        <button type="button" id="fine-tune" class="row-btn disclose" aria-expanded="false" aria-controls="fine-panel"><span>Fine-tune<small id="fine-sum"></small></span></button>
+        <div id="fine-panel" class="unfold" hidden>
+          <fieldset class="setting stacked">
+            <legend>Theme</legend>
+            <div class="theme-grid" id="theme-choice"></div>
+          </fieldset>
+          <fieldset class="setting stacked">
+            <legend>Task cards</legend>
+            <div class="card-grid" id="cards-choice"></div>
+            <p class="note">Paints every task card in one style, whatever each list’s colour.</p>
+          </fieldset>
+          <fieldset class="setting stacked">
+            <legend>Surfaces</legend>
+            <div class="segmented two" id="surface-choice">
+              <label><input type="radio" name="surface" value="solid" id="surface-solid"><span>Solid</span></label>
+              <label><input type="radio" name="surface" value="glass" id="surface-glass"><span>Frosted glass</span></label>
+            </div>
+            <div id="glass-row" class="slider-row">
+              <label for="glass-level">Transparency</label>
+              <input id="glass-level" type="range" min="10" max="100" step="5" value="55">
+              <output id="glass-value" for="glass-level">55%</output>
+            </div>
+            <p class="note">Text and buttons keep their full contrast at every level; only the surfaces behind them change.</p>
+          </fieldset>
+        </div>
+        <fieldset class="setting stacked">
+          <legend>Text size</legend>
+          <div class="segmented four" id="size-choice">
+            <label><input type="radio" name="size" value="s" id="size-s"><span>Small</span></label>
+            <label><input type="radio" name="size" value="m" id="size-m"><span>Standard</span></label>
+            <label><input type="radio" name="size" value="l" id="size-l"><span>Large</span></label>
+            <label><input type="radio" name="size" value="xl" id="size-xl"><span>Largest</span></label>
+          </div>
+        </fieldset>
+      </section>
+
       <section aria-labelledby="feel-title">
-        <h3 id="feel-title">Sound and look</h3>
+        <h3 id="feel-title">Sound and feel</h3>
         <div class="setting">
           <span id="sound-label">Quiet mode<small>Turns off sound effects.</small></span>
           <button type="button" id="sound-toggle" class="switch" role="switch" aria-checked="false" aria-labelledby="sound-label"></button>
@@ -615,15 +657,10 @@
           <div class="pack-grid" id="sounds-choice"></div>
           <p class="note">One voice for every cue in the app. Hush is the quietest.</p>
         </fieldset>
-        <fieldset class="setting stacked">
-          <legend>Theme</legend>
-          <div class="theme-grid" id="theme-choice"></div>
-        </fieldset>
-        <fieldset class="setting stacked">
-          <legend>Task cards</legend>
-          <div class="card-grid" id="cards-choice"></div>
-          <p class="note">Paints every task card in one style, whatever each list’s colour.</p>
-        </fieldset>
+      </section>
+
+      <section id="lists-group" aria-labelledby="lists-title">
+        <h3 id="lists-title">Lists</h3>
         <fieldset class="setting stacked">
           <legend>Harmonise list colours</legend>
           <div class="harmony-picks" id="harmony">
@@ -635,28 +672,9 @@
           <p class="note">Recolours all your own lists in one matching set. Undo puts every colour back.</p>
         </fieldset>
         <button type="button" id="bring-open" class="setting bring-row"><span>Bring your lists<small>From Todoist, Microsoft To Do, Apple Reminders or a file</small></span><svg aria-hidden="true"><use href="#i-back"/></svg></button>
-        <fieldset class="setting stacked">
-          <legend>Surfaces</legend>
-          <div class="segmented two" id="surface-choice">
-            <label><input type="radio" name="surface" value="solid" id="surface-solid"><span>Solid</span></label>
-            <label><input type="radio" name="surface" value="glass" id="surface-glass"><span>Frosted glass</span></label>
-          </div>
-          <div id="glass-row" class="slider-row">
-            <label for="glass-level">Transparency</label>
-            <input id="glass-level" type="range" min="10" max="100" step="5" value="55">
-            <output id="glass-value" for="glass-level">55%</output>
-          </div>
-          <p class="note">Text and buttons keep their full contrast at every level; only the surfaces behind them change.</p>
-        </fieldset>
-        <fieldset class="setting stacked">
-          <legend>Text size</legend>
-          <div class="segmented four" id="size-choice">
-            <label><input type="radio" name="size" value="s" id="size-s"><span>Small</span></label>
-            <label><input type="radio" name="size" value="m" id="size-m"><span>Standard</span></label>
-            <label><input type="radio" name="size" value="l" id="size-l"><span>Large</span></label>
-            <label><input type="radio" name="size" value="xl" id="size-xl"><span>Largest</span></label>
-          </div>
-        </fieldset>
+        <div class="stack">
+          <button type="button" id="open-trash" class="row-btn">Recently deleted</button>
+        </div>
       </section>
 
       <section id="reminders" aria-labelledby="reminders-title">
@@ -669,7 +687,7 @@
       </section>
 
       <section id="account" aria-labelledby="account-title">
-        <h3 id="account-title" tabindex="-1">Account</h3>
+        <h3 id="account-title" tabindex="-1">Account and sync</h3>
         <p id="account-none" class="note">This copy runs without a server, so lists stay in this browser on this device. Nothing syncs and no assistant can reach them.</p>
 
         <form id="login-form" hidden>
@@ -714,7 +732,7 @@
           <div class="stack" id="migrate-stack">
             <button type="button" id="migrate-open" class="row-btn" hidden>Copy this browser’s own lists into my account</button>
           </div>
-          <h3 id="manage-title">Manage account</h3>
+          <h4 id="manage-title">Manage account</h4>
           <div class="stack manage" role="group" aria-labelledby="manage-title">
             <button type="button" id="account-password" class="row-btn">Change password</button>
             <button type="button" id="account-recovery" class="row-btn">Recovery code</button>
@@ -722,56 +740,60 @@
             <button type="button" id="account-signout-all" class="row-btn">Sign out everywhere</button>
             <button type="button" id="account-delete" class="row-btn risky">Delete account…</button>
           </div>
-          <h3>Assistants</h3>
+        </div>
+
+        <div id="backup" role="group" aria-labelledby="backup-title">
+          <h4 id="backup-title">Backup</h4>
+          <p class="note" id="storage-note"></p>
+          <div class="stack">
+            <button type="button" id="export" class="row-btn">Download a backup file</button>
+            <button type="button" id="copy-backup" class="row-btn">Copy backup as text</button>
+            <button type="button" id="import" class="row-btn">Restore from a backup file</button>
+            <button type="button" id="reset" class="row-btn">Reset to the sample lists</button>
+            <input type="file" id="file" accept="application/json,.json" hidden>
+          </div>
+          <div id="settings-confirm" class="confirm" hidden>
+            <p id="settings-confirm-text"></p>
+            <div class="dialog-actions">
+              <span class="spacer"></span>
+              <button type="button" id="settings-confirm-no" class="quiet-btn">Cancel</button>
+              <button type="button" id="settings-confirm-yes" class="solid-btn danger">Replace</button>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <section id="advanced" aria-labelledby="advanced-title" hidden>
+        <h3 id="advanced-title"><button type="button" id="advanced-toggle" class="disclose" aria-expanded="false" aria-controls="advanced-panel">Advanced</button></h3>
+        <div id="advanced-panel" class="unfold" hidden>
+          <h4>Assistants</h4>
           <p class="note">To let an assistant work with your lists, give it this connector address. It will send you back here to approve it. It can add, edit, move and delete tasks and lists, but anything it deletes goes to Recently deleted, and it cannot change sharing or your account.</p>
           <div class="copy-row"><code id="mcp-url"></code><button type="button" id="copy-mcp" class="quiet-btn">Copy</button></div>
           <ul id="connections" class="connections" aria-label="Connected assistants"></ul>
         </div>
       </section>
 
-      <section aria-labelledby="backup-title">
-        <h3 id="backup-title">Backup</h3>
-        <p class="note" id="storage-note"></p>
-        <div class="stack">
-          <button type="button" id="export" class="row-btn">Download a backup file</button>
-          <button type="button" id="copy-backup" class="row-btn">Copy backup as text</button>
-          <button type="button" id="import" class="row-btn">Restore from a backup file</button>
-          <button type="button" id="reset" class="row-btn">Reset to the sample lists</button>
-          <button type="button" id="open-trash" class="row-btn">Recently deleted</button>
-          <input type="file" id="file" accept="application/json,.json" hidden>
-        </div>
-        <div id="settings-confirm" class="confirm" hidden>
-          <p id="settings-confirm-text"></p>
-          <div class="dialog-actions">
-            <span class="spacer"></span>
-            <button type="button" id="settings-confirm-no" class="quiet-btn">Cancel</button>
-            <button type="button" id="settings-confirm-yes" class="solid-btn danger">Replace</button>
-          </div>
-        </div>
-      </section>
-
-      <details>
-        <summary>Gestures and shortcuts</summary>
-        <dl class="keys">
-          <dt>Add</dt><dd>Pull the list down, tap +, or press <kbd>N</kbd>. Paste several lines and review the split before anything is added (also under List options → Smart paste).</dd>
-          <dt>Insert between</dt><dd>Spread two fingers apart between two tasks, or open a task and choose Insert below (<kbd>+</kbd> on a focused task).</dd>
-          <dt>Done</dt><dd>Swipe a task right, or tick the circle. Quick runs climb in pitch.</dd>
-          <dt>Steps</dt><dd>Swipe a task a little to the left and let go to open up to three steps under it. Or open the task and choose Steps (<kbd>S</kbd> on a focused task).</dd>
-          <dt>Sweep</dt><dd>At the end of a list, keep pulling up until “Release to sweep” shows, then let go: its done tasks are swept away. Or use the Sweep button beside the done count. Undo brings them back; Recently deleted keeps them for 30 days.</dd>
-          <dt>Delete</dt><dd>Swipe a task all the way left, or open it and choose Delete. <kbd>Ctrl</kbd>/<kbd>⌘</kbd>+<kbd>Z</kbd> undoes; Recently deleted keeps it for 30 days.</dd>
-          <dt>Reorder</dt><dd>Hold and drag, drag the grip, or focus the grip and press <kbd>↑</kbd> <kbd>↓</kbd>.</dd>
-          <dt>Move</dt><dd>Open a task and choose Move to send it to another list.</dd>
-          <dt>Focus</dt><dd>The target button picks three tasks and shows only those, full screen, until they are done.</dd>
-          <dt>All lists</dt><dd>Inside a list, swipe up until your finger reaches the top edge, then release when “Release to view all lists” shows. Move back down to cancel. The arrow button does the same.</dd>
-          <dt>Switch list</dt><dd>Swipe sideways anywhere that is not a task, use the dots, or press <kbd>[</kbd> <kbd>]</kbd>.</dd>
-          <dt>New list</dt><dd>On the Lists screen: pull down for one at the top, tap the empty space below for one at the end, spread two fingers between two lists for one in between, or use the New list button.</dd>
-          <dt>List swipes</dt><dd>Swipe a list right to add to it without opening it (<kbd>+</kbd> when focused). Swipe left to the first stop to sweep its done tasks (<kbd>S</kbd> when focused), or on to the far stop to delete it, after a confirmation (<kbd>Delete</kbd> when focused).</dd>
-          <dt>Zoom</dt><dd>Two-finger zoom is off over the rows so the spread gesture can insert there. It still works on the title area, your phone's own zoom still works, and Text size above makes everything larger.</dd>
-        </dl>
-      </details>
-
       <section id="about" aria-labelledby="about-title">
         <h3 id="about-title">About</h3>
+        <details>
+          <summary>Gestures and shortcuts</summary>
+          <dl class="keys">
+            <dt>Add</dt><dd>Pull the list down, tap +, or press <kbd>N</kbd>. Paste several lines and review the split before anything is added (also under List options → Smart paste).</dd>
+            <dt>Insert between</dt><dd>Spread two fingers apart between two tasks, or open a task and choose Insert below (<kbd>+</kbd> on a focused task).</dd>
+            <dt>Done</dt><dd>Swipe a task right, or tick the circle. Quick runs climb in pitch.</dd>
+            <dt>Steps</dt><dd>Swipe a task a little to the left and let go to open up to three steps under it. Or open the task and choose Steps (<kbd>S</kbd> on a focused task).</dd>
+            <dt>Sweep</dt><dd>At the end of a list, keep pulling up until “Release to sweep” shows, then let go: its done tasks are swept away. Or use the Sweep button beside the done count. Undo brings them back; Recently deleted keeps them for 30 days.</dd>
+            <dt>Delete</dt><dd>Swipe a task all the way left, or open it and choose Delete. <kbd>Ctrl</kbd>/<kbd>⌘</kbd>+<kbd>Z</kbd> undoes; Recently deleted keeps it for 30 days.</dd>
+            <dt>Reorder</dt><dd>Hold and drag, drag the grip, or focus the grip and press <kbd>↑</kbd> <kbd>↓</kbd>.</dd>
+            <dt>Move</dt><dd>Open a task and choose Move to send it to another list.</dd>
+            <dt>Focus</dt><dd>The target button picks three tasks and shows only those, full screen, until they are done.</dd>
+            <dt>All lists</dt><dd>Inside a list, swipe up until your finger reaches the top edge, then release when “Release to view all lists” shows. Move back down to cancel. The arrow button does the same.</dd>
+            <dt>Switch list</dt><dd>Swipe sideways anywhere that is not a task, use the dots, or press <kbd>[</kbd> <kbd>]</kbd>.</dd>
+            <dt>New list</dt><dd>On the Lists screen: pull down for one at the top, tap the empty space below for one at the end, spread two fingers between two lists for one in between, or use the New list button.</dd>
+            <dt>List swipes</dt><dd>Swipe a list right to add to it without opening it (<kbd>+</kbd> when focused). Swipe left to the first stop to sweep its done tasks (<kbd>S</kbd> when focused), or on to the far stop to delete it, after a confirmation (<kbd>Delete</kbd> when focused).</dd>
+            <dt>Zoom</dt><dd>Two-finger zoom is off over the rows so the spread gesture can insert there. It still works on the title area, your phone's own zoom still works, and Text size above makes everything larger.</dd>
+          </dl>
+        </details>
         <div class="stack replay-stack"><button type="button" id="replay-welcome" class="row-btn">Replay the welcome</button></div>
         <div class="stack" id="about-links">
           <a id="about-privacy" class="row-btn row-link" href="privacy.html?from=settings">Privacy<svg aria-hidden="true"><use href="#i-back"/></svg></a>

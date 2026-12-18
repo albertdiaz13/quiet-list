@@ -226,3 +226,17 @@ test('a streak longer than the record goes on counting, and its best is kept who
   assert.equal(streakIn(daysAt(10, 11), day(11), 0, { day: day(9), run: 30 }).streak, 32);
   assert.equal(streakIn(daysAt(10, 11), day(11), 0, { day: day(10), run: 30 }).streak, 2, 'a carry inside the days is ignored');
 });
+
+test('the streak is worked out once per change of its days, not on every tick', () => {
+  const s = initial();
+  for (const n of range(0, 29)) applyOp(s, { type: 'count_done', day: day(n) });
+  const r = rhythmOf(s, day(29));
+  applyOp(s, { type: 'count_done', day: day(29) });
+  assert.equal(rhythmOf(s, day(29)), r, 'a second task today: the same days, so the same streak, not worked out again');
+  assert.deepEqual([daysOf(s)[day(29)], s.stats.days[day(29)], s.streak.days[day(29)]], [2, 2, 2]);
+  applyOp(s, { type: 'count_done', day: day(29), undo: true });
+  applyOp(s, { type: 'count_done', day: day(29), undo: true });
+  assert.deepEqual([daysOf(s)[day(29)], streakOf(s, day(29)), streakOf(s, day(30))], [undefined, 29, 29], 'both undone: today open again');
+  applyOp(s, { type: 'count_done', day: day(30) });
+  assert.deepEqual([streakOf(s, day(30)), rhythmOf(s, day(30)).week.at(-2).state], [30, 'quiet']);
+});

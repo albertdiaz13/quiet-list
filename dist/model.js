@@ -292,7 +292,13 @@ const DAYS_SHORT = 21;
 const isPlain = v => !!v && typeof v === 'object' && !Array.isArray(v);
 const dayKeys = days => (isPlain(days) ? Object.entries(days).filter(([k, n]) => DATE.test(k) && Number.isInteger(n) && n > 0 && n <= 100000).map(([k]) => k).sort() : []);
 function cleanDays(days, kept = DAYS_KEPT, keys = dayKeys(days)) {
-  return Object.fromEntries(keys.slice(-kept).map(k => [k, days[k]]));
+  return dayMap(keys.slice(-kept), k => days[k]);
+}
+// The days named by `keys`, in their order (built by assignment: much quicker than fromEntries for a year of days).
+function dayMap(keys, count) {
+  const out = {};
+  for (const k of keys) out[k] = count(k);
+  return out;
 }
 // Every day known (`days`, and `keys` newest last), up to DAYS_KEPT. A tick, the Lists screen and Rewards all ask,
 // so it is worked out once per change of the stored days and kept: a write always makes new day objects (none is
@@ -303,7 +309,7 @@ function allDays(doc) {
   if (recentIn === known.recent && recordIn === known.record) return known;
   const recent = dayKeys(recentIn), from = recent[0], older = dayKeys(recordIn).filter(k => !from || k < from);
   const keys = [...older, ...recent].slice(-DAYS_KEPT);
-  known = { recent: recentIn, record: recordIn, keys, days: Object.fromEntries(keys.map(k => [k, from && k >= from ? recentIn[k] : recordIn[k]])) };
+  known = { recent: recentIn, record: recordIn, keys, days: dayMap(keys, k => (from && k >= from ? recentIn[k] : recordIn[k])) };
   return known;
 }
 const okBest = n => (Number.isInteger(n) && n > 0 ? Math.min(n, 100000) : 0);
@@ -321,7 +327,7 @@ function cleanStreak(doc, days = isPlain(doc.streak) ? doc.streak.days : null, k
     const cut = walk(keys.slice(0, gone), dayNumber(keys[gone - 1]), carry);
     carry = cut.run ? { day: dayAt(cut.last), run: cut.run, ...(cut.lastQuiet > -Infinity ? { quiet: dayAt(cut.lastQuiet) } : {}) } : null;
   }
-  if (keys.length) out.days = Object.fromEntries(keys.slice(-DAYS_KEPT).map(k => [k, count(k)])); else delete out.days;
+  if (keys.length) out.days = dayMap(keys.slice(-DAYS_KEPT), count); else delete out.days;
   if (best) out.best = best; else delete out.best;
   if (carry) out.carry = carry; else delete out.carry;
   return out;
@@ -694,10 +700,12 @@ export function applyOp(state, op, now = Date.now()) {
     case 'count_done': {
       if (typeof op.day !== 'string' || !DATE.test(op.day)) throw Error('Invalid change.');
       const { keys, days } = allDays(state), n = Math.max(0, (days[op.day] ?? 0) + (op.undo === true ? -1 : 1));
-      const next = keys.filter(k => k !== op.day).concat(n ? [op.day] : []).sort(), count = k => (k === op.day ? n : days[k]);
-      state.stats = cleanStats(state, { days: Object.fromEntries(next.slice(-DAYS_SHORT).map(k => [k, count(k)])) });
+      // (another tick on a day already counted leaves the days themselves, and so the streak, as they were)
+      const next = n && days[op.day] ? keys : keys.filter(k => k !== op.day).concat(n ? [op.day] : []).sort();
+      const count = k => (k === op.day ? n : days[k]);
+      state.stats = cleanStats(state, { days: dayMap(next.slice(-DAYS_SHORT), count) });
       state.streak = cleanStreak(state, null, next, count);
-      known = { recent: state.stats.days, record: state.streak.days, keys: next.slice(-DAYS_KEPT), days: state.streak.days ?? {} };
+      known = { recent: state.stats.days, record: state.streak.days, keys: next.length > DAYS_KEPT ? next.slice(-DAYS_KEPT) : next, days: state.streak.days ?? {} };
       return state;
     }
     case 'unlink_list': state.lists = state.lists.filter(l => !(l.id === op.listId && l.link)); return state;

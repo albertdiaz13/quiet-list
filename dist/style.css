@@ -667,6 +667,7 @@ button.pulse-chip.streak:is(:active, [data-pressed]) { transform: scale(var(--pr
 :root:not([data-theme="gilt"]) :is(#list, .pane.ghost) > .bar .title:not(.has-icon) + .count { padding-left: 0; }
 @keyframes icon-pop { from { transform: scale(0.5) rotate(-25deg); } }
 .count { display: flex; align-items: center; gap: 6px; padding-left: 22px; font-size: 0.875rem; font-weight: 500; color: var(--muted); margin-top: 3px; font-variant-numeric: tabular-nums; }
+.title.has-icon + .count { padding-left: calc(1.875rem * 1.45); }      /* under the name, past its icon (the title's 1.45em), as it sits past Black Gold's dot */
 .count svg { width: 16px; height: 16px; }
 .pager { display: flex; justify-content: center; flex-wrap: wrap; min-height: 12px; padding: 0 16px; }
 .pager button, .pager span { width: 28px; height: 28px; display: grid; place-items: center; border-radius: 50%; }
@@ -1275,6 +1276,7 @@ dialog.stage::backdrop { background: var(--bg); animation: scrim-in var(--t-quic
   .title { font-size: 2rem; padding-left: 26px; }
   .title::before { width: 14px; height: 14px; margin-top: -7px; }
   .count { padding-left: 26px; }
+  .title.has-icon + .count { padding-left: calc(2rem * 1.45); }
   .pager { display: none; }
   .scroll { padding-top: 12px; padding-bottom: 60px; }
   #toast { bottom: 26px; }

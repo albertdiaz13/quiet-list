@@ -5299,6 +5299,12 @@ function renderShare() {
   $('share-link').hidden = !showLink;
   if (showLink) $('share-url').textContent = shareLink.url;
 }
+// The address a link given to someone else opens: this site, or in the iPhone shell (whose page lives at
+// capacitor://localhost, which means nothing on another phone) the real server the shell talks to.
+function siteAddress() {
+  const server = window.QuietNative?.server;
+  return typeof server === 'string' && /^https:\/\//.test(server) ? `${server.replace(/\/$/, '')}/` : `${location.origin}${location.pathname}`;
+}
 $('share-invite').addEventListener('click', async () => {
   const list = current(), status = $('share-status');
   status.textContent = 'Making an invitation…';
@@ -5306,7 +5312,7 @@ $('share-invite').addEventListener('click', async () => {
     await sync.flush();                                        // a list made a moment ago must reach the account first
     const result = await api('POST', '/api/shares', { listId: list.id }, asHeld());
     if (!result.ok) { status.textContent = result.data?.error ?? 'That did not work. Try again.'; return; }
-    shareLink = { listId: list.id, url: `${location.origin}${location.pathname}#join-${result.data.code}` };
+    shareLink = { listId: list.id, url: `${siteAddress()}#join-${result.data.code}` };
     status.textContent = `Send this link to one person. It works once and lasts ${result.data.days} days. It is shown only now.`;
     await sync.pull();
     renderShare();

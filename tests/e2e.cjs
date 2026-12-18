@@ -5604,6 +5604,23 @@ const baTaskWords = async page => {
 const baWordsDoc = { version: 2, lists: [{ id: 'ba-l1', name: 'Errands', color: 'sage', rev: 1, tasks: [
   { id: 'ba-t1', text: 'Post the parcel', done: false, rev: 1, steps: [{ id: 'ba-s1', text: 'Find the tape', done: false }] },
   { id: 'ba-t2', text: 'Water the plants', done: false, rev: 1 }] }] };
+// In the iPhone shell the page lives at capacitor://localhost: an invitation link must name the real server.
+const baShellLinks = async page => {
+  await page.evaluate(() => { window.QuietNative = { platform: 'ios', server: 'https://lists.example.org' }; });     // (what the shell's bridge sets)
+  await page.evaluate(() => document.getElementById('open-settings').click());
+  await page.waitForSelector('#login-form:not([hidden])');
+  await page.click('#signup-toggle');
+  await page.fill('#login-name', 'ba-shell-sample'); await page.fill('#login-password', 'harbour kettle violet 58'); await page.fill('#login-setup', SETUP);
+  await page.click('#login-submit');
+  await page.waitForSelector('#account-in:not([hidden])');
+  await saveRecoveryCode(page);
+  if (await page.isVisible('#migrate-no')) await page.click('#migrate-no');
+  await closeSettings(page); await page.waitForTimeout(300);
+  await page.tap('#list-more'); await page.waitForTimeout(500);
+  await page.tap('#share-invite');
+  await page.waitForSelector('#share-link:not([hidden])');
+  assert.match(await page.textContent('#share-url'), /^https:\/\/lists\.example\.org\/#join-[A-Za-z0-9_-]{20,}$/, 'the link names the real server, not the page\'s own address');
+};
 (async () => {
   const { startServer } = await import('../server/node.js');
   ({ sample } = await import('../dist/model.js'));
@@ -5732,6 +5749,7 @@ const baWordsDoc = { version: 2, lists: [{ id: 'ba-l1', name: 'Errands', color: 
   await run('[ba] Two signed-out tabs: an Undo or an edit in one never deletes what the other added', desktop, baTwoTabs);
   await run('[ba] Slow connection: Undo puts back everything it offered; signing out waits for changes on their way', desktop, baSlowConnection);
   await run('[ba] Controls and counts say task, in the right number', { ...devices['iPhone 13'], fixture: baWordsDoc }, baTaskWords);
+  await run('[ba] iPhone shell: invitation links are built on the real server\'s address', devices['iPhone 13'], baShellLinks);
   await run('[ba] Help pages show their logo offline; a monochrome icon for Android', { ...devices['iPhone 13'], expected: /ERR_INTERNET_DISCONNECTED|ERR_FAILED/ }, baPagesOffline);
   if (!process.env.ONLY || /account|sync/i.test(process.env.ONLY)) await accountFlows();
   running.server.close(); previewServer.close();

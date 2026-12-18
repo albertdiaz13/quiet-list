@@ -613,8 +613,9 @@ kbd { font: 600 0.8em var(--font-body); padding: 1px 6px; border-radius: 6px; ba
 .count svg { width: 16px; height: 16px; }
 .pager { display: flex; justify-content: center; flex-wrap: wrap; min-height: 12px; padding: 0 16px; }
 .pager button, .pager span { width: 28px; height: 28px; display: grid; place-items: center; border-radius: 50%; }
-.pager { flex-wrap: nowrap; z-index: 2; }      /* (above the list's top edge, which its targets reach into) */
-.pager :is(button, span) { position: relative; flex: 0 1 44px; min-width: 0; height: 44px; margin: -8px 0; border-radius: 14px; }      /* a whole fingertip, drawn in the same 28px row (eight lists share a narrow phone; the paging copy matches) */
+.pager { flex-wrap: nowrap; z-index: 2; }      /* (above the header's lower edge, which its targets reach into) */
+.pager :is(button, span) { position: relative; flex: 0 1 44px; min-width: 0; border-radius: 14px; }      /* a whole fingertip wide (eight lists share a narrow phone; the paging copy matches) */
+.pager button::after { content: ""; position: absolute; inset: -16px 0 0; }      /* and tall, reaching up into the quiet gap under the progress line, never down onto the list */
 .pager button::before, .pager span::before {
   content: ""; width: 20px; height: 7px; border-radius: 4px; background: oklch(var(--ink-lc) var(--h) / 0.26);
   clip-path: inset(0 6.5px round 3.5px);        /* a dot is the pill, clipped: growing into the pill moves nothing around it */

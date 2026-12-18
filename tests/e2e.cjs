@@ -90,8 +90,14 @@ const layoutChecks = async page => {
   // share a narrow phone, at 36px at least), the editing tools and the row and step controls.
   const fingertip = await page.$$eval('#list-bar button, #pager button, .edit-tools button, #list .handle, #list .row-x, #list .step-x, #list .steps-chip, #done-toggle',
     nodes => nodes.filter(n => n.offsetParent && !n.closest('[inert]')).map(n => { const r = n.getBoundingClientRect(), crowded = n.parentNode.id === 'pager' && n.parentNode.children.length > 6;
-      return { id: n.id || n.className || 'pager dot', w: r.width, h: r.height, need: crowded ? 36 : 44 }; }).filter(r => r.w < r.need || r.h < 44));
+      const after = getComputedStyle(n, '::after'), reach = after.position === 'absolute' ? Math.max(0, -parseFloat(after.top) || 0) : 0;      // (a dot's reach upward is drawn by ::after)
+      return { id: n.id || n.className || 'pager dot', w: r.width, h: r.height + reach, need: crowded ? 36 : 44 }; }).filter(r => r.w < r.need || r.h < 44));
   assert.deepEqual(fingertip, [], 'touch targets of 44px');
+  // The dots' reach never lands on the list under them, nor on the count above them.
+  assert.deepEqual(await page.evaluate(() => [...document.querySelectorAll('#pager button')].filter(n => n.offsetParent).flatMap(n => {
+    const r = n.getBoundingClientRect(), x = r.left + r.width / 2, list = document.getElementById('scroller').getBoundingClientRect(), count = document.getElementById('count').getBoundingClientRect();
+    return [list.top + 1, count.bottom - 1].filter(y => y > 0 && y < innerHeight && document.elementFromPoint(x, y)?.closest('#pager')).map(y => `${n.getAttribute('aria-label')} at ${Math.round(y)}`);
+  })), [], 'pager dots keep off the list and the count');
   const unnamed = await page.$$eval('button, input, textarea', nodes => nodes.filter(n => n.type !== 'file' && !n.hidden
     && !(n.getAttribute('aria-label') || n.textContent.trim() || (n.id && document.querySelector(`label[for="${n.id}"]`))
       || n.closest('label')?.textContent.trim() || document.getElementById(n.getAttribute('aria-labelledby') || '')?.textContent.trim())).map(n => n.outerHTML.slice(0, 80)));

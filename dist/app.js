@@ -5068,6 +5068,7 @@ function renderStage() {
   const doneCount = entries.filter(entry => entry.task.done).length, total = entries.length;
   const finished = doneCount === total && !!session.celebrated;
   stage.classList.toggle('finished', finished);
+  stage.toggleAttribute('data-long', entries.some(({ task }) => task.text.length > 56));
   tint(stage, (entries.find(entry => !entry.task.done)?.list ?? entries[0].list)?.color);
   $('focus-kicker').textContent = finished ? 'Focus complete' : 'Focus';
   $('focus-title').textContent = FOCUS_TITLES[finished ? 'done' : 'open'][total - 1];
@@ -5093,7 +5094,10 @@ function renderStage() {
     box.checked = task.done; box.disabled = finished; box.dataset.fk = 'f:' + task.id;
     box.setAttribute('aria-label', (task.done ? 'Reopen: ' : 'Done: ') + task.text);
     const steps = stepsOf(task);
-    li.lastElementChild.replaceChildren(el('b', '', task.text), el('small', '', (list.icon ? list.icon + ' ' : '') + list.name + (steps.length ? ` · ${steps.filter(s => s.done).length}/${steps.length} steps` : '')));
+    const where = el('small');
+    where.append(el('span', '', (list.icon ? list.icon + ' ' : '') + list.name));
+    if (steps.length) where.append(el('span', '', `· ${steps.filter(s => s.done).length}/${steps.length} steps`));
+    li.lastElementChild.replaceChildren(el('b', '', task.text), where);
     return li;
   }));
   $('focus-done-text').hidden = !finished;

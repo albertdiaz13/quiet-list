@@ -1006,7 +1006,7 @@ dialog.stage::backdrop { background: var(--bg); animation: scrim-in var(--t-quic
 .pips { display: flex; align-items: center; gap: 8px; margin-top: 12px; font-size: 0.875rem; font-weight: 600; color: var(--muted); font-variant-numeric: tabular-nums; }
 .pips i { width: 26px; height: 6px; border-radius: 3px; background: oklch(var(--ink-lc) var(--h) / 0.18); transition: background-color var(--t-quick); }
 .pips i.on { background: var(--accent); }
-.focus-cards { flex: 1; min-height: 0; display: grid; grid-auto-rows: minmax(0, 1fr); gap: 12px; overflow-y: auto; }
+.focus-cards { flex: 1; min-height: 0; display: grid; grid-auto-rows: minmax(min-content, 1fr); gap: 12px; overflow-y: auto; overscroll-behavior: contain; }      /* a card is never shorter than its words: three long ones scroll */
 .focus-card {
   position: relative; display: grid; grid-template-columns: 58px minmax(0, 1fr); align-items: center; min-height: 96px; padding: 10px 18px 10px 6px;
   border-radius: 24px; background: var(--card); border: 1px solid var(--edge); box-shadow: var(--shadow); cursor: pointer;
@@ -1016,11 +1016,16 @@ dialog.stage::backdrop { background: var(--bg); animation: scrim-in var(--t-quic
 .focus-card .check input { width: 32px; height: 32px; border-width: 2.5px; }
 .focus-card .check input::after { width: 14px; height: 7.5px; border-width: 0 0 3px 3px; }
 .focus-card b { display: block; font: 700 1.5rem/1.22 var(--font-display); letter-spacing: -0.02em; overflow-wrap: anywhere; }
-.focus-card small { display: flex; align-items: center; gap: 7px; margin-top: 6px; font-size: 0.875rem; font-weight: 500; color: var(--muted); }
+.stage[data-long] .focus-card b { font-size: 1.25rem; }      /* one long task steps all three down together, so they stay a set */
+.focus-card small { display: flex; align-items: center; gap: 7px; margin-top: 6px; font-size: 0.875rem; font-weight: 500; color: var(--muted); white-space: nowrap; }
+.focus-card small span { min-width: 0; overflow: hidden; text-overflow: ellipsis; }      /* one line: a long list name gives way, the steps count stays whole */
+.focus-card small span + span { flex: none; }
 .focus-card small::before { content: ""; width: 10px; height: 10px; border-radius: 50%; background: var(--jewel); flex: none; }
 .focus-card[data-done] { background: oklch(var(--sunk-lc) var(--room-hue, var(--h)) / calc(var(--sa) * 0.6)); box-shadow: none; }
 .focus-card[data-done] b { color: var(--muted); text-decoration: line-through; text-decoration-thickness: 2px; }
-.stage-foot { flex: none; display: flex; align-items: center; gap: 8px; min-height: 54px; }
+.stage-foot { flex: none; display: flex; align-items: center; flex-wrap: wrap; gap: 0 8px; min-height: 54px; }
+.stage-foot > button { white-space: nowrap; }
+.stage-foot > :is(.strong, .solid-btn) { margin-left: auto; }      /* narrow and large text: a whole label on a row of its own, never split over two lines */
 .stage.finished .focus-cards { flex: 0 1 auto; grid-auto-rows: auto; }
 .stage.finished .focus-card { min-height: 64px; cursor: default; }
 .stage.finished .focus-card b { font-size: 1.125rem; }

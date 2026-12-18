@@ -1535,6 +1535,12 @@ dialog.stage::backdrop { background: var(--bg); animation: scrim-in var(--t-quic
 .pane > .morph-plate { z-index: 2; }                                  /* over the rows, which rise in or fade out beneath it, */
 .pane.morphing > .bar { z-index: 3; }                                 /* and under the header's own words and buttons */
 .pane > .morph-room { inset: 0; background: var(--room); }
+/* Where the toolbar is drawn above the page (Android, an installed desktop window) it is the room's ground: the
+   room's light comes in just below it rather than meeting it at a seam. (On iPhone the page runs under the bar.) */
+@supports not (-webkit-touch-callout: none) {
+  .pane > .morph-room, dialog.stage { background: linear-gradient(var(--bg), transparent 32px), var(--room); }
+  #home > .bar { background: linear-gradient(var(--bg), transparent 32px); }      /* (over the drifting light too) */
+}
 .pane > .morph-plate { left: 0; top: 0; padding: 0; margin: 0; transform-origin: 0 0; will-change: transform; overflow: hidden; }      /* (the header's paint, not its spacing) */
 /* the tile's own paint over the plate at the tile's end of the move: where a theme paints the two differently
    (Black Gold), the colour is carried across rather than cut */

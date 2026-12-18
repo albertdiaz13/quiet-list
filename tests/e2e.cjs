@@ -5538,6 +5538,10 @@ const bvStatusBar = async page => {
     await bvGo(page, '#overview'); await page.waitForSelector('#lists .tile-row'); await page.waitForTimeout(500);
     const room = await bvHex(page, await page.evaluate(() => getComputedStyle(document.documentElement).getPropertyValue('--bg').trim()));
     assert.equal(await bvMeta(page), room, `${theme}: on the Lists screen the toolbar is the room's ground`);
+    for (const x of [4, 195]) {            // and the room's light comes in below it, so the two meet without a seam
+      const seen = await bvPixel(page, x, 1);
+      assert.ok([1, 3, 5].every(i => Math.abs(parseInt(seen.slice(i, i + 2), 16) - parseInt(room.slice(i, i + 2), 16)) < 20), `${theme}: the Lists screen's top edge at ${x} meets the toolbar (${seen} under ${room})`);
+    }
     await page.tap('#lists .tile-row[data-id="bv-warm"] .tile-open'); await page.waitForTimeout(800);
     const header = await bvHex(page, await page.evaluate(() => getComputedStyle(document.getElementById('list')).getPropertyValue('--bar-top').trim()));
     assert.equal(await bvMeta(page), header, `${theme}: in a list the toolbar is the header's colour`);

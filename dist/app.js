@@ -867,7 +867,12 @@ function paintChrome(landing = false) {
   // The Lists screen has its own copy, refreshed only while it is on show, so opening a list
   // does not recolour the screen being left before the new one has covered it.
   if (homeOnShow()) tint(home, list?.color);
-  const look = `${list?.color}|${document.documentElement.dataset.theme}|${headerOnTop()}`;
+  recolourBar();
+}
+// The status bar follows what is over the top of the screen, so it is asked again whenever that changes: a list,
+// a theme, a screen, and a sheet, the Focus stage or a moment's card coming up or going.
+function recolourBar() {
+  const look = `${current()?.color}|${document.documentElement.dataset.theme}|${headerOnTop()}|${barCover()}`;
   if (look !== chromeShows) { chromeShows = look; afterPaint(paintBrowserChrome); }      // it reads computed styles: never inside the frame that answers a touch
 }
 // The screen that is not on show is redrawn when nothing else is going on, so it is never what a tap waits for.
@@ -900,19 +905,39 @@ function render({ flip = true, focus = null, landing = false, ...glide } = {}) {
 const themeMeta = document.querySelector('meta[name="theme-color"]');
 const paint = document.createElement('canvas').getContext('2d', { willReadFrequently: true });
 const headerOnTop = () => !wide.matches && view === 'list';
-function hexOf(color) {
-  paint.fillStyle = '#000';
-  paint.fillStyle = color;
-  paint.fillRect(0, 0, 1, 1);
+// What lies over the header or the room up there: the Focus stage (its own room), then the dimming behind each open
+// sheet, then a moment's dimming (a clean sweep's twice). A butter toolbar over the dark stage, or dark status-bar
+// words over a dimmed header, would be unreadable. (Looked up by id: this runs before those parts are set up.)
+function barCover() {
+  const moment = document.getElementById('moment');
+  const up = moment && !moment.hidden && !moment.classList.contains('leaving');
+  return `${document.getElementById('focus-dialog')?.open ? 'stage' : ''}${document.querySelectorAll('dialog.sheet[open]').length}${up ? (moment.classList.contains('clean') ? 'clean' : 'card') : ''}`;
+}
+// The colour seen where `layers` (bottom first, the upper ones see-through) lie one over the other.
+function hexOf(...layers) {
+  paint.clearRect(0, 0, 1, 1);
+  for (const color of layers) {
+    paint.fillStyle = '#000';
+    paint.fillStyle = color;
+    paint.fillRect(0, 0, 1, 1);
+  }
   return '#' + [...paint.getImageData(0, 0, 1, 1).data].slice(0, 3).map(v => v.toString(16).padStart(2, '0')).join('');
 }
+const prop = (node, name) => getComputedStyle(node).getPropertyValue(name).trim();
 function paintBrowserChrome() {
   if (!themeMeta || !paint) return;
   try {
-    const room = hexOf(getComputedStyle(document.documentElement).getPropertyValue('--bg').trim());
-    const top = headerOnTop() ? hexOf(getComputedStyle(listPane).getPropertyValue('--bar-top').trim()) : room;
-    if (themeMeta.content !== top) themeMeta.content = top;
-    rememberLook(room, top);
+    const ground = prop(document.documentElement, '--bg'), header = headerOnTop() ? prop(listPane, '--bar-top') : ground;
+    const room = hexOf(ground), top = hexOf(header);
+    const focus = document.getElementById('focus-dialog'), moment = document.getElementById('moment');
+    const layers = [focus?.open ? prop(focus, '--bg') : header, ...[...document.querySelectorAll('dialog.sheet[open]')].map(sheet => prop(sheet, '--scrim'))];
+    if (/card|clean/.test(barCover())) {
+      const dim = prop(moment, '--moment-scrim') || prop(moment, '--scrim');
+      layers.push(dim, ...moment.classList.contains('clean') ? [dim] : []);
+    }
+    const under = hexOf(...layers);
+    if (themeMeta.content !== under) themeMeta.content = under;
+    rememberLook(room, top);                      // (what the next launch opens on: the screen itself, nothing over it)
   } catch { /* cosmetic only */ }
 }
 phoneIsLight.addEventListener('change', () => { applyTheme(); paintChrome(); });
@@ -2676,7 +2701,7 @@ function sheetArrive(dialog, from = null) {
 // The room's slow drift rests behind a sheet (style.css: body.sheet-up). A class set here rather than a
 // body:has() rule in the stylesheet: with that rule every small change anywhere on the page (a spark, a word
 // read out) made the engine restyle every text and box on the page.
-function restRoom() { document.body.classList.toggle('sheet-up', !!document.querySelector('dialog.sheet[open]')); }
+function restRoom() { document.body.classList.toggle('sheet-up', !!document.querySelector('dialog.sheet[open]')); recolourBar(); }
 function openSheet(dialog, { cue = 'sheet' } = {}) {
   if (dialog.open) return;
   syncViewport();
@@ -4281,6 +4306,7 @@ function openMoment(card, { clean = false } = {}) {
     app.classList.add('moment-up');
   }
   applyView();
+  recolourBar();
   holdBack();
   momentEl.dataset.openedAt = String(performance.now());
 }
@@ -4304,6 +4330,7 @@ function leaveMoment() {
   if (!momentUp()) return;
   momentEl.classList.add('leaving');
   applyView();
+  recolourBar();
   giveBackFocus();
   clearTimeout(momentLeave);
   momentLeave = setTimeout(() => {

@@ -5506,7 +5506,7 @@ const motionAutoBoot = async page => {
 /* ---------- [bv] round 8 visual fixes ---------- */
 // Lists of one warm, one cool and one pale colour, every theme earned, the first list with no icon.
 const bvLooks = () => earned({ version: 2, lists: [
-  { id: 'bv-warm', name: 'Groceries', color: 'butter', rev: 1, tasks: [{ id: 'bv-1', text: 'Pick up the parcel', done: false, rev: 1, due: { date: new Date(Date.now() - new Date().getTimezoneOffset() * 60000).toISOString().slice(0, 10) } }, { id: 'bv-2', text: 'Water the ferns', done: true, rev: 1 }] },
+  { id: 'bv-warm', name: 'Groceries', color: 'butter', rev: 1, tasks: [{ id: 'bv-1', text: 'Pick up the parcel', done: false, rev: 1, due: { date: new Date(Date.now() - new Date().getTimezoneOffset() * 60000).toISOString().slice(0, 10) } }, { id: 'bv-6', text: 'Book the dentist', done: false, rev: 1 }, { id: 'bv-2', text: 'Water the ferns', done: true, rev: 1 }] },
   { id: 'bv-cool', name: 'Weekend', color: 'cobalt', icon: '🌿', rev: 1, tasks: [{ id: 'bv-3', text: 'Hike', done: false, rev: 1, due: { date: new Date(Date.now() - new Date().getTimezoneOffset() * 60000).toISOString().slice(0, 10) } }] },
   { id: 'bv-done', name: 'Errands', color: 'coral', rev: 1, tasks: [{ id: 'bv-4', text: 'Post the letter', done: true, rev: 1 }, { id: 'bv-5', text: 'Return the books', done: true, rev: 1 }] },
 ] });
@@ -5520,6 +5520,18 @@ const bvHex = (page, value) => page.evaluate(value => {
   return '#' + [...probe.getImageData(0, 0, 1, 1).data].slice(0, 3).map(v => v.toString(16).padStart(2, '0')).join('');
 }, value);
 const bvMeta = page => page.evaluate(() => document.querySelector('meta[name=theme-color]').content);
+// The colour on screen at one point (a one-pixel shot: whatever its row filter, the bytes after it are the colour).
+const bvPixel = async (page, x, y) => {
+  const png = await page.screenshot({ clip: { x, y, width: 1, height: 1 }, scale: 'css' }), parts = [];
+  for (let at = 8; at < png.length; at += 12 + png.readUInt32BE(at)) if (png.toString('ascii', at + 4, at + 8) === 'IDAT') parts.push(png.subarray(at + 8, at + 8 + png.readUInt32BE(at)));
+  return '#' + [...require('node:zlib').inflateSync(Buffer.concat(parts)).subarray(1, 4)].map(v => v.toString(16).padStart(2, '0')).join('');
+};
+// Light or dark status-bar words, the way the App Store app's bridge picks them: whichever reads better on the colour.
+const bvWords = hex => {
+  const l = [1, 3, 5].map(i => parseInt(hex.slice(i, i + 2), 16) / 255).map(v => v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4);
+  const lum = 0.2126 * l[0] + 0.7152 * l[1] + 0.0722 * l[2];
+  return 1.05 / (lum + 0.05) >= (lum + 0.05) / 0.05 ? 'light' : 'dark';
+};
 const bvOklch = text => { const m = /oklch\(([\d.]+)%? ([\d.]+) ([\d.]+)/.exec(text); return m ? { l: +m[1], c: +m[2], h: +m[3] } : null; };
 
 // The status bar / toolbar colour is what is right under it: the room on the Lists screen, the header in a list.
@@ -5542,6 +5554,30 @@ const bvStatusBar = async page => {
   const header = await bvMeta(page);
   await page.reload(); await page.waitForSelector('#open .row');
   assert.equal(await bvMeta(page), header);
+  // whatever comes over the header takes the bar with it: a sheet's dimming, the Focus stage. The words stay readable.
+  for (const [theme, list, task] of [['jewel', 'bv-warm', 'bv-1'], ['blossom', 'bv-cool', 'bv-3']]) {
+    await bvTheme(page, theme);
+    await bvGo(page, '#list-' + list); await page.waitForSelector('#open .row .due-chip'); await page.waitForTimeout(600);
+    const under = async what => {
+      const meta = await bvMeta(page), seen = await bvPixel(page, 195, 2);
+      assert.equal(bvWords(meta), bvWords(seen), `${theme}, ${what}: the status bar's words suit what is under them (bar ${meta}, screen ${seen})`);
+      assert.ok([1, 3, 5].every(i => Math.abs(parseInt(meta.slice(i, i + 2), 16) - parseInt(seen.slice(i, i + 2), 16)) < 48), `${theme}, ${what}: the toolbar is close to the screen under it (bar ${meta}, screen ${seen})`);
+      return meta;
+    };
+    const bare = await under('an open list');
+    await page.tap(`#open .row[data-id="${task}"] .due-chip`); await page.waitForTimeout(900);
+    assert.notEqual(await under('the date sheet up'), bare, `${theme}: a sheet dims the bar along with the header`);
+    await page.keyboard.press('Escape'); await page.waitForTimeout(900);
+    assert.equal(await under('the sheet gone'), bare);
+    await page.click('#focus-open'); await page.waitForTimeout(900);
+    await under('the Focus picker up');
+    await page.evaluate(() => { for (const more of document.querySelectorAll('#focus-pick-list details')) more.open = true; });
+    for (let i = 0; i < 3; i++) { await page.locator('#focus-pick-list input[type=checkbox]:not(:checked):not(:disabled)').first().evaluate(box => box.click()); await page.waitForTimeout(120); }
+    await page.click('#focus-start'); await page.waitForTimeout(1000);
+    await under('the Focus stage up');
+    await page.click('#focus-end'); await page.waitForTimeout(1000);
+    assert.equal(await under('back from Focus'), bare);
+  }
 };
 
 // Washes of a warm list on the dark rooms are light, not pigment; a cool list keeps its colour; the pale rooms keep their own.

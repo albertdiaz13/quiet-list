@@ -498,9 +498,15 @@ kbd { font: 600 0.8em var(--font-body); padding: 1px 6px; border-radius: 6px; ba
 .pulse-chip.streak[data-hot="1"] { background: oklch(0.7 0.18 45 / 0.16); border-color: oklch(0.72 0.18 45 / 0.4); }
 .pulse-chip.streak[data-hot="2"] { background: linear-gradient(100deg, oklch(0.7 0.2 35 / 0.24), oklch(0.75 0.18 75 / 0.24)); border-color: oklch(0.75 0.18 55 / 0.55); box-shadow: 0 0 16px -4px oklch(0.72 0.2 45 / 0.6); }
 /* the streak chip opens Rewards, where the week is: pressed like the count beside it, with the same full-size target */
-button.pulse-chip.streak { position: relative; transition: transform var(--t-quick) var(--spring-snap); }
+button.pulse-chip.streak { position: relative; cursor: pointer; transition: background-color var(--t-quick), transform var(--t-quick) var(--spring-snap); }
 button.pulse-chip.streak::before { content: ""; position: absolute; inset: -6px -2px; }
 button.pulse-chip.streak:is(:active, [data-pressed]) { transform: scale(var(--press-m)); transition-duration: var(--t-press); }
+@media (hover: hover) {
+  /* with a pointer, it answers a hover as the count does; a warm chip only warms a little more */
+  button.pulse-chip.streak:hover { background: oklch(var(--ink-lc) var(--h) / 0.14); }
+  button.pulse-chip.streak[data-hot="1"]:hover { background: oklch(0.7 0.18 45 / 0.24); }
+  button.pulse-chip.streak[data-hot="2"]:hover { background: linear-gradient(100deg, oklch(0.7 0.2 35 / 0.34), oklch(0.75 0.18 75 / 0.34)); }
+}
 @keyframes flicker { 0%, 100% { transform: scale(1) rotate(0); } 30% { transform: scale(1.08, 0.94) rotate(-3deg); } 60% { transform: scale(0.95, 1.07) rotate(2deg); } }
 .pulse-chip.due { color: var(--ink); background: oklch(var(--fill-lc, var(--accent-lc)) var(--accent-h, var(--h)) / 0.16); border-color: oklch(var(--accent-lc) var(--accent-h, var(--h)) / 0.45); cursor: pointer; min-height: 36px; }
 .pulse-chip.due svg { color: var(--accent); animation: ring-bell 3s ease-in-out 1s 2; transform-origin: 50% 15%; }
@@ -1950,6 +1956,9 @@ dialog.sheet.leaving { z-index: 60; pointer-events: none; }
 .rw-stats { display: grid; gap: 4px; margin-top: 10px; font-size: 0.875rem; font-weight: 600; color: var(--muted); }
 .rw-stats li { display: flex; align-items: center; gap: 8px; }
 .rw-stats svg { width: 18px; height: 18px; }
+/* on a narrow phone with large text, the words go under the ring rather than break their phrases beside it */
+.rw-hero { flex-wrap: wrap; row-gap: 12px; }
+.rw-hero .rw-words { flex-basis: 8.25rem; }
 /* the streak as a rhythm: seven dots, today last. Filled in the reward colour, a quiet day a soft hollow ring, nothing faint */
 .rw-stats .rw-streak-row { align-items: start; }
 .rw-streak-row svg { margin-top: 1px; }
@@ -1959,12 +1968,12 @@ dialog.sheet.leaving { z-index: 60; pointer-events: none; }
 .rw-dots i { width: 0.5rem; height: 0.5rem; border-radius: 50%; background: oklch(var(--ink-lc) var(--h) / 0.2); }
 .rw-dots i[data-state="done"] { background: var(--rw); }
 .rw-dots i[data-state="quiet"] { background: none; box-shadow: inset 0 0 0 1.5px var(--rw); opacity: 0.8; }
-.rw-aside { font-size: 0.8125rem; font-weight: 500; }
+.rw-aside { font-size: 0.8125rem; font-weight: 500; text-wrap: balance; }
 @media (prefers-reduced-motion: no-preference) {
-  /* the week fills in step with the ring, one day after another */
-  .rw-dots i { animation: dot-in 0.32s var(--ease-out) backwards; }
-  .rw-dots i:nth-child(2) { animation-delay: 0.04s; } .rw-dots i:nth-child(3) { animation-delay: 0.08s; } .rw-dots i:nth-child(4) { animation-delay: 0.12s; }
-  .rw-dots i:nth-child(5) { animation-delay: 0.16s; } .rw-dots i:nth-child(6) { animation-delay: 0.2s; } .rw-dots i:nth-child(7) { animation-delay: 0.24s; }
+  /* the week fills in one day after another, from as the sheet lands, and is whole as the ring's line ends */
+  .rw-dots i { animation: dot-in 0.32s var(--ease-out) 0.34s backwards; }
+  .rw-dots i:nth-child(2) { animation-delay: 0.4s; } .rw-dots i:nth-child(3) { animation-delay: 0.46s; } .rw-dots i:nth-child(4) { animation-delay: 0.52s; }
+  .rw-dots i:nth-child(5) { animation-delay: 0.58s; } .rw-dots i:nth-child(6) { animation-delay: 0.64s; } .rw-dots i:nth-child(7) { animation-delay: 0.7s; }
 }
 @keyframes dot-in { from { opacity: 0; transform: scale(0.6); } }
 /* the path: every reward in order, joined by a line that is lit as far as the count has come */

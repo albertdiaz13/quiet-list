@@ -5544,7 +5544,7 @@ const f2QuietDay = watched(async page => {
   assert.equal(await f2Week(page), 'done done done quiet done done today', 'today last, still open; the quiet day a hollow ring');
   assert.equal(await page.isVisible('#rw-best'), false, 'no best while this one is the best');
   assert.deepEqual([await page.isVisible('#rw-quiet'), await page.textContent('#rw-quiet')], [true, 'One quiet day a week is fine.'], 'what the hollow ring means, while one is on show');
-  assert.equal(await page.getAttribute('#rw-week', 'aria-label'), '5 of the last 7 days, and a quiet day, which keeps a streak going');
+  assert.equal(await page.getAttribute('#rw-week', 'aria-label'), '5 of the last 7 days, and a quiet day, which keeps the streak going');
   const hero = await page.textContent('.rw-hero');
   assert.equal(/freeze|risk|lost|broke|miss/i.test(hero), false, `nothing to manage, nothing at risk: ${hero}`);
   // the dots are drawn in the reward colour, the same as the ring's line (never red)
@@ -5601,6 +5601,31 @@ const f2AfterBreak = async page => {
   console.log(`   streak words, lowest contrast: ${worst[0].where} ${worst[0].ratio.toFixed(2)} (${worst.length} measured)`);
   assert.ok(worst.length >= 20, `${worst.length} measured`);
   assert.deepEqual(worst.filter(w => w.ratio < 4.5).map(w => `${w.where} ${w.ratio.toFixed(2)}`), []);
+  // the days a quiet day sits in a new streak (10 days, the one 3 days ago quiet) with a better one before it
+  const put = backs => page.evaluate(([days, keys]) => {
+    const doc = JSON.parse(localStorage.getItem('quiet-list-v1'));
+    doc.stats.days = Object.fromEntries(keys.slice(-21).map(k => [k, 1])); doc.streak = { days };
+    localStorage.setItem('quiet-list-v1', JSON.stringify(doc));
+  }, [f2Days(backs), Object.keys(f2Days(backs)).sort()]);
+  await put([1, 2, 4, 5, 6, 7, 8, 9, 10, 11, ...Array.from({ length: 23 }, (_, i) => 30 + i)]);
+  await page.evaluate(() => localStorage.setItem('quiet-list-ui', JSON.stringify({ theme: 'blossom', size: 'xl', surface: 'glass', glass: 100, kept: { theme: 'blossom' } })));
+  await page.reload(); await page.waitForSelector('#app[data-view]'); await page.waitForTimeout(400);
+  await openIt();
+  assert.deepEqual(await texts(page, 'rw-streak', 'rw-best', 'rw-quiet'), ['10-day streak', 'Best: 23 days', 'One quiet day a week is fine.']);
+  assert.deepEqual([await page.isVisible('#rw-best'), await page.isVisible('#rw-quiet')], [true, true], 'the best, and what the hollow ring means, both');
+  // at the largest text on a 320px phone the words go under the ring, and no phrase breaks
+  const hero = await page.evaluate(() => {
+    const box = n => document.querySelector(n).getBoundingClientRect(), lines = n => Math.round(box(n).height / parseFloat(getComputedStyle(document.querySelector(n)).lineHeight));
+    return { under: box('.rw-words').top >= box('.rw-ring').bottom, lines: ['#rw-streak', '#rw-best', '#rw-quiet', '#rw-sweeps'].map(lines) };
+  });
+  assert.deepEqual(hero, { under: true, lines: [1, 1, 1, 1] });
+  await layoutChecks(page);
+  // a real break after a quiet day: no streak, so no quiet day beside it, and nothing said about keeping one going
+  await put([2, 3, 4, 6, 7, 8, 9, 10]);
+  await page.reload(); await page.waitForSelector('#app[data-view]'); await page.waitForTimeout(400);
+  await openIt();
+  assert.deepEqual([await texts(page, 'rw-streak', 'rw-week-count'), await f2Week(page)], [['No streak yet', '4 of 7 days'], 'done none done done done none today']);
+  assert.deepEqual([await page.isVisible('#rw-quiet'), await page.getAttribute('#rw-week', 'aria-label')], [false, '4 of the last 7 days']);
 };
 
 // Reduce Motion: the same week, drawn still.
@@ -5612,6 +5637,14 @@ const f2Calm = async page => {
   assert.deepEqual(await texts(page, 'rw-streak', 'rw-week-count'), ['3-day streak', '3 of 7 days']);
   // a document from before the record: only stats.days, and nothing written just by looking
   assert.equal((await stored(page)).streak, undefined);
+  // with a pointer, the streak chip answers a hover as the count beside it does
+  await page.click('#rewards-dialog [data-close]'); await page.waitForTimeout(300);
+  for (const chip of ['#pulse .pulse-chip.streak', '#tally-chip']) {
+    await page.mouse.move(0, 0); await page.waitForTimeout(250);
+    const before = await page.$eval(chip, n => getComputedStyle(n).backgroundImage + getComputedStyle(n).backgroundColor);
+    await page.hover(chip); await page.waitForTimeout(250);
+    assert.notEqual(await page.$eval(chip, n => getComputedStyle(n).backgroundImage + getComputedStyle(n).backgroundColor), before, `${chip} answers a hover`);
+  }
 };
 
 (async () => {
@@ -5725,9 +5758,9 @@ const f2Calm = async page => {
   await run('Rewards: a card holds the room (desktop)', { ...desktop, fixture: rewardData({ open: 1, done: 5, stats: { swept: 226, sweeps: 3 } }) }, cardHoldsTheRoom);
   // [f2] a forgiving streak
   await run('[f2] Streak: a quiet day keeps it; the week in Rewards, opened from the streak chip; today fills its dot', { ...devices['iPhone 13'], fixture: rewardData({ stats: { swept: 137, sweeps: 12, days: f2Days([1, 2, 4, 5, 6, 7, 8, 9, 10, 11, 12]) } }) }, f2QuietDay);
-  await run('[f2] Streak after a real break: the best kept from the record, on a 320px phone; words and dots in contrast', { ...devices['iPhone SE'], viewport: { width: 320, height: 568 },
+  await run('[f2] Streak after a real break: the best kept from the record, on a 320px phone; words and dots in contrast; the best and the quiet line together; no quiet day without a streak', { ...devices['iPhone SE'], viewport: { width: 320, height: 568 },
     fixture: (() => { const days = f2Days([0, 1, ...Array.from({ length: 23 }, (_, i) => 30 + i)]), keys = Object.keys(days).sort(); return { ...rewardData({ stats: { swept: 137, sweeps: 12, days: Object.fromEntries(keys.slice(-21).map(k => [k, 1])) } }), streak: { days } }; })() }, f2AfterBreak);
-  await run('[f2] Streak with Reduce Motion: the week drawn still (desktop)', { ...calmDesktop, fixture: rewardData({ stats: { swept: 137, sweeps: 12, days: f2Days([0, 1, 2]) } }) }, f2Calm);
+  await run('[f2] Streak with Reduce Motion: the week drawn still; the streak chip answers a hover (desktop)', { ...calmDesktop, fixture: rewardData({ stats: { swept: 137, sweeps: 12, days: f2Days([0, 1, 2]) } }) }, f2Calm);
   // round 8: motion and sound
   await run('Motion: sheets settle once, turn round either way, one cue each', devices['iPhone 13'], motionSheets);
   await run('Motion: tile into header and back, nothing clipped, nothing left, tiles never blink', devices['iPhone 13'], motionNavigation);

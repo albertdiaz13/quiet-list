@@ -44,9 +44,11 @@ test('two missed in a row, or two in the same seven days, are a real break', () 
   assert.equal(streakIn(daysAt(0, 1, 3, 4, 5, 6, 7, 9), day(9)).streak, 1);
   // a break while today is still open: yesterday and the day before missed
   assert.equal(streakIn(daysAt(0, 1), day(4)).streak, 0);
-  // a quiet day used earlier in the week stays quiet in the picture after a later break (it explains the break)
+  // only the streak going now has quiet days: one used before a later break is shown as missed, like the break
   const after = streakIn(daysAt(0, 1, 3, 5, 6), day(6));
-  assert.deepEqual([after.streak, states(after)], [2, 'done done quiet done none done done']);
+  assert.deepEqual([after.streak, states(after)], [2, 'done done none done none done done']);
+  const broken = streakIn(daysAt(0, 1, 2, 3, 5, 6, 7), day(9));
+  assert.deepEqual([broken.streak, states(broken)], [0, 'done none done done done none today'], 'no streak: no quiet day beside it');
 });
 
 test('the best streak: the longest there has been, or the one kept from days let go', () => {
@@ -198,4 +200,29 @@ test('the server keeps the record, the best and unknown stats fields through eve
     assert.deepEqual([Object.keys(kept.stats.days).length, kept.stats.mood, Object.keys(kept.streak.days).length, kept.streak.best], [21, 'calm', 31, 40]);
     assert.deepEqual([streakOf(kept, day(30)), rhythmOf(kept, day(30)).best], [31, 40]);
   } finally { running.server.close(); running.db.close(); }
+});
+
+test('a streak longer than the record goes on counting, and its best is kept whole after it ends', () => {
+  const s = initial();
+  for (const n of range(0, 449)) applyOp(s, { type: 'count_done', day: day(n) });
+  assert.equal(Object.keys(s.streak.days).length, DAYS_KEPT);
+  assert.deepEqual(s.streak.carry, { day: day(49), run: 50 }, 'how far it had come by the last day let go');
+  assert.deepEqual([streakOf(s, day(449)), rhythmOf(s, day(449)).best], [450, 450]);
+  assert.equal(streakOf(s, day(450)), 450, 'the next day, still waiting');
+  assert.deepEqual([daysOf(s), rhythmOf(s, day(450))], [daysOf(structuredClone(s)), rhythmOf(structuredClone(s), day(450))], 'what a tick keeps is what reading afresh finds');
+  for (const n of range(452, 454)) applyOp(s, { type: 'count_done', day: day(n) });
+  assert.deepEqual([streakOf(s, day(454)), rhythmOf(s, day(454)).best, s.streak.best], [3, 450, 450], 'two missed in a row ended it; the best is whole');
+  assert.deepEqual(validate(JSON.parse(JSON.stringify(s))), s);
+  // a quiet day just before the days let go still counts against a second one just after them
+  const q = initial();
+  for (const n of range(0, 405)) if (n !== 2 && n !== 7) applyOp(q, { type: 'count_done', day: day(n) });
+  assert.deepEqual(q.streak.carry, { day: day(4), run: 4, quiet: day(2) });
+  assert.equal(streakOf(q, day(405)), 398, 'quiet days 5 apart: a break at day 7');
+  // a malformed carry is dropped, and one that does not fit before the days is ignored
+  for (const junk of ['x', { day: 'soon', run: 3 }, { day: day(1), run: -1 }, { day: day(5), run: 2, quiet: day(9) }]) {
+    const t = initial(); t.streak = { days: daysAt(10), carry: junk };
+    assert.equal('carry' in validate(t).streak, false, JSON.stringify(junk));
+  }
+  assert.equal(streakIn(daysAt(10, 11), day(11), 0, { day: day(9), run: 30 }).streak, 32);
+  assert.equal(streakIn(daysAt(10, 11), day(11), 0, { day: day(10), run: 30 }).streak, 2, 'a carry inside the days is ignored');
 });

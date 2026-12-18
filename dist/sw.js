@@ -3,7 +3,8 @@
 const CACHE = 'quiet-list-shell-v9';
 const SHELL = ['./', 'style.css', 'boot.js', 'app.js', 'motion.js', 'model.js', 'store.js', 'sync.js', 'sound.js', 'haptics.js', 'share-card.js', 'rewards.js', 'importers.js', 'account.js',
   'manifest.webmanifest', 'privacy.html', 'support.html', 'delete-account.html', 'moving-from-microsoft-to-do.html', 'pages.css', 'pages.js',
-  'fonts/bricolage-grotesque-latin.woff2', 'icons/icon-192.png', 'icons/icon-512.png', 'icons/apple-touch-icon.png'];
+  'fonts/bricolage-grotesque-latin.woff2', 'icons/icon-192.png', 'icons/icon-512.png', 'icons/apple-touch-icon.png',
+  'icons/icon.svg', 'icons/monochrome-512.png'];        // (the logo on the privacy, support and delete-account pages; Android's one-colour icon)
 // Some hosts answer privacy.html by redirecting to /privacy. A stored answer that arrived through a redirect
 // cannot be handed to a page load as it is; a plain copy of it can.
 const plain = response => (response?.redirected

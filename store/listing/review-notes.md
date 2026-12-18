@@ -79,9 +79,10 @@ SHARING
 One list can be shared with one invited person by a private link that works once and lasts seven days. There is no public content, no profiles, and no contact between strangers.
 ```
 
-Until invitation links work in the iPhone app, an invitation made there is a dead link (`store/ios/README.md`,
-"Still to build"); a reviewer who tries it would find a broken feature. Build it, or hide sharing in the iPhone
-build, before you submit.
+An invitation made in the iPhone app is a link on the real server's address (`window.QuietNative.server`), so it
+works for the person who receives it; send one from the iPhone build to a second phone once before you submit.
+That link opens in Safari, not in the app (`store/ios/README.md`, "Still to build", says how to change that):
+joining there and then signing in to the app with the same account brings the shared list in.
 
 If the review comes back citing guideline 4.2 (minimum functionality), reply in the Resolution Center with the
 "WHAT IS NATIVE" list again, add that the app's files are bundled and it runs with no network at all, and offer

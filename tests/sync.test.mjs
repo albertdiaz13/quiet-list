@@ -5,7 +5,7 @@ import test, { mock } from 'node:test';
 import assert from 'node:assert/strict';
 import { pollDelay, createPoller, createAccountSync, retryDelay, POLL_ACTIVE_MS, POLL_IDLE_MS, ACTIVE_FOR_MS, RETRY_FIRST_MS, RETRY_MOST_MS } from '../dist/sync.js';
 import { listsToKeep, createAside, APP_VERSION } from '../dist/account.js';
-import { validate, sample, LIMITS } from '../dist/model.js';
+import { validate, sample, LIMITS, applyOp } from '../dist/model.js';
 
 test('poll schedule: 8 seconds while someone is active, 30 after a quiet minute, nothing while hidden or offline', () => {
   assert.equal(POLL_ACTIVE_MS, 8000);
@@ -131,6 +131,19 @@ test('after deletion the account\'s own lists become the device\'s lists, and no
   assert.deepEqual(names(local), ['Only on this device']);
 });
 
+test('letting go of an account keeps what the browser added to its own copy of a list it had copied into the account', () => {
+  const own = doc([list('acc-1', 'Groceries', [['t-1', 'Milk'], ['t-2', 'Bread']]), list('acc-2', 'Work')],
+    { trash: [{ id: 't-binned', kind: 'task', listId: 'acc-1', listName: 'Groceries', task: { id: 't-binned', text: 'Binned in the account', done: false, rev: 1 }, at: 20_000 }] });
+  // the browser's own lists: Groceries was copied into the account once (same ids), then grew here while signed out
+  const local = doc([list('acc-1', 'Groceries', [['t-1', 'Milk'], ['t-new-1', 'Eggs, added here'], ['t-binned', 'Binned in the account'], ['t-2', 'Bread'], ['t-new-2', 'Lemons, added here']])]);
+  const kept = listsToKeep(own, local);
+  assert.deepEqual(names(kept), ['Groceries', 'Work'], 'still one Groceries, not two');
+  assert.deepEqual(kept.lists[0].tasks.map(t => t.text), ['Milk', 'Eggs, added here', 'Bread', 'Lemons, added here'], 'each added task is kept, after the task it followed');
+  assert.ok(!kept.lists[0].tasks.some(t => t.id === 't-binned'), 'what the account binned stays binned');
+  assert.doesNotThrow(() => validate(structuredClone(kept)));
+  assert.deepEqual(own.lists[0].tasks.map(t => t.id), ['t-1', 't-2'], 'inputs are never modified');
+});
+
 test('nothing of one\'s own to keep gives null; lists that cannot fit together stop the deletion before it starts', () => {
   assert.equal(listsToKeep(doc([]), sample()), null, 'an account holding only lists shared by others');
   const many = n => Array.from({ length: n }, (_, i) => list(`many-${n}-${i}`, `List ${i + 1}`));
@@ -224,6 +237,95 @@ test('sync names the account it holds, and a session that turns out to be someon
   assert.deepEqual(sent.slice(before).map(r => [r.path, r.user]), [['/api/state', 'ada'], ['/api/ops', 'ada']]);
   assert.equal(sync.pending(), 0);
   sync.stop();
+});
+
+test('on a slow connection, Undo takes back everything it offered, and settling waits for changes already on their way', async t => {
+  globalThis.window = new EventTarget();
+  globalThis.document = Object.assign(new EventTarget(), { visibilityState: 'visible' });
+  t.after(() => { delete globalThis.window; delete globalThis.document; });
+  const memory = new Map();
+  const storage = { getItem: key => (memory.has(key) ? memory.get(key) : null), setItem: (key, value) => { memory.set(key, String(value)); }, removeItem: key => { memory.delete(key); } };
+  let server = doc([list('ada-1', 'Ada\'s list', [['t-1', 'Keep me']])]), version = 2;
+  const gates = [];                          // each send waits here until the test lets it through: a slow connection
+  t.mock.method(globalThis, 'fetch', async (path, init) => {
+    const reply = body => new Response(JSON.stringify(body), { status: 200, headers: { 'content-type': 'application/json' } });
+    if (path === '/api/state') return reply({ version, doc: server });
+    await new Promise(resolve => gates.push(resolve));
+    for (const { op } of JSON.parse(init.body).ops) applyOp(server, op);
+    return reply({ version: ++version, doc: server, results: [] });
+  });
+  const tick = async () => { for (let i = 0; i < 6; i++) await new Promise(resolve => setImmediate(resolve)); };
+  const sync = createAccountSync({ storage, onChange: () => {}, onStatus: () => {} });
+  assert.equal(await sync.begin('ada'), true);
+  // a first change is on its way when the person deletes a task with Undo on offer
+  sync.record([{ type: 'add_item', listId: 'ada-1', id: 't-2', text: 'Sent first' }]);
+  sync.flush(); await tick();
+  assert.equal(gates.length, 1, '(the first change is in flight)');
+  const mark = sync.mark();
+  sync.record([{ type: 'delete_item', listId: 'ada-1', itemId: 't-1' }]);
+  sync.hold(true);
+  gates.shift()(); await tick();              // the first change is confirmed while the offer is on screen
+  assert.equal(sync.pending(), 1, '(the delete waits behind the offer)');
+  sync.rewind(mark);
+  assert.equal(sync.pending(), 0, 'Undo forgets the delete it offered, even though the queue moved under it');
+  assert.deepEqual(sync.current().lists[0].tasks.map(task => task.text), ['Keep me', 'Sent first']);
+  sync.hold(false);
+  // settling (signing out) waits for a change that is already on its way, instead of calling it lost
+  sync.record([{ type: 'add_item', listId: 'ada-1', id: 't-3', text: 'On its way' }]);
+  sync.flush(); await tick();
+  let waiting = null;
+  sync.settle().then(left => { waiting = left; });
+  await tick();
+  assert.equal(waiting, null, 'it waits for the answer');
+  gates.shift()(); await tick();
+  assert.equal(waiting, 0, 'and then nothing is waiting');
+  assert.ok(server.lists[0].tasks.some(task => task.text === 'On its way'));
+  sync.stop();
+});
+
+test('two tabs signed in to one account: neither drops the changes the other queued, and Undo takes back only its own', async t => {
+  globalThis.window = new EventTarget();
+  globalThis.document = Object.assign(new EventTarget(), { visibilityState: 'visible' });
+  t.after(() => { delete globalThis.window; delete globalThis.document; });
+  const memory = new Map();
+  const storage = { getItem: key => (memory.has(key) ? memory.get(key) : null), setItem: (key, value) => { memory.set(key, String(value)); }, removeItem: key => { memory.delete(key); } };
+  const server = doc([list('ada-1', 'Ada\'s list', [['t-1', 'Hers']])]), seen = new Set();
+  let version = 2, offline = false;
+  t.mock.method(globalThis, 'fetch', async (path, init) => {
+    if (offline) throw new TypeError('Failed to fetch');
+    const reply = body => new Response(JSON.stringify(body), { status: 200, headers: { 'content-type': 'application/json' } });
+    if (path === '/api/state') return reply({ version, doc: server });
+    for (const { opId, op } of JSON.parse(init.body).ops) if (!seen.has(opId)) { seen.add(opId); applyOp(server, op); }
+    return reply({ version: ++version, doc: server, results: [] });
+  });
+  // the storage event a browser sends the other tabs when one of them writes
+  const told = () => window.dispatchEvent(Object.assign(new Event('storage'), { key: 'quiet-list-account' }));
+  const changes = [];
+  const a = createAccountSync({ storage, onChange: () => changes.push('a'), onStatus: () => {} });
+  assert.equal(await a.begin('ada'), true);
+  const b = createAccountSync({ storage, onChange: () => changes.push('b'), onStatus: () => {} });
+  assert.equal(b.resume(), 'ada');
+  assert.equal(await b.begin('ada'), true);
+  offline = true;
+  a.record([{ type: 'add_item', listId: 'ada-1', id: 't-a', text: 'Offline in tab A' }]); told();
+  b.record([{ type: 'add_item', listId: 'ada-1', id: 't-b', text: 'Offline in tab B' }]); told();
+  const queued = () => JSON.parse(memory.get('quiet-list-account')).queue.map(entry => entry.op.text).sort();
+  assert.deepEqual(queued(), ['Offline in tab A', 'Offline in tab B'], 'the stored queue keeps both tabs\' changes');
+  assert.ok(changes.includes('a'), 'a tab shows what another queued');
+  assert.deepEqual(a.current().lists[0].tasks.map(task => task.text).sort(), ['Hers', 'Offline in tab A', 'Offline in tab B']);
+  // Undo in tab A after tab B queued another change: A takes back its own, never B's
+  const mark = a.mark();
+  a.record([{ type: 'delete_item', listId: 'ada-1', itemId: 't-1' }]); told();
+  b.record([{ type: 'add_item', listId: 'ada-1', id: 't-b2', text: 'Second in tab B' }]); told();
+  a.rewind(mark); told();
+  assert.deepEqual(queued(), ['Offline in tab A', 'Offline in tab B', 'Second in tab B']);
+  // tab A is closed; tab B comes back online and sends everything, once
+  a.stop();
+  offline = false;
+  assert.equal(await b.settle(), 0);
+  assert.deepEqual(server.lists[0].tasks.map(task => task.text).sort(), ['Hers', 'Offline in tab A', 'Offline in tab B', 'Second in tab B']);
+  assert.deepEqual(queued(), [], 'and nothing is left waiting');
+  b.stop();
 });
 
 test('retry delay: 2 seconds doubling to a minute, or what the server asks for, within ten minutes', () => {

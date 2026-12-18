@@ -178,6 +178,12 @@ test('assistant flow: connect, list, add, edit, complete; the phone sees it', as
   assert.deepEqual(tools.map(x => x.name), TOOL_NAMES);
   assert.ok(tools.every(x => x.inputSchema.additionalProperties === false && !('scope' in x) && x.title && x.description && x.annotations));
   assert.match(tools.at(-1).description, /changes NOTHING/);
+  // the app calls it Sweep, and only the owner's own sweeps earn: the connector says both, in the app's words
+  const sweep = tools.find(x => x.name === 'clear_done_tasks');
+  assert.equal(sweep.title, 'Sweep done tasks');
+  assert.match(sweep.description, /like Sweep in the app/);
+  assert.match(sweep.description, /earns nothing/);
+  assert.ok(!tools.some(x => /clear done|\bitems?\b|\bto-?dos?\b/i.test(x.title + ' ' + x.description)), 'no tool speaks of "Clear done", items or to-dos');
 
   const lists = (await tool(t, 'list_lists')).structuredContent.lists;
   assert.deepEqual(lists.map(l => [l.name, l.open]), [['Brain dump', 1]]);

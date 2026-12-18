@@ -4,7 +4,7 @@
   "type": "module",
   "scripts": {
     "start": "node server/node.js",
-    "test": "node --test tests/model.test.mjs tests/server.test.mjs tests/account.test.mjs tests/sync.test.mjs tests/push.test.mjs tests/mcp-sdk.test.mjs tests/sound.test.mjs tests/rewards.test.mjs tests/haptics.test.mjs tests/share-card.test.mjs tests/importers.test.mjs tests/welcome.test.mjs tests/streak.test.mjs",
+    "test": "node --test tests/model.test.mjs tests/server.test.mjs tests/account.test.mjs tests/sync.test.mjs tests/push.test.mjs tests/mcp-sdk.test.mjs tests/sound.test.mjs tests/rewards.test.mjs tests/haptics.test.mjs tests/share-card.test.mjs tests/importers.test.mjs tests/welcome.test.mjs tests/streak.test.mjs tests/store.test.mjs",
     "test:e2e": "node tests/e2e.cjs",
     "check": "node --check dist/app.js && node --check dist/motion.js && node --check dist/boot.js && node --check dist/sync.js && node --check dist/store.js && node --check dist/model.js && node --check dist/sound.js && node --check dist/haptics.js && node --check dist/share-card.js && node --check dist/importers.js && node --check dist/rewards.js && node --check dist/sw.js && node --check dist/account.js && node --check dist/pages.js && node --check server/app.js && node --check server/push.js",
     "build:preview": "node tools/build-preview.mjs",

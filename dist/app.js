@@ -171,7 +171,7 @@ function countText(list) {
 // A brand-new list greets you with one of these; which one is fixed per list, so it does not flicker.
 const FRESH_WORDS = [
   ['A fresh page', 'What is rattling around in there? Put the first thought down.'],
-  ['Wide open', 'Nothing to do yet, which is the nice part. Add one thing.'],
+  ['Wide open', 'Nothing to do yet, which is the nice part. Add one task.'],
   ['Ready when you are', 'Start small. One thought is plenty.'],
   ['Room to think', 'Empty on purpose. Fill it at your own pace.'],
   ['Clean slate', 'Type above, or pull down, and let it land here.'],
@@ -250,12 +250,26 @@ function savePrefs() {
 }
 
 /* ---------- saving, undo, toast ---------- */
-function snapshot() { return { state: structuredClone(state), activeId, mark: account ? sync.mark() : 0 }; }
+// Signed out, another tab of this browser may have saved since this one last drew (its storage event is late, or
+// was set aside during an edit). A change goes onto that newer copy, so it never overwrites what the other tab did.
+function takeNewer() {
+  const newer = store.newer();
+  if (!newer) return;
+  state = newer;
+  if (!state.lists.some(l => l.id === activeId)) activeId = state.lists[0].id;
+  // the change itself may redraw only what it touched (an edit swaps one row): the rest follows once it has
+  setTimeout(() => { if (!editingId && !account) { recheckRewards(); render({ flip: false }); } });
+}
+// Stores the lists as they stand without a change (sample lists never touched are stored, so what refers to them by
+// id finds them again), on top of whatever another tab saved meanwhile, never over it.
+function keepLocal() { if (!account) { takeNewer(); store.save(state); } }
+function snapshot() { return { state: structuredClone(state), activeId, mark: account ? sync.mark() : store.mark() }; }
 
 // Applies one or more changes, saves them, and optionally offers Undo.
 // Returns false if the model refused; with { throws: true } the refusal is thrown instead.
 function act(ops, { toast: message, undo: offerUndo = false, throws = false, toastDelay = 0 } = {}) {
   ops = [].concat(ops);
+  if (!account) takeNewer();
   const before = offerUndo ? snapshot() : null;
   const applied = [];
   let failure = null;
@@ -263,7 +277,7 @@ function act(ops, { toast: message, undo: offerUndo = false, throws = false, toa
     try { applyOp(state, op); applied.push(op); } catch (error) { failure = error; break; }
   }
   let saved = true;
-  if (applied.length) { if (account) sync.record(applied); else saved = store.save(state); }
+  if (applied.length) { if (account) sync.record(applied); else saved = store.save(state, applied); }
   if (failure) { if (throws) throw failure; announce(failure.message); return false; }
   if (!saved) showToast('Could not save in this browser. Download a backup before closing.');
   else if (message) showToast(message, before, { delay: toastDelay });
@@ -322,7 +336,21 @@ function undo() {
   const wanted = undoSnapshot.activeId;
   let saved = true;
   if (account) { sync.rewind(undoSnapshot.mark); state = sync.current(); }
-  else { state = undoSnapshot.state; saved = store.save(state); }
+  else {
+    // this tab's document as it was, with what other tabs of the browser changed since then played over it
+    const others = store.othersSince(undoSnapshot.mark);
+    if (!others) {
+      // another tab replaced the lists or emptied Recently deleted since: putting this copy back would undo that too
+      hideToast({ quick: true });
+      takeNewer();
+      showToast('Not undone: the lists were changed in another tab.');
+      return;
+    }
+    store.forget(undoSnapshot.mark);
+    state = undoSnapshot.state;
+    for (const op of others) { try { applyOp(state, op); } catch { /* it no longer applies here */ } }
+    saved = store.save(state);
+  }
   activeId = state.lists.some(l => l.id === wanted) ? wanted : state.lists[0].id;
   editingId = null;
   hideToast({ quick: true });
@@ -479,7 +507,7 @@ function stepsChip(task, open) {
   if (open != null) {
     chip.type = 'button'; chip.dataset.fk = 'k:' + task.id;
     chip.setAttribute('aria-expanded', String(open));
-    chip.setAttribute('aria-label', `${steps.length ? `${done} of ${steps.length} steps done` : 'Steps'}, ${task.text}`);
+    chip.setAttribute('aria-label', `${steps.length ? `${done} of ${plural(steps.length, 'step')} done` : 'Steps'}, ${task.text}`);
   }
   return chip;
 }
@@ -561,7 +589,7 @@ function rowEl(task, index, openTasks) {
     card.classList.add('editing');
     const area = el('textarea', 'edit-text');
     area.value = task.text; area.maxLength = 2000; area.rows = 1; area.dataset.fk = 'e:' + task.id;
-    area.setAttribute('aria-label', 'Edit thought'); area.setAttribute('enterkeyhint', 'done');
+    area.setAttribute('aria-label', 'Edit task'); area.setAttribute('enterkeyhint', 'done');
     const tools = el('div', 'edit-tools');
     const tool = (cls, name, text, key, disabled) => {
       const b = el('button', cls); b.type = 'button'; b.dataset.fk = key + ':' + task.id; b.disabled = !!disabled;
@@ -805,7 +833,7 @@ function renderToday(due = dueSummary()) {
   tile.querySelector('.today-names').textContent = soonest.slice(0, 2).map(t => t.text).join(' · ') + (soonest.length > 2 ? ` · +${soonest.length - 2}` : '');
   tile.toggleAttribute('data-late', !!due.overdue);
 }
-// The app's icon on the home screen shows how many things are due today or overdue (where the system allows it).
+// The app's icon on the home screen shows how many tasks are due today or overdue (where the system allows it).
 let shownBadge = -1;
 function updateBadge() {
   if (!('setAppBadge' in navigator)) return;
@@ -1469,6 +1497,7 @@ function finishEdit({ save = true, refocus = true } = {}) {
   if (!taskId) return;
   if (save && !commitEditText()) { removeTask(taskId, content.querySelector(`.row[data-id="${CSS.escape(taskId)}"]`)); return; }
   editingId = null;
+  if (!account) takeNewer();               // what another tab saved during the edit was set aside until now
   // Swap just this row so a tap that caused the blur still lands on its target.
   const li = content.querySelector(`.row[data-id="${CSS.escape(taskId)}"]`);
   const open = current().tasks.filter(t => !t.done);
@@ -3003,7 +3032,7 @@ $('quick-form').addEventListener('submit', event => {
     addTyped(quickListId, input.value, quickWhen.take(), { top: true, throws: true });
     quickCount += 1;
     input.value = '';
-    writeCount($('quick-status'), `Added ${plural(quickCount, 'thought')}. Keep going, or tap Done.`, { roll: true });
+    writeCount($('quick-status'), `Added ${plural(quickCount, 'task')}. Keep going, or tap Done.`, { roll: true });
     ring(input);
     sound.play('add');
     render({ flip: false, focus: 'none' });
@@ -3081,14 +3110,24 @@ function openListDialog(mode, { at = 'end', beforeId = null } = {}) {
   $('list-extras').hidden = mode === 'new';
   if (mode !== 'new') {
     $('pin-toggle').setAttribute('aria-checked', String(prefs.pinnedId === list.id));
+    $('pin-toggle').closest('.setting').hidden = !shortcutsWork();
     if (shareLink?.listId !== list.id) shareLink = null;
     $('share-status').textContent = '';
     renderShare();
   }
   paintListPreview();
   openSheet(listDialog);
-  if (guest) $('list-cancel-x').focus();
+  // A new list needs its name typed. List options on a phone open without the keyboard rising over them; the
+  // name is one tap away (or a hold on the title) when it is the name that needs changing.
+  if (guest || (mode !== 'new' && touchFirst.matches)) $('list-cancel-x').focus({ preventScroll: true });
   else { $('list-name').focus(); if (mode !== 'new') $('list-name').select(); }
+}
+// The pinned list is reached by a long press on the installed app's icon. Android and desktop installs have that
+// menu; iPhone and iPad have none (in the browser, on the Home Screen or in the shell), and the single-file preview
+// installs nothing. Where it cannot work, the switch is not offered.
+function shortcutsWork() {
+  const apple = /iP(hone|ad|od)/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+  return !STANDALONE && !apple && !window.QuietNative;
 }
 $('new-list').addEventListener('click', () => openListDialog('new'));
 // Tapping the empty space under the lists offers a new list at the end.
@@ -3447,6 +3486,8 @@ function syncStatus(status) {
   renderSyncLine(status);
   if (status.signedOut === wasSignedOut) return;
   wasSignedOut = status.signedOut;
+  // Said, not only shown: from now on what is changed here stays on this device until someone signs in again.
+  if (status.signedOut) announce(`Signed out of ${account?.username ?? 'your account'} on this device. Changes made here are kept on this device until you sign in again.`);
   if (status.signedOut && settingsDialog.open) { renderAccount(); renderReminders(); settingsStatus('This device has been signed out.'); }
 }
 // A small dot beside the app's name: nothing while all is synced; it pulses only after 600ms of waiting (a change that
@@ -3547,7 +3588,7 @@ function offerLocalMove() {
   if (local.problem) return;
   const tasks = local.state.lists.reduce((n, l) => n + l.tasks.length, 0), cleared = sweptOf(local.state);
   // (tasks cleared are not copied: the account counts only sweeps it has seen itself, so nobody can hand it a number)
-  $('migrate-text').textContent = `This browser has ${plural(local.state.lists.length, 'list')} with ${plural(tasks, 'item')} saved from before you signed in. Copy them into your account? They are added beside what is already there, and the originals stay in this browser.${cleared ? ` Your ${clearedWords(cleared)} stay with this browser too; your account keeps its own count for rewards.` : ''}`;
+  $('migrate-text').textContent = `This browser has ${plural(local.state.lists.length, 'list')} with ${plural(tasks, 'task')} saved from before you signed in. Copy them into your account? They are added beside what is already there, and the originals stay in this browser.${cleared ? ` Your ${clearedWords(cleared)} stay with this browser too; your account keeps its own count for rewards.` : ''}`;
   $('migrate').hidden = false;
   $('migrate-open').hidden = true;
   if (!settingsDialog.open) { renderAccount(); openSheet(settingsDialog); }
@@ -3584,7 +3625,7 @@ const accountTools = createAccountTools({
   status: settingsStatus,
   ownLists: backupDoc,
   localLists: () => (localListsExist() ? store.load() : null),
-  settle: async () => { await sync.flush(); return sync.pending(); },
+  settle: () => { hideToast(); return sync.settle(); },
   keepReminders() { if (prefs.pushOn && pushReady() && Notification.permission === 'granted') ensureReminders(); },
   // Signed in again after a forgotten password.
   async enter(username) {
@@ -3645,9 +3686,19 @@ $('login-form').addEventListener('submit', async event => {
     error.textContent = 'Could not reach the server. Check the connection and try again.';
   } finally { submit.disabled = false; submit.textContent = signingUp ? 'Create account' : 'Sign in'; }
 });
+// Said when changes made here could not be sent, so letting go of the account now would lose them.
+function notReached(waiting, next) {
+  return `${plural(waiting, 'change')} ${waiting === 1 ? 'has' : 'have'} not reached your account yet. ${next} Signing out now would lose ${waiting === 1 ? 'it' : 'them'}.`;
+}
 $('logout').addEventListener('click', async () => {
-  await sync.flush();
-  if (sync.pending()) { settingsStatus(`${plural(sync.pending(), 'change')} have not reached your account yet. Reconnect, then sign out, or they would be lost.`); return; }
+  // Changes still on their way (and what an Undo offer was holding back) are sent first, and their answers waited for.
+  const logout = $('logout');
+  if (logout.disabled) return;
+  hideToast();
+  if (sync.pending()) settingsStatus(`Sending ${plural(sync.pending(), 'change')} to your account first…`);
+  logout.disabled = true;
+  const waiting = await sync.settle().finally(() => { logout.disabled = false; });
+  if (waiting) { settingsStatus(notReached(waiting, 'Check the connection, then sign out again.')); return; }
   // This device stops getting the account's reminders.
   try {
     const subscription = pushReady() ? await navigator.serviceWorker.ready.then(r => r.pushManager.getSubscription()) : null;
@@ -4568,7 +4619,7 @@ function showUnlock(rungs) {
   $('unlock-kicker').textContent = one ? 'Unlocked' : '';               // (several: the title says it)
   $('unlock-title').textContent = one ? one.name : `${rungs.length} rewards unlocked`;
   $('unlock-text').textContent = one ? UNLOCK_WORDS[one.kind] : 'Use them now, or choose later under Rewards.';
-  $('unlock-at').textContent = `You've cleared ${fmt(sweptOf(state))} tasks.`;
+  $('unlock-at').textContent = `You've cleared ${fmt(sweptOf(state))} ${sweptOf(state) === 1 ? 'task' : 'tasks'}.`;
   $('unlock-use').textContent = one ? 'Use it now' : 'Use them now';
   $('unlock-list').replaceChildren(...rungs.map(rung => {
     const li = el('li');
@@ -5110,7 +5161,7 @@ $('paste-form').addEventListener('submit', event => {
   const lines = [...$('paste-items').children].map(li => li.firstChild.value.trim()).filter(Boolean);
   if (!lines.length) { $('paste-error').textContent = 'Nothing to add yet.'; return; }
   const ops = [...lines].reverse().map(line => ({ type: 'add_item', listId: list.id, id: crypto.randomUUID(), text: line.slice(0, 2000), top: true }));
-  try { act(ops, { toast: `Added ${plural(lines.length, 'thought')}`, undo: true, throws: true }); }
+  try { act(ops, { toast: `Added ${plural(lines.length, 'task')}`, undo: true, throws: true }); }
   catch (error) { $('paste-error').textContent = error.message; render(); return; }
   pasteDialog.close();
   sound.play('add');
@@ -5426,7 +5477,7 @@ $('focus-start').addEventListener('click', () => {
   if (!picking.length) return;
   prefs.focus = { items: picking.map(ref => ({ ...ref })), celebrated: false };
   savePrefs();
-  if (!account) store.save(state);         // sample lists that were never changed get stored now, so the session can find its tasks again
+  keepLocal();                             // the session must find its tasks again, under the same ids
   focusPick.close();
   openStage({ fresh: true });
 });
@@ -5463,11 +5514,11 @@ function renderStage() {
     box.checked = task.done; box.disabled = finished; box.dataset.fk = 'f:' + task.id;
     box.setAttribute('aria-label', (task.done ? 'Reopen: ' : 'Done: ') + task.text);
     const steps = stepsOf(task);
-    li.lastElementChild.replaceChildren(el('b', '', task.text), el('small', '', (list.icon ? list.icon + ' ' : '') + list.name + (steps.length ? ` · ${steps.filter(s => s.done).length}/${steps.length} steps` : '')));
+    li.lastElementChild.replaceChildren(el('b', '', task.text), el('small', '', (list.icon ? list.icon + ' ' : '') + list.name + (steps.length ? ` · ${steps.filter(s => s.done).length}/${steps.length} ${steps.length === 1 ? 'step' : 'steps'}` : '')));
     return li;
   }));
   $('focus-done-text').hidden = !finished;
-  $('focus-done-text').textContent = total === 1 ? 'The one thing you picked is finished.' : `All ${total === 2 ? 'two' : 'three'} of the things you picked are finished.`;
+  $('focus-done-text').textContent = total === 1 ? 'The one task you picked is finished.' : `All ${total === 2 ? 'two' : 'three'} of the tasks you picked are finished.`;
   $('focus-end').hidden = $('focus-hide').hidden = finished;
   $('focus-again').hidden = !finished;
 }
@@ -5641,6 +5692,12 @@ function renderShare() {
   $('share-link').hidden = !showLink;
   if (showLink) $('share-url').textContent = shareLink.url;
 }
+// The address a link given to someone else opens: this site, or in the iPhone shell (whose page lives at
+// capacitor://localhost, which means nothing on another phone) the real server the shell talks to.
+function siteAddress() {
+  const server = window.QuietNative?.server;
+  return typeof server === 'string' && /^https:\/\//.test(server) ? `${server.replace(/\/$/, '')}/` : `${location.origin}${location.pathname}`;
+}
 $('share-invite').addEventListener('click', async () => {
   const list = current(), status = $('share-status');
   status.textContent = 'Making an invitation…';
@@ -5648,7 +5705,7 @@ $('share-invite').addEventListener('click', async () => {
     await sync.flush();                                        // a list made a moment ago must reach the account first
     const result = await api('POST', '/api/shares', { listId: list.id }, asHeld());
     if (!result.ok) { status.textContent = result.data?.error ?? 'That did not work. Try again.'; return; }
-    shareLink = { listId: list.id, url: `${location.origin}${location.pathname}#join-${result.data.code}` };
+    shareLink = { listId: list.id, url: `${siteAddress()}#join-${result.data.code}` };
     status.textContent = `Send this link to one person. It works once and lasts ${result.data.days} days. It is shown only now.`;
     await sync.pull();
     renderShare();
@@ -5682,7 +5739,7 @@ $('pin-toggle').addEventListener('click', () => {
   const on = prefs.pinnedId !== activeId;
   prefs.pinnedId = on ? activeId : null;
   savePrefs();
-  if (!account) store.save(state);         // as above: the pinned list must still be there, under the same id, next time
+  keepLocal();                             // the pinned list must still be there, under the same id, next time
   $('pin-toggle').setAttribute('aria-checked', String(on));
   sound.play('toggle', { on });
 });
@@ -6054,7 +6111,7 @@ document.addEventListener('keydown', event => {
 
 /* ---------- start ---------- */
 store.watch(incoming => {
-  if (account || editingId) return;            // local mode only; do not pull the rug from under an open edit
+  if (account || editingId) return false;      // local mode only; do not pull the rug from under an open edit (the next change takes it in)
   state = incoming;
   if (!state.lists.some(l => l.id === activeId)) activeId = state.lists[0].id;
   recheckRewards();

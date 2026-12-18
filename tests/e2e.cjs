@@ -472,7 +472,7 @@ async function accountFlows() {
       const localBefore = await A.evaluate(() => localStorage.getItem('quiet-list-v1'));
       await signIn(A, { create: true });
       await A.waitForSelector('#migrate:not([hidden])');
-      assert.match(await A.textContent('#migrate-text'), /4 lists with 13 items/);
+      assert.match(await A.textContent('#migrate-text'), /4 lists with 13 tasks/);
       await A.click('#migrate-yes');
       await waitFor(async () => (await titles(A)).length === 5, 'copied lists appear');
       assert.deepEqual(await titles(A), ['Brain dump', 'Brain dump', 'Weekend', 'Someday', 'Gift ideas']);
@@ -946,7 +946,7 @@ const listSwipes = async page => {
   assert.equal(await page.evaluate(() => document.activeElement.id), 'quick-text');
   await page.keyboard.type('A candle'); await page.keyboard.press('Enter');
   await page.keyboard.type('Good socks'); await page.keyboard.press('Enter');
-  assert.match(await page.textContent('#quick-status'), /Added 2 thoughts/);
+  assert.match(await page.textContent('#quick-status'), /Added 2 tasks/);
   assert.ok(await inView(page, '#quick-done'));
   await page.tap('#quick-done'); await page.waitForTimeout(300);
   assert.equal(await page.textContent('#lists .tile-row:nth-child(4) .tile-count'), '2 open');
@@ -1766,7 +1766,7 @@ const smartPaste = async page => {
   await tap('#paste-add'); await page.waitForTimeout(600);
   assert.equal(await isOpen(page, 'paste-dialog'), false);
   assert.deepEqual(await openTexts(page), ['Renew the bus pass online', 'water the plants email Sam about the shed; measure the window', 'buy string', 'Added by hand', ...start]);
-  assert.match(await page.textContent('#toast-text'), /Added 4 thoughts/);
+  assert.match(await page.textContent('#toast-text'), /Added 4 tasks/);
   await tap('#toast-undo'); await page.waitForTimeout(500);
   assert.deepEqual(await openTexts(page), start, 'one Undo takes the whole batch back');
   // closing the sheet adds nothing; a one-line paste into the capture field is just text, as before
@@ -6111,6 +6111,250 @@ const bmPillFlow = watched(async page => {
   assert.ok(counts.every((n, i) => n >= 226 && (i === 0 || n >= counts[i - 1])) && !frames.some(f => f.total.includes('-')), `the count only climbs (${[...new Set(counts)]})`);
 });
 
+/* ---------- [ba] data safety: tabs, slow connections, letting go of an account ---------- */
+const baStored = page => page.evaluate(() => localStorage.getItem('quiet-list-v1') || '');
+// Two tabs of one browser, signed out: an Undo or an edit in one tab never deletes what the other tab added.
+const baTwoTabs = async page => {
+  const other = await page.context().newPage();
+  await other.goto(base + '/'); await other.waitForSelector('#open .row'); await other.waitForTimeout(450);
+  const [, gone] = await openTexts(page);
+  // Undo in this tab, after the other tab added a task
+  await page.click('#open .row:nth-child(2) .text'); await page.waitForTimeout(350);
+  await page.click('#open .card.editing .tool-delete'); await page.waitForTimeout(400);
+  assert.equal(await page.isVisible('#toast-undo'), true, '(Undo is on offer)');
+  await other.waitForTimeout(300);
+  await addThought(other, 'Added in the other tab');
+  await page.waitForTimeout(300);
+  await page.click('#toast-undo'); await page.waitForTimeout(500);
+  let saved = await baStored(page);
+  assert.ok(saved.includes(gone), 'Undo brings the deleted task back');
+  assert.ok(saved.includes('Added in the other tab'), 'and keeps what the other tab added');
+  assert.ok((await openTexts(page)).includes('Added in the other tab'), 'which this tab shows too');
+  await other.waitForTimeout(400);
+  assert.ok((await openTexts(other)).includes(gone), 'the other tab sees the task come back');
+  // an edit in this tab, begun before the other tab added a task and finished after
+  await page.click('#open .row:nth-child(3) .text'); await page.waitForTimeout(350);
+  await addThought(other, 'Second from the other tab');
+  await page.waitForTimeout(300);
+  await page.fill('#open .card.editing .edit-text', 'Edited in this tab');
+  await page.keyboard.press('Enter'); await page.waitForTimeout(400);
+  saved = await baStored(page);
+  assert.ok(saved.includes('Edited in this tab'), 'the edit is saved');
+  assert.ok(saved.includes('Second from the other tab') && saved.includes('Added in the other tab'), 'and nothing the other tab added is lost');
+  await page.waitForTimeout(400);
+  assert.ok((await openTexts(page)).includes('Second from the other tab'), 'this tab shows it once the edit is done');
+  // an edit left without a change, then the pin switch and Focus, which store the lists without changing them
+  for (const [i, then] of ['pin', 'focus'].entries()) {
+    const text = `${then} from the other tab`;
+    await page.click(`#open .row:nth-child(${i + 2}) .text`); await page.waitForTimeout(350);
+    await addThought(other, text);
+    await page.waitForTimeout(300);
+    await page.keyboard.press('Escape'); await page.waitForTimeout(400);
+    assert.ok((await openTexts(page)).includes(text), `after an edit with no change this tab shows what the other added (${then})`);
+    if (then === 'pin') {
+      await page.click('#list-more'); await page.waitForTimeout(500);
+      await page.click('#pin-toggle'); await page.waitForTimeout(300);
+      await page.keyboard.press('Escape'); await page.waitForTimeout(400);
+    } else {
+      await page.click('#focus-open'); await page.waitForTimeout(500);
+      for (let n = 0; n < 3; n++) { await page.evaluate(() => document.querySelector('#focus-pick-list input[type=checkbox]:not(:checked)')?.click()); await page.waitForTimeout(120); }
+      await page.click('#focus-start'); await page.waitForTimeout(500);
+    }
+    assert.ok((await baStored(page)).includes(text), `${then === 'pin' ? 'the pin switch' : 'starting Focus'} keeps what the other tab added`);
+    await other.waitForTimeout(300);
+    assert.ok((await openTexts(other)).includes(text), 'and the other tab still shows it');
+  }
+  // the other tab empties Recently deleted while this tab offers Undo: nothing of it is brought back, and it says so
+  await page.keyboard.press('Escape'); await page.waitForTimeout(500);                       // (the Focus stage)
+  await page.click('#open .row:nth-child(2) .text'); await page.waitForTimeout(350);
+  await page.click('#open .card.editing .tool-delete'); await page.waitForTimeout(400);
+  await other.evaluate(() => document.getElementById('open-settings').click()); await other.waitForTimeout(400);
+  await other.evaluate(() => document.getElementById('open-trash').click()); await other.waitForTimeout(500);
+  await other.evaluate(() => document.getElementById('trash-empty').click()); await other.waitForTimeout(300);
+  await other.evaluate(() => document.getElementById('trash-confirm-yes').click()); await other.waitForTimeout(400);
+  assert.ok(!(await page.evaluate(() => localStorage.getItem('quiet-list-v1-log') || '')).includes('Added in the other tab'), 'no task text is left in the change note');
+  const back = (await openTexts(page)).length;
+  await page.click('#toast-undo'); await page.waitForTimeout(400);
+  assert.equal((await openTexts(page)).length, back + 1, 'Undo brings the task back');
+  assert.equal(JSON.parse(await baStored(page)).trash?.length ?? 0, 0, 'and Recently deleted stays empty');
+  // what the other tab added after the offer and then emptied away cannot be replayed: Undo says so, and changes nothing
+  await page.click('#open .row:nth-child(2) .text'); await page.waitForTimeout(350);
+  await page.click('#open .card.editing .tool-delete'); await page.waitForTimeout(400);
+  await other.reload(); await other.waitForSelector('#open .row'); await other.waitForTimeout(400);
+  await addThought(other, 'Added, then emptied away');
+  await other.evaluate(() => document.getElementById('open-settings').click()); await other.waitForTimeout(400);
+  await other.evaluate(() => document.getElementById('open-trash').click()); await other.waitForTimeout(500);
+  await other.evaluate(() => { document.getElementById('trash-empty').click(); document.getElementById('trash-confirm-yes').click(); }); await other.waitForTimeout(400);
+  const stored = await baStored(page);
+  await page.click('#toast-undo'); await page.waitForTimeout(400);
+  assert.equal(await page.textContent('#toast-text'), 'Not undone: the lists were changed in another tab.');
+  assert.equal(await baStored(page), stored, 'nothing is put back over the other tab');
+  await other.close();
+};
+// Signed in on a slow connection: Undo puts back everything it offered, and signing out waits for changes on their way.
+const baSlowConnection = async page => {
+  await page.evaluate(() => document.getElementById('open-settings').click());
+  await page.waitForSelector('#login-form:not([hidden])');
+  await page.click('#signup-toggle');
+  await page.fill('#login-name', 'ba-slow-sample'); await page.fill('#login-password', 'slow river lantern 27'); await page.fill('#login-setup', SETUP);
+  await page.click('#login-submit');
+  await page.waitForSelector('#account-in:not([hidden])');
+  await saveRecoveryCode(page);
+  if (await page.isVisible('#migrate-no')) await page.click('#migrate-no');
+  await closeSettings(page); await page.waitForTimeout(300);
+  await page.evaluate(() => { location.hash = 'list-' + JSON.parse(localStorage.getItem('quiet-list-account')).base.lists[0].id; }); await page.waitForTimeout(500);
+  const account = () => page.evaluate(() => JSON.parse(localStorage.getItem('quiet-list-account')));
+  const onServer = async text => (await e2e.db.get("SELECT d.json FROM docs d JOIN users u ON u.id = d.user_id WHERE u.username = 'ba-slow-sample'"))?.json.includes(text);
+  await addThought(page, 'Keep this one');                                    // (a new account's list starts empty)
+  await waitFor(async () => !(await account()).queue.length, '(sent)');
+  await page.context().route('**/api/ops', async route => { await new Promise(r => setTimeout(r, 1500)); await route.continue().catch(() => {}); });
+  // a first change is on its way when a task is deleted with Undo on offer; the first answer arrives meanwhile
+  await addThought(page, 'Sent on a slow line');
+  await page.waitForTimeout(200);
+  const gone = 'Keep this one';
+  await page.click('#open .row:last-child .text'); await page.waitForTimeout(350);
+  await page.click('#open .card.editing .tool-delete'); await page.waitForTimeout(300);
+  await waitFor(async () => (await account()).queue.length === 1, 'the first change is confirmed while Undo is on offer');
+  await page.click('#toast-undo'); await page.waitForTimeout(400);
+  assert.ok((await openTexts(page)).includes(gone), 'Undo brings the task back');
+  assert.equal((await account()).queue.length, 0, 'and nothing of the delete is left to send');
+  await page.waitForTimeout(8000);                                            // the time the offer would have lasted, and more
+  assert.ok(await onServer('Sent on a slow line'), '(the first change reached the account)');
+  const doc = JSON.parse((await e2e.db.get("SELECT d.json FROM docs d JOIN users u ON u.id = d.user_id WHERE u.username = 'ba-slow-sample'")).json);
+  assert.ok(doc.lists.some(l => l.tasks.some(t => t.text === gone)) && !(doc.trash ?? []).length, 'the account never deleted the task');
+  // signing out right after a change: it waits for that change to arrive, then signs out
+  await addThought(page, 'The last word before signing out');
+  await page.evaluate(() => document.getElementById('open-settings').click()); await page.waitForTimeout(300);
+  await page.click('#logout');
+  await waitFor(async () => /Signed out\./.test(await page.textContent('#settings-status')), 'signed out once the change has arrived');
+  assert.ok(await onServer('The last word before signing out'), 'the change is in the account, not lost with the device copy');
+  await page.context().unroute('**/api/ops');
+  // signed out from elsewhere: a screen reader is told, not only the line at the foot of the Lists screen
+  await page.fill('#login-name', 'ba-slow-sample'); await page.fill('#login-password', 'slow river lantern 27'); await page.click('#login-submit');
+  await page.waitForSelector('#account-in:not([hidden])');
+  if (await page.isVisible('#migrate-no')) await page.click('#migrate-no');
+  await closeSettings(page); await page.waitForTimeout(300);
+  await e2e.db.run("DELETE FROM sessions WHERE user_id = (SELECT id FROM users WHERE username = 'ba-slow-sample')");
+  await page.evaluate(() => window.dispatchEvent(new Event('focus')));
+  await waitFor(async () => /Signed out/.test(await page.textContent('#sync-line')), 'the device notices it is signed out');
+  await page.waitForTimeout(100);
+  assert.match(await page.textContent('#live'), /^Signed out of ba-slow-sample on this device\. Changes made here are kept on this device/, 'and says so to a screen reader');
+};
+
+// Two tabs signed in to one account, offline: a change made in one survives the other's save, and reaches the account.
+const baTwoTabsSignedIn = async page => {
+  await page.evaluate(() => document.getElementById('open-settings').click());
+  await page.waitForSelector('#login-form:not([hidden])');
+  await page.click('#signup-toggle');
+  await page.fill('#login-name', 'ba-tabs-sample'); await page.fill('#login-password', 'quiet maple harbour 41'); await page.fill('#login-setup', SETUP);
+  await page.click('#login-submit');
+  await page.waitForSelector('#account-in:not([hidden])');
+  await saveRecoveryCode(page);
+  if (await page.isVisible('#migrate-no')) await page.click('#migrate-no');
+  await closeSettings(page); await page.waitForTimeout(300);
+  const listId = await page.evaluate(() => JSON.parse(localStorage.getItem('quiet-list-account')).base.lists[0].id);
+  await page.evaluate(id => { location.hash = 'list-' + id; }, listId); await page.waitForTimeout(500);
+  const other = await page.context().newPage();
+  await other.goto(`${base}/#list-${listId}`); await other.waitForSelector('#thought'); await other.waitForTimeout(600);
+  await page.context().setOffline(true);
+  for (const tab of [page, other]) await tab.evaluate(() => window.dispatchEvent(new Event('offline')));
+  await addThought(page, 'Offline in this tab');
+  await addThought(other, 'Offline in the other tab');
+  await page.waitForTimeout(300);
+  const queued = (await page.evaluate(() => JSON.parse(localStorage.getItem('quiet-list-account')).queue.map(entry => entry.op.text))).sort();
+  assert.deepEqual(queued, ['Offline in the other tab', 'Offline in this tab'], 'the stored queue keeps both tabs\' changes');
+  assert.ok((await openTexts(page)).includes('Offline in the other tab'), 'and each tab shows the other\'s');
+  await other.close();                                                      // the tab that saved last is closed while offline
+  await page.context().setOffline(false);
+  await page.evaluate(() => window.dispatchEvent(new Event('online')));
+  const onServer = async () => (await e2e.db.get("SELECT d.json FROM docs d JOIN users u ON u.id = d.user_id WHERE u.username = 'ba-tabs-sample'"))?.json ?? '';
+  await waitFor(async () => (await onServer()).includes('Offline in this tab') && (await onServer()).includes('Offline in the other tab'), 'both changes reach the account');
+};
+
+// The help pages, opened offline on a phone that never opened them online, still show their logo; the manifest
+// offers Android a one-colour icon that is really there.
+const baPagesOffline = async page => {
+  const manifest = await page.evaluate(() => fetch('manifest.webmanifest').then(r => r.json()));
+  const mono = manifest.icons.find(icon => icon.purpose === 'monochrome');
+  assert.ok(mono, 'the manifest lists a monochrome icon');
+  assert.equal(await page.evaluate(src => fetch(src).then(r => r.ok && r.headers.get('content-type')), mono.src), 'image/png', 'and it is there');
+  // it is the same mark as the full-colour icons, in the same place: its shape covers the bright mark of the maskable icon
+  const maskable = manifest.icons.find(icon => icon.purpose === 'maskable');
+  const overlap = await page.evaluate(async ([one, colour]) => {
+    const pixels = async src => {
+      const image = new Image(); image.src = src; await image.decode();
+      const canvas = new OffscreenCanvas(256, 256), g = canvas.getContext('2d');
+      g.drawImage(image, 0, 0, 256, 256);
+      return g.getImageData(0, 0, 256, 256).data;
+    };
+    const [a, b] = await Promise.all([pixels(one), pixels(colour)]);
+    let both = 0, either = 0;
+    for (let i = 0; i < a.length; i += 4) {
+      const inOne = a[i + 3] > 128, inColour = b[i] > 200 && b[i + 1] > 140;
+      both += inOne && inColour; either += inOne || inColour;
+    }
+    return both / either;
+  }, [mono.src, maskable.src]);
+  assert.ok(overlap > 0.85, `the monochrome icon is the same mark as the others (overlap ${overlap.toFixed(2)})`);
+  await page.evaluate(() => navigator.serviceWorker.ready); await page.waitForTimeout(800);
+  await page.context().setOffline(true);
+  for (const file of ['privacy.html', 'support.html', 'delete-account.html']) {
+    await page.goto(`${base}/${file}`); await page.waitForSelector('h1'); await page.waitForTimeout(200);
+    assert.equal(await page.evaluate(() => { const img = document.querySelector('.back img'); return img.complete && img.naturalWidth > 0; }), true, `${file} shows its logo offline`);
+  }
+  await page.context().setOffline(false);
+};
+// Controls and counts say "task", in the right number.
+const baTaskWords = async page => {
+  assert.equal(await page.getAttribute('#fab', 'aria-label'), 'Add a task');
+  assert.equal(await page.getAttribute('#trash-list', 'aria-label'), 'Recently deleted tasks and lists');
+  assert.match(await page.getAttribute('[data-fk="k:ba-t1"]', 'aria-label'), /^0 of 1 step done, Post the parcel$/, 'one step is a step');
+  await page.click('#open .row:nth-child(2) .text'); await page.waitForTimeout(350);
+  assert.equal(await page.getAttribute('#open .card.editing .edit-text', 'aria-label'), 'Edit task');
+  await page.keyboard.press('Escape'); await page.waitForTimeout(300);
+  const words = await page.evaluate(() => document.getElementById('app').innerText + ' ' + [...document.querySelectorAll('[aria-label], [placeholder], [title]')]
+    .map(n => [n.getAttribute('aria-label'), n.getAttribute('title')].join(' ')).join(' '));
+  assert.ok(!/\b(items?|to-?dos?)\b/i.test(words), 'no control or count speaks of items or to-dos');
+  // the Focus stage counts a task's one step as a step, as its chip does
+  await page.click('#focus-open'); await page.waitForTimeout(500);
+  for (let n = 0; n < 2; n++) { await page.evaluate(() => document.querySelector('#focus-pick-list input[type=checkbox]:not(:checked)')?.click()); await page.waitForTimeout(120); }
+  await page.click('#focus-start'); await page.waitForTimeout(600);
+  assert.match(await page.textContent('#focus-cards'), /Errands · 0\/1 step(?!s)/, 'one step on the Focus stage');
+};
+const baWordsDoc = { version: 2, lists: [{ id: 'ba-l1', name: 'Errands', color: 'sage', rev: 1, tasks: [
+  { id: 'ba-t1', text: 'Post the parcel', done: false, rev: 1, steps: [{ id: 'ba-s1', text: 'Find the tape', done: false }] },
+  { id: 'ba-t2', text: 'Water the plants', done: false, rev: 1 }] }] };
+// In the iPhone shell the page lives at capacitor://localhost: an invitation link must name the real server.
+const baShellLinks = async page => {
+  await page.evaluate(() => { window.QuietNative = { platform: 'ios', server: 'https://lists.example.org' }; });     // (what the shell's bridge sets)
+  await page.evaluate(() => document.getElementById('open-settings').click());
+  await page.waitForSelector('#login-form:not([hidden])');
+  await page.click('#signup-toggle');
+  await page.fill('#login-name', 'ba-shell-sample'); await page.fill('#login-password', 'harbour kettle violet 58'); await page.fill('#login-setup', SETUP);
+  await page.click('#login-submit');
+  await page.waitForSelector('#account-in:not([hidden])');
+  await saveRecoveryCode(page);
+  if (await page.isVisible('#migrate-no')) await page.click('#migrate-no');
+  await closeSettings(page); await page.waitForTimeout(300);
+  await page.tap('#list-more'); await page.waitForTimeout(500);
+  await page.tap('#share-invite');
+  await page.waitForSelector('#share-link:not([hidden])');
+  assert.match(await page.textContent('#share-url'), /^https:\/\/lists\.example\.org\/#join-[A-Za-z0-9_-]{20,}$/, 'the link names the real server, not the page\'s own address');
+};
+// List options on a phone: the keyboard does not rise over the sheet, and the pin switch is offered only where a
+// home-screen shortcut can use it (not on iPhone).
+const baListOptions = async page => {
+  const iphone = await page.evaluate(() => /iPhone/.test(navigator.userAgent));
+  await page.tap('#list-more'); await page.waitForTimeout(600);
+  assert.notEqual(await page.evaluate(() => document.activeElement.id), 'list-name', 'no field is focused, so no keyboard opens over the options');
+  assert.equal(await page.isVisible('#pin-toggle'), !iphone, iphone ? 'iPhone has no home-screen shortcuts: no pin switch' : 'Android keeps the pin switch');
+  await page.tap('#list-name'); await page.waitForTimeout(200);
+  assert.equal(await page.evaluate(() => document.activeElement.id), 'list-name', 'the name is one tap away');
+  await page.tap('#list-cancel-x'); await page.waitForTimeout(500);
+  await page.tap('#back'); await page.waitForTimeout(500);
+  await page.tap('#new-list'); await page.waitForTimeout(600);
+  assert.equal(await page.evaluate(() => document.activeElement.id), 'list-name', 'a new list still starts with its name');
+};
 (async () => {
   const { startServer } = await import('../server/node.js');
   ({ sample } = await import('../dist/model.js'));
@@ -6588,6 +6832,15 @@ const bmPillFlow = watched(async page => {
   await run('[bm] The clean-sweep card lands on a dimmed room, its news turns as the count lands, and it crossfades into the unlock card', { ...devices['iPhone 13'], viewport: { width: 390, height: 844 }, fixture: rewardData({ open: 1, done: 5, stats: { swept: 226, sweeps: 3 } }) }, bmCardFlow);
   await run('[bm] Reduce Motion: the card comes with its news, hands over without travel, and a swept tile warms instead of a stripe', { ...devices['iPhone 13'], viewport: { width: 390, height: 844 }, reducedMotion: 'reduce', fixture: rewardData({ open: 1, done: 5, stats: { swept: 226, sweeps: 3 } }) }, bmCardCalm);
   await run('[bm] The reward pill keeps one width while its news turns over, and its count only climbs', { ...devices['iPhone 13'], viewport: { width: 390, height: 844 }, fixture: rewardData({ open: 3, done: 5, stats: { swept: 226, sweeps: 3 } }) }, bmPillFlow);
+  // [ba] data, sync, store, accessibility and copy
+  await run('[ba] Two signed-out tabs: an Undo, an edit, the pin switch or Focus in one never deletes what the other added or emptied', desktop, baTwoTabs);
+  await run('[ba] Slow connection: Undo puts back everything it offered; signing out waits for changes on their way', { ...desktop, expected: /Failed to load resource: the server responded with a status of 401/ }, baSlowConnection);
+  await run('[ba] Two tabs signed in and offline: a change made in one is never lost to the other\'s save', { ...desktop, expected: /ERR_INTERNET_DISCONNECTED|Failed to fetch/ }, baTwoTabsSignedIn);
+  await run('[ba] Controls and counts say task, in the right number', { ...devices['iPhone 13'], fixture: baWordsDoc }, baTaskWords);
+  await run('[ba] iPhone shell: invitation links are built on the real server\'s address', devices['iPhone 13'], baShellLinks);
+  await run('[ba] List options on iPhone: no keyboard over the sheet, no pin switch', devices['iPhone 13'], baListOptions);
+  await run('[ba] List options on Android: no keyboard over the sheet, the pin switch kept', devices['Pixel 7'], baListOptions);
+  await run('[ba] Help pages show their logo offline; a monochrome icon for Android, the same mark as the others', { ...devices['iPhone 13'], expected: /ERR_INTERNET_DISCONNECTED|ERR_FAILED/ }, baPagesOffline);
   if (!process.env.ONLY || /account|sync/i.test(process.env.ONLY)) await accountFlows();
   running.server.close(); previewServer.close();
   for (const r of results) console.log(r.join('  '));

@@ -415,6 +415,7 @@ kbd { font: 600 0.8em var(--font-body); padding: 1px 6px; border-radius: 6px; ba
 #app[data-view="list"] #home { transform: scale(1.06); opacity: 0; visibility: hidden; }
 #app[data-view="home"] #list { transform: scale(0.94); opacity: 0; visibility: hidden; }
 .pane { overflow: hidden; overflow: clip; }      /* clip: a pane must never become scrollable itself */
+.pane.asleep { content-visibility: hidden; }     /* a phone's screen out of view (script: sleepOffScreen): nothing in it is styled or laid out */
 .pane > * { position: relative; z-index: 1; }
 /* A travelling pane rounds its corners as it leaves the front and squares them as it arrives, so a pane at
    rest is exactly a pane: nothing is left to snap when the stand-in hands over to the real list. */
@@ -666,12 +667,16 @@ button.pulse-chip.streak:is(:active, [data-pressed]) { transform: scale(var(--pr
 /* ---------- rows: the words are the loudest thing on the screen ---------- */
 .rows { display: grid; gap: 8px; }
 .row { position: relative; border-radius: var(--r-row); }
+.row.far { content-visibility: auto; }       /* a screen or more out of view while its list leaves or wakes (script: passOverFar) */
 .row[data-swipe="complete"] { background: var(--accent); color: var(--on-accent); }
 .row[data-swipe="delete"] { background: var(--danger); color: var(--on-danger); }
 /* An open task has a first stop on the way left: let go there and its steps open. Further, it deletes. */
 .row[data-swipe="delete"][data-can-step]:not([data-armed]) { background: var(--sunk); color: var(--ink); }
 .row[data-swipe], .tile-row[data-swipe] { overflow: hidden; }
 .reveal { position: absolute; top: 0; bottom: 0; width: 76px; display: grid; place-items: center; opacity: 0; }
+/* A task's swipe icons are drawn only while it is being swiped (they are unseen, and hidden from screen readers,
+   otherwise): every restyle of the page passes over the three icons of every row. */
+.row:not([data-swipe]) > .reveal { content-visibility: hidden; }
 .reveal svg { grid-area: 1 / 1; transition: transform var(--t-quick) var(--ease-out), opacity var(--t-press); }
 .reveal.left { left: 0; } .reveal.right { right: 0; }
 [data-swipe="complete"] > .reveal.left, [data-swipe="delete"] > .reveal.right { opacity: 1; }
@@ -1517,7 +1522,8 @@ dialog.stage::backdrop { background: var(--bg); animation: scrim-in var(--t-quic
    and the room fades in or out behind it. Transform and opacity only, on two small layers. */
 .pane.morphing { transition: none !important; transform: none !important; opacity: 1 !important; visibility: visible !important; background: none; }
 .pane.morphing > .bar { background: none !important; box-shadow: none !important; }
-.pane.morphing.folding { pointer-events: none; }                      /* going back: the Lists screen underneath already takes every touch */
+.pane.morphing.folding.let-through { pointer-events: none; }          /* going back: the Lists screen underneath already takes every touch */
+/* (set a frame after Back is tapped, script: runMorph: inherited, it restyles every row, and no second touch comes that soon) */
 .pane.under { transition: none !important; transform: none !important; opacity: 1 !important; visibility: visible !important; }
 .pane.morphing, .pane.under { isolation: isolate; }                  /* each pane keeps its own layers: nothing of the screen underneath shows over the plate */
 .pane.gone { transition: none !important; }

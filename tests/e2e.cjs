@@ -5237,7 +5237,8 @@ const motionTurnRound = async page => {
     window.__fold = null;
     addEventListener('click', event => { if (event.target.closest('.tile-open')) window.__fold ??= document.getElementById('list').classList.contains('folding'); }, { capture: true });
   });
-  const folding = () => page.waitForFunction(() => document.getElementById('list').classList.contains('folding'), null, { polling: 'raf' });
+  // (the list lets touches through from the frame after Back: no finger comes back sooner)
+  const folding = () => page.waitForFunction(() => document.getElementById('list').classList.contains('let-through'), null, { polling: 'raf' });
   // the same tile, tapped while the header is still folding into it
   await duringFold();
   await tapNow(page, '#back'); await folding();
@@ -6355,6 +6356,110 @@ const baListOptions = async page => {
   await page.tap('#new-list'); await page.waitForTimeout(600);
   assert.equal(await page.evaluate(() => document.activeElement.id), 'list-name', 'a new list still starts with its name');
 };
+// ---- [bp] speed: long lists, sheets, Back ----
+// A long list (300 tasks: every few with steps, a due date or a star; the last 40 done) beside a few short ones.
+// Every word is invented.
+const LONG_LIST = 'b0000000-0000-4000-8000-000000000301';
+function longListData() {
+  const words = ['Sort', 'Call', 'Find', 'Fix', 'Plan', 'Buy', 'Read', 'Clean', 'Book', 'Check'];
+  const things = ['the shelf', 'the bike', 'a recipe long enough to wrap onto a second line on a phone', 'the lamp', 'old photos', 'the drawer'];
+  const uid = (kind, n) => `${kind}0000000-0000-4000-8000-${String(n).padStart(12, '0')}`;
+  const day = k => new Date(Date.now() + k * 86400000).toISOString().slice(0, 10);
+  let n = 0;
+  const task = (i, j) => {
+    const t = { id: uid('a', ++n), text: `${words[(i + j) % 10]} ${things[(i * 3 + j) % 6]} ${j + 1}`, done: false, rev: 1 };
+    if (j % 7 === 3) t.steps = [{ id: `s${n}a`, text: 'First step', done: true }, { id: `s${n}b`, text: 'Second step', done: false }];
+    if (j % 5 === 1) t.due = { date: day((j % 9) - 2) };
+    if (j % 11 === 0) t.star = true;
+    return t;
+  };
+  const long = Array.from({ length: 300 }, (_, j) => ({ ...task(0, j), done: j >= 260 }));
+  const lists = [{ id: LONG_LIST, name: 'Long list', color: 'sage', rev: 1, tasks: long }];
+  for (let i = 1; i < 4; i++) lists.push({ id: uid('b', 301 + i), name: `Short list ${i}`, color: ['peach', 'sky', 'rose'][i - 1], rev: 1, tasks: Array.from({ length: 8 }, (_, j) => task(i, j)) });
+  return { version: 2, lists, stats: { swept: 40, cleared: 40 }, trash: [] };
+}
+const bpLongList = async page => {
+  await page.tap('#done-toggle'); await page.waitForTimeout(300);
+  await page.evaluate(() => { document.getElementById('scroller').scrollTop = 0; }); await page.waitForTimeout(500);
+  // a task's swipe icons are drawn only while it is being swiped
+  const icons = () => page.evaluate(() => [...document.querySelectorAll('#open > .row')].map(row => getComputedStyle(row.querySelector('.reveal.left')).contentVisibility));
+  assert.deepEqual([...new Set(await icons())], ['hidden'], 'no row draws its swipe icons at rest');
+  const row = await center(page, '#open .row:nth-child(2) .text');
+  const cdp = await page.context().newCDPSession(page);
+  const touch = (type, x) => cdp.send('Input.dispatchTouchEvent', { type, touchPoints: type === 'touchEnd' ? [] : [{ x, y: row.y }] });
+  await touch('touchStart', row.x);
+  for (let dx = 6; dx <= 90; dx += 6) { await touch('touchMove', row.x + dx); await page.waitForTimeout(12); }
+  const swiping = await page.evaluate(() => { const reveal = document.querySelector('#open > .row:nth-child(2) > .reveal.left'), icon = reveal.querySelector('svg').getBoundingClientRect(); return [getComputedStyle(reveal).contentVisibility, getComputedStyle(reveal).opacity, Math.round(icon.width) > 10]; });
+  assert.deepEqual(swiping, ['visible', '1', true], 'mid-swipe, its icon is drawn and shown');
+  await touch('touchMove', row.x + 4); await page.waitForTimeout(40); await touch('touchEnd'); await page.waitForTimeout(700);
+  assert.deepEqual([...new Set(await icons())], ['hidden'], 'and put away again once it has sprung back');
+  // screen readers and the keyboard still reach every row of a long list
+  const { nodes } = await cdp.send('Accessibility.getFullAXTree');
+  const named = new Set(nodes.filter(node => node.role?.value === 'checkbox').map(node => node.name?.value));
+  const wanted = await page.$$eval('#open > .row:nth-child(1), #open > .row:nth-child(250), #done > .row:last-child', rows => rows.map(r => r.querySelector('.check input').getAttribute('aria-label')));
+  assert.deepEqual(wanted.filter(name => !named.has(name)), [], `rows far down are read out (${wanted})`);
+  assert.ok(named.size >= 300, `every row's box is there to be read (${named.size})`);
+  await cdp.detach();
+  // a tick: the rows on show close up, and only rows near the screen are given a glide
+  await page.evaluate(() => { window.__glides = 0; const animate = Element.prototype.animate; Element.prototype.animate = function (...args) { if (this.matches('#open > .row, #done > .row')) window.__glides++; return animate.apply(this, args); }; });
+  const second = await page.textContent('#open .row:nth-child(2) .t');
+  await page.tap('#open .row:nth-child(1) .check'); await page.waitForTimeout(900);
+  const glides = await page.evaluate(() => window.__glides);
+  assert.ok(glides > 3 && glides < 40, `the rows near the screen glide, not all 300 (${glides})`);
+  assert.equal(await page.textContent('#open .row:nth-child(1) .t'), second, 'and the next task is first');
+  // the screen out of view sleeps, both ways, and Back keeps the focus on the tile
+  const asleep = () => page.evaluate(() => ['home', 'list'].map(id => getComputedStyle(document.getElementById(id)).contentVisibility).join());
+  assert.equal(await asleep(), 'hidden,visible', 'on a list, the Lists screen sleeps');
+  // part-way down; leaving and waking, the rows far from there are passed over at their own height
+  await page.evaluate(() => { document.getElementById('scroller').scrollTop = 6000; }); await page.waitForTimeout(400);
+  const place = () => page.evaluate(() => { const row = [...document.querySelectorAll('#open > .row')].find(r => r.getBoundingClientRect().top > 150); return [document.getElementById('scroller').scrollTop, row.dataset.id, Math.round(row.getBoundingClientRect().top)]; });
+  const there = await place();
+  const far = () => page.evaluate(() => document.querySelectorAll('#list .row.far').length);
+  await page.tap('#back'); await page.waitForTimeout(1200);
+  assert.equal(await asleep(), 'visible,hidden', 'on the Lists screen, the list sleeps');
+  assert.equal(await page.evaluate(() => document.activeElement.closest('.tile-row')?.dataset.id), LONG_LIST, 'focus is on the tile');
+  assert.ok(await far() > 200, `while it is away, the rows far from where it was left are passed over (${await far()})`);
+  await page.tap(`#lists .tile-row[data-id="${LONG_LIST}"] .tile-open`); await page.waitForTimeout(1200);
+  assert.equal(await asleep(), 'hidden,visible');
+  assert.equal(await page.textContent('#title'), 'Long list');
+  assert.equal(await page.textContent('#open .row:nth-child(1) .t'), second, 'the list is as it was');
+  assert.deepEqual(await place(), there, 'at the same place, every row at the same height');
+  assert.equal(await far(), 0, 'once it has landed, every row is drawn again');
+  const again = await page.context().newCDPSession(page);
+  const read = (await again.send('Accessibility.getFullAXTree')).nodes.filter(node => !node.ignored && node.role?.value === 'checkbox').length;
+  assert.ok(read >= 299, `and read out (${read})`);
+  await again.detach();
+  await page.evaluate(() => { document.getElementById('scroller').scrollTop = 0; }); await page.waitForTimeout(300);
+  // a sheet over it, and back: the list on show throughout
+  await page.tap('#list-more'); await page.waitForTimeout(700);
+  assert.equal(await page.evaluate(() => document.getElementById('list-dialog').open), true);
+  assert.equal(await asleep(), 'hidden,visible');
+  await page.tap('#list-cancel-x'); await page.waitForTimeout(700);
+  assert.equal(await page.evaluate(() => !!document.querySelector('dialog[open]')), false);
+};
+// Rewards rising from the bottom edge: its path is filled once the sheet's first frame is on the screen, never seen
+// empty; faded in (Reduce Motion) it is all there at once.
+const bpRewardsPath = async page => {
+  await page.tap('#back'); await page.waitForTimeout(900);
+  for (const calm of [false, true]) {
+    await page.emulateMedia({ reducedMotion: calm ? 'reduce' : 'no-preference' });
+    await page.evaluate(() => {
+      window.__frames = []; const sheet = document.getElementById('rewards-dialog'), path = document.getElementById('rw-path'), t0 = performance.now();
+      const look = () => { if (sheet.open) window.__frames.push([sheet.getBoundingClientRect().top, path.getBoundingClientRect().top, path.children.length]); if (performance.now() - t0 < 900) requestAnimationFrame(look); };
+      requestAnimationFrame(look);
+    });
+    await tapNow(page, '#tally-chip');
+    const atOnce = await page.evaluate(() => document.getElementById('rw-path').children.length);
+    await page.waitForTimeout(1000);
+    const frames = await page.evaluate(() => window.__frames);
+    assert.ok(frames.length > 3);
+    assert.deepEqual(frames.filter(([, top, rungs]) => !rungs && top < page.viewportSize().height), [], 'the path is never seen empty');
+    assert.ok(frames.at(-1)[2] > 10, 'and it is all there once the sheet is up');
+    if (calm) assert.ok(atOnce > 10, 'faded in, it is there from the start');
+    await page.tap('#rewards-dialog [data-close]'); await page.waitForTimeout(700);
+  }
+};
+
 (async () => {
   const { startServer } = await import('../server/node.js');
   ({ sample } = await import('../dist/model.js'));
@@ -6841,6 +6946,9 @@ const baListOptions = async page => {
   await run('[ba] List options on iPhone: no keyboard over the sheet, no pin switch', devices['iPhone 13'], baListOptions);
   await run('[ba] List options on Android: no keyboard over the sheet, the pin switch kept', devices['Pixel 7'], baListOptions);
   await run('[ba] Help pages show their logo offline; a monochrome icon for Android, the same mark as the others', { ...devices['iPhone 13'], expected: /ERR_INTERNET_DISCONNECTED|ERR_FAILED/ }, baPagesOffline);
+  // [bp] speed
+  await run('[bp] A 300-task list: swipe icons drawn only mid-swipe, every row read out, near rows glide, the screen out of view sleeps', { ...devices['iPhone 13'], fixture: longListData() }, bpLongList, `/#list-${LONG_LIST}`);
+  await run('[bp] Rewards rising: its path is filled as the sheet comes up, never seen empty; Reduce Motion all at once', { ...devices['iPhone 13'], fixture: longListData() }, bpRewardsPath, `/#list-${LONG_LIST}`);
   if (!process.env.ONLY || /account|sync/i.test(process.env.ONLY)) await accountFlows();
   running.server.close(); previewServer.close();
   for (const r of results) console.log(r.join('  '));

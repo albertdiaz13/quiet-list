@@ -389,6 +389,8 @@ function measure() {
 //   quick: a move made from the keyboard, where keys repeat
 //   drop:  `lift` was carried and let go: it springs into its slot (the hand gave it momentum) and sets its lift down
 const gliding = new Map();       // node -> its glide, while one is running
+// Which side of the screen a position is a whole screen beyond, if any (-1 above, 1 below, 0 near enough to be seen).
+const offView = top => (top < -innerHeight ? -1 : top > 2 * innerHeight ? 1 : 0);
 function playFlip(before, { delay = 0, skip = null, lift = null, from = 0, quick = false, drop = false } = {}) {
   const nodes = gliders().filter(node => node.dataset.id !== skip || !node.classList.contains('row'));
   for (const glide of gliding.values()) glide.cancel();        // one still running starts again from where it is drawn (it was measured there)
@@ -415,7 +417,8 @@ function playFlip(before, { delay = 0, skip = null, lift = null, from = 0, quick
       return;
     }
     if (Math.abs(dy) <= 1) return;
-    const far = row && (was.zone !== node.parentElement || jumped.has(node) || node.dataset.id === lift);
+    if (offView(was.top) && offView(was.top) === offView(now[i].top)) return;         // never seen moving (on a long list, most rows)
+    const far = row &&(was.zone !== node.parentElement || jumped.has(node) || node.dataset.id === lift);
     if (far && Math.abs(dy) > innerHeight) { arriving.push(node); return; }          // too far to follow: it appears where it now belongs
     const glide = node.animate([{ transform: `translateY(${dy}px)` }, { transform: 'none' }],
       { duration: quick ? 120 : far ? MOTION.move + Math.min(120, Math.abs(dy) / 4) : MOTION.move, delay, easing: MOTION.ease, fill: 'backwards' });
@@ -967,6 +970,35 @@ function autosize(area) {
 function applyView({ later = false } = {}) {
   app.dataset.view = view;
   reach(later);
+  sleepOffScreen();
+}
+// On a phone the screen out of view sleeps (style.css: .pane.asleep): every restyle of the page (a sheet opening
+// above all, which restyles everything behind it) then passes it by. It sleeps once it has finished leaving and
+// is no part of a move, and wakes as it is put on show, before anything about it is read.
+const offScreen = pane => !wide.matches && pane !== (view === 'home' ? home : listPane) && !pane.matches('.under, .morphing');
+function sleepOffScreen() {
+  for (const pane of [home, listPane]) {
+    if (!offScreen(pane)) { pane.classList.remove('asleep'); continue; }
+    if (!pane.classList.contains('asleep')) Promise.allSettled(pane.getAnimations().map(move => move.finished)).then(() => pane.classList.toggle('asleep', offScreen(pane)));
+  }
+}
+// A long list's rows a screen or more out of view are passed over by styling and layout (style.css: .row.far), at
+// the height each was drawn at, from the moment the list starts folding away until it has opened again and the
+// page is still: leaving or waking, a long list then costs about as much as a short one. They are drawn again in
+// small steps once the list has landed (drawFar), so a screen reader finds every task as soon as nothing is moving.
+function passOverFar() {
+  const view = scroller.getBoundingClientRect(), far = [];
+  for (const row of scroller.querySelectorAll('#open > .row, #done > .row')) {      // (every row read before any is changed)
+    const box = row.getBoundingClientRect();
+    if (box.bottom < view.top - innerHeight || box.top > view.bottom + innerHeight) far.push([row, box.height]);
+  }
+  for (const [row, height] of far) { row.style.containIntrinsicBlockSize = `${height}px`; row.classList.add('far'); }
+}
+function drawFar() {
+  if (view !== 'list' && !wide.matches) return;
+  const rows = [...scroller.querySelectorAll('.row.far')].slice(0, 40);
+  for (const row of rows) { row.classList.remove('far'); row.style.containIntrinsicBlockSize = ''; }
+  if (rows.length === 40) (window.requestIdleCallback ?? setTimeout)(drawFar);
 }
 // Which screen can be reached. While a reward card is up, neither can (what is behind it is out of reach; the
 // toast's Undo is not behind it). `arrivingOnly`: mid-move, only the screen arriving is changed now.
@@ -979,9 +1011,12 @@ function reach(arrivingOnly = false) {
 // The Lists screen's address. It must not equal any element's id: browsers scroll to the element
 // whose id matches the address, which is what used to push the search field out of view.
 const HOME_HASH = 'overview';
+// Set through the history (the same entries, and Back still fires hashchange): set as a location, the browser looked
+// for an element to scroll to on the tap itself, a few milliseconds on a long list.
 function setHash(hash, replace) {
   try {
     if (location.hash === '#' + hash) return;
+    try { history[replace ? 'replaceState' : 'pushState'](null, '', '#' + hash); return; } catch { /* (a file opened from disk may refuse) */ }
     if (replace) location.replace('#' + hash); else location.hash = hash;
   } catch { /* sandboxed frames may refuse; the view has already changed */ }
 }
@@ -1064,6 +1099,8 @@ function settle() {
     home.classList.add('gone'); home.classList.remove('under');
     afterPaint(() => home.classList.remove('gone'));
   }
+  sleepOffScreen();
+  drawFar();
 }
 // Starts (or turns round) the move. `to`: 'list' (tile into header) or 'home' (header into tile).
 // `place`: a last change to the page (focus, scrolling the tile into view) made once both screens are held
@@ -1085,6 +1122,7 @@ function runMorph(to, tileRow, place = null) {
   was?.stop();
   listPane.classList.add('morphing');
   listPane.classList.toggle('folding', !opening);
+  if (!opening) afterPaint(() => { if (!listPane.classList.contains('folding')) return; passOverFar(); listPane.classList.add('let-through'); });
   home.classList.add('under');
   place?.();
   // Both screens are now held still where they rest (neither is part-way through its own entrance), so both
@@ -1135,7 +1173,8 @@ function runMorph(to, tileRow, place = null) {
     if (!opening) home.classList.remove('under');     // (opening, the Lists screen stays as it is, covered, until the move settles)
     for (const node of listsEl.querySelectorAll('.is-source')) node.classList.remove('is-source');
     listPane.classList.add('gone');                   // (so the pane does not play its own exit now that the move has made it)
-    listPane.classList.remove('morphing', 'folding');
+    listPane.classList.remove('morphing', 'folding', 'let-through');
+    if (!opening) listPane.classList.toggle('asleep', offScreen(listPane));     // (in the same restyle: its rows are not restyled on the way)
     afterPaint(() => listPane.classList.remove('gone'));
     settleSoon(arriving);
     if (!opening) glint();
@@ -4684,8 +4723,14 @@ function openRewards() {
   clearTimeout(note.leaving); note.hidden = true; note.removeAttribute('data-off');
   $('rewards-body').style.removeProperty('--note-room');
   renderRewards();
+  // The path is below the fold while the sheet rises from the bottom edge: it is filled in once the sheet's first
+  // frame is on the screen, so the frame that answers the tap lays out only the part that comes into view first.
+  // (Faded in, on a wide screen, or turned round on its way out, the whole sheet is in view: all there at once.)
+  const later = !wide.matches && !calm.matches && !rewardsDialog.classList.contains('leaving');
+  if (later) $('rw-path').replaceChildren(); else fillPath();
   openSheet(rewardsDialog);
   $('rewards-body').scrollTop = 0;
+  if (later) afterPaint(fillPath);
 }
 function renderRewards() {
   const total = sweptOf(state), to = progressTo(total), stars = starsAt(total), sweeps = cleanSweepsOf(state);
@@ -4697,6 +4742,8 @@ function renderRewards() {
   $('rw-stars').replaceChildren(icon('i-star'), el('span', '', plural(stars, 'gold star')));
   $('rw-sweeps').textContent = `${fmt(sweeps)} clean ${sweeps === 1 ? 'sweep' : 'sweeps'}`;
   renderWeek();
+}
+function fillPath() {
   $('rw-path').replaceChildren(...PATH.map(rung => {
     const li = el('li', 'rung'); li.dataset.kind = rung.kind; li.dataset.id = rung.id;
     const main = el('button', 'rung-main'); main.type = 'button';

@@ -5642,6 +5642,24 @@ const baPagesOffline = async page => {
   const mono = manifest.icons.find(icon => icon.purpose === 'monochrome');
   assert.ok(mono, 'the manifest lists a monochrome icon');
   assert.equal(await page.evaluate(src => fetch(src).then(r => r.ok && r.headers.get('content-type')), mono.src), 'image/png', 'and it is there');
+  // it is the same mark as the full-colour icons, in the same place: its shape covers the bright mark of the maskable icon
+  const maskable = manifest.icons.find(icon => icon.purpose === 'maskable');
+  const overlap = await page.evaluate(async ([one, colour]) => {
+    const pixels = async src => {
+      const image = new Image(); image.src = src; await image.decode();
+      const canvas = new OffscreenCanvas(256, 256), g = canvas.getContext('2d');
+      g.drawImage(image, 0, 0, 256, 256);
+      return g.getImageData(0, 0, 256, 256).data;
+    };
+    const [a, b] = await Promise.all([pixels(one), pixels(colour)]);
+    let both = 0, either = 0;
+    for (let i = 0; i < a.length; i += 4) {
+      const inOne = a[i + 3] > 128, inColour = b[i] > 200 && b[i + 1] > 140;
+      both += inOne && inColour; either += inOne || inColour;
+    }
+    return both / either;
+  }, [mono.src, maskable.src]);
+  assert.ok(overlap > 0.85, `the monochrome icon is the same mark as the others (overlap ${overlap.toFixed(2)})`);
   await page.evaluate(() => navigator.serviceWorker.ready); await page.waitForTimeout(800);
   await page.context().setOffline(true);
   for (const file of ['privacy.html', 'support.html', 'delete-account.html']) {
@@ -5828,7 +5846,7 @@ const baListOptions = async page => {
   await run('[ba] iPhone shell: invitation links are built on the real server\'s address', devices['iPhone 13'], baShellLinks);
   await run('[ba] List options on iPhone: no keyboard over the sheet, no pin switch', devices['iPhone 13'], baListOptions);
   await run('[ba] List options on Android: no keyboard over the sheet, the pin switch kept', devices['Pixel 7'], baListOptions);
-  await run('[ba] Help pages show their logo offline; a monochrome icon for Android', { ...devices['iPhone 13'], expected: /ERR_INTERNET_DISCONNECTED|ERR_FAILED/ }, baPagesOffline);
+  await run('[ba] Help pages show their logo offline; a monochrome icon for Android, the same mark as the others', { ...devices['iPhone 13'], expected: /ERR_INTERNET_DISCONNECTED|ERR_FAILED/ }, baPagesOffline);
   if (!process.env.ONLY || /account|sync/i.test(process.env.ONLY)) await accountFlows();
   running.server.close(); previewServer.close();
   for (const r of results) console.log(r.join('  '));

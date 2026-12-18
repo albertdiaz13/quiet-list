@@ -5527,11 +5527,8 @@ const bvPixel = async (page, x, y) => {
   return '#' + [...require('node:zlib').inflateSync(Buffer.concat(parts)).subarray(1, 4)].map(v => v.toString(16).padStart(2, '0')).join('');
 };
 // Light or dark status-bar words, the way the App Store app's bridge picks them: whichever reads better on the colour.
-const bvWords = hex => {
-  const l = [1, 3, 5].map(i => parseInt(hex.slice(i, i + 2), 16) / 255).map(v => v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4);
-  const lum = 0.2126 * l[0] + 0.7152 * l[1] + 0.0722 * l[2];
-  return 1.05 / (lum + 0.05) >= (lum + 0.05) / 0.05 ? 'light' : 'dark';
-};
+const bvLum = hex => { const l = [1, 3, 5].map(i => parseInt(hex.slice(i, i + 2), 16) / 255).map(v => v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4); return 0.2126 * l[0] + 0.7152 * l[1] + 0.0722 * l[2]; };
+const bvWords = hex => 1.05 / (bvLum(hex) + 0.05) >= (bvLum(hex) + 0.05) / 0.05 ? 'light' : 'dark';
 const bvOklch = text => { const m = /oklch\(([\d.]+)%? ([\d.]+) ([\d.]+)/.exec(text); return m ? { l: +m[1], c: +m[2], h: +m[3] } : null; };
 
 // The status bar / toolbar colour is what is right under it: the room on the Lists screen, the header in a list.
@@ -5577,6 +5574,18 @@ const bvStatusBar = async page => {
     await under('the Focus stage up');
     await page.click('#focus-end'); await page.waitForTimeout(1000);
     assert.equal(await under('back from Focus'), bare);
+  }
+  // The iPhone home-screen app's words are always white: under a pale top they get a band of that hue, deep and clear.
+  assert.ok(await page.evaluate(() => [...document.styleSheets].some(sheet => [...sheet.cssRules].some(rule => /data-pale-top/.test(rule.cssText) && /display-mode: standalone/.test(rule.cssText)))), 'the band is drawn in the home-screen app only');
+  for (const [theme, hash, pale] of [['blossom', '#overview', true], ['light', '#overview', true], ['jewel', '#overview', false], ['jewel', '#list-bv-warm', true], ['blossom', '#list-bv-cool', false]]) {
+    await bvTheme(page, theme);
+    await bvGo(page, hash); await page.waitForSelector('#app[data-view]'); await page.waitForTimeout(700);
+    const [marked, band] = await page.evaluate(() => [document.documentElement.hasAttribute('data-pale-top'), getComputedStyle(document.documentElement).getPropertyValue('--bar-band').trim()]);
+    assert.equal(marked, pale, `${theme} ${hash}: a band only where white words would not read (${await bvMeta(page)})`);
+    if (!pale) continue;
+    const hex = await bvHex(page, band), white = 1.05 / (bvLum(hex) + 0.05), tone = bvOklch(band);
+    assert.ok(white >= 4.5, `${theme} ${hash}: white words on the band read at ${white.toFixed(2)}:1 (${band})`);
+    assert.ok(tone.c >= 0.07 && !(tone.h > 80 && tone.h < 130), `${theme} ${hash}: the band is a clear colour, not grey or olive (${band})`);
   }
 };
 

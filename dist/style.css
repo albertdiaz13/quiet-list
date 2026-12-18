@@ -407,6 +407,18 @@ body::after {
   content: ""; position: fixed; inset: 0; z-index: 50; pointer-events: none; opacity: calc(var(--grain) * 0.6);
   background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='160' height='160'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.9' numOctaves='2' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='160' height='160' filter='url(%23n)'/%3E%3C/svg%3E");
 }
+/* The iPhone home-screen app keeps white status-bar words whatever is under them (the style it was added with stays).
+   Under a pale top (script: paleTop) a band of that colour turned down lies behind them, as a darker shade of a
+   toolbar does, so they read. Only there: an Android installed app and the App Store app pick dark words themselves,
+   and where the top inset is 0 the band is not there at all. */
+@supports (-webkit-touch-callout: none) {
+  @media (display-mode: standalone) {
+    :root[data-pale-top]:not([data-native]) :is(body, dialog.stage)::before {
+      content: ""; position: fixed; top: 0; left: 0; right: 0; height: var(--sat); z-index: 49; pointer-events: none;
+      background: linear-gradient(var(--bar-band) 70%, transparent);
+    }
+  }
+}
 ::selection { background: oklch(var(--fill-lc, var(--accent-lc)) var(--accent-h, var(--h)) / 0.35); color: var(--ink); }
 input, textarea { caret-color: var(--accent); }
 button, input, textarea { font: inherit; color: inherit; }

@@ -937,8 +937,23 @@ function paintBrowserChrome() {
     }
     const under = hexOf(...layers);
     if (themeMeta.content !== under) themeMeta.content = under;
+    paleTop(under);
     rememberLook(room, top);                      // (what the next launch opens on: the screen itself, nothing over it)
   } catch { /* cosmetic only */ }
+}
+// The iPhone home-screen app draws its status-bar words white whatever is under them (the style it was added with
+// is kept by the phone). Where that is pale, white words fall under 3:1, so style.css lays a band behind them
+// (data-pale-top, --bar-band): the same hue, deep and clear (Blossom's plum, Light's violet, Sunset's lacquer), never
+// grey, and a yellow turned toward honey rather than olive. White words on it read at about 5:1.
+function paleTop(under) {
+  const [r, g, b] = [1, 3, 5].map(i => parseInt(under.slice(i, i + 2), 16) / 255).map(v => v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4);
+  const pale = 1.05 / (0.2126 * r + 0.7152 * g + 0.0722 * b + 0.05) < 3, root = document.documentElement;
+  root.toggleAttribute('data-pale-top', pale);
+  if (!pale) return;
+  const [l, m, s] = [[0.4122214708, 0.5363325363, 0.0514459929], [0.2119034982, 0.6806995451, 0.1073969566], [0.0883024619, 0.2817188376, 0.6299787005]].map(([x, y, z]) => Math.cbrt(x * r + y * g + z * b));
+  const a = 1.9779984951 * l - 2.428592205 * m + 0.4505937099 * s, bb = 0.0259040371 * l + 0.7827717662 * m - 0.808675766 * s;
+  const hue = (Math.atan2(bb, a) * 180 / Math.PI + 360) % 360;
+  root.style.setProperty('--bar-band', `oklch(0.5 ${Math.min(0.12, Math.max(0.07, Math.hypot(a, bb))).toFixed(3)} ${(hue > 80 && hue < 130 ? 70 : hue).toFixed(1)})`);
 }
 phoneIsLight.addEventListener('change', () => { applyTheme(); paintChrome(); });
 

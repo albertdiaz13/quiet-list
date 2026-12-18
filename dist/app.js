@@ -5083,6 +5083,8 @@ function paintLocks() {
     const label = radio.closest('label'), rung = rungOf(kind, radio.value), locked = !canUse(kind, radio.value);
     label.toggleAttribute('data-locked', locked);
     label.querySelector('.lock-at')?.remove();
+    // named as a locked ready-made look is: "Arcade, locked. 300 tasks cleared unlocks it"
+    if (locked) radio.setAttribute('aria-label', `${rung.name}, locked. ${fmt(rung.at)} tasks cleared unlocks it`); else radio.removeAttribute('aria-label');
     if (!locked) continue;
     const tag = el('span', 'lock-at'); tag.append(icon('i-lock'), el('span', '', fmt(rung.at)), el('span', 'sr', ' tasks cleared unlocks it'));
     label.querySelector('.theme-card, .pack-card').append(tag);

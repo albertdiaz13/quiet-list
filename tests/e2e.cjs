@@ -4684,6 +4684,9 @@ const lockedPickers = watched(async page => {
   assert.deepEqual(await page.$$eval('#sounds-choice label[data-locked]', list => list.map(l => `${l.querySelector('input').value} ${l.querySelector('.lock-at').textContent}`)),
     ['arcade 300 tasks cleared unlocks it', 'hush 650 tasks cleared unlocks it']);
   assert.equal(await page.locator('#theme-choice label[data-locked] .lock-at svg, #sounds-choice label[data-locked] .lock-at svg').count(), 6, 'a padlock on each');
+  const packs = await page.locator('#sounds-choice').ariaSnapshot();
+  for (const name of ['Arcade, locked. 300 tasks cleared unlocks it', 'Glass']) assert.ok(packs.includes(`radio "${name}"`), `named as a locked look is (or plainly, once earned): ${name} in ${packs}`);
+  assert.deepEqual([await page.getAttribute('#theme-deepsea', 'aria-label'), await page.getAttribute('#theme-jewel', 'aria-label')], ['Deep Sea, locked. 230 tasks cleared unlocks it', null]);
   assert.equal(await page.locator('#theme-choice input:disabled, #sounds-choice input:disabled').count(), 0, 'none is dead: each can be asked about');
   await heard(page);
   // a locked theme
@@ -6871,6 +6874,11 @@ const bvMarks = async page => {
     const rows = await page.$$eval('#settings-body .setting', nodes => nodes.map(n => n.id || n.querySelector('[role="switch"]')?.id || ''));
     assert.equal(rows.indexOf('haptics-row'), rows.indexOf('sound-toggle') + 1, 'right after Quiet mode');
     assert.equal(await page.getAttribute('#haptics-toggle', 'aria-checked'), 'true', 'on to begin with');
+    // each switch is named by its name alone, and its line underneath is its description
+    const said = await page.locator('#settings-body').ariaSnapshot();
+    assert.ok(said.includes('switch "Quiet mode"') && said.includes('switch "Haptics" [checked]'), said);
+    assert.deepEqual(await page.$$eval('#sound-toggle, #haptics-toggle', nodes => nodes.map(n => document.getElementById(n.getAttribute('aria-describedby')).textContent)),
+      ['Turns off sound effects.', 'A light tap of the phone as a swipe, a sweep or a task lands. Quiet mode leaves it on.']);
     await page.tap('#haptics-toggle'); await page.waitForTimeout(300);
     assert.deepEqual([await page.getAttribute('#haptics-toggle', 'aria-checked'), await f34Buzz(page)], ['false', []]);
     assert.equal(await page.evaluate(() => JSON.parse(localStorage.getItem('quiet-list-ui')).haptics), false, 'kept on this device');

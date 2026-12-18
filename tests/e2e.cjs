@@ -5624,6 +5624,150 @@ const motionAutoBoot = async page => {
   await run('Motion: a sheet that changes height moves by transform and clip, its buttons held still (phone)', devices['Pixel 7'], motionSheetGrows);
   await run('Motion: a card opening for editing has a whole lower edge on every frame', devices['iPhone 13'], motionEditEdge);
   await run('Motion: Match phone opens in the phone\'s look before the stylesheet arrives', { ...devices['iPhone 13'], colorScheme: 'dark', theme: 'auto' }, motionAutoBoot);
+  // [f34] haptics (one module, named knocks, a switch of their own) and the clean-sweep share card
+  const f34Felt = () => { window.__buzz = []; navigator.vibrate = pattern => { window.__buzz.push(pattern); return true; }; };
+  const f34Buzz = page => page.evaluate(() => window.__buzz.splice(0));
+  const f34Drawn = () => { window.__drawn = []; const fill = CanvasRenderingContext2D.prototype.fillText; CanvasRenderingContext2D.prototype.fillText = function (text, ...rest) { window.__drawn.push(String(text)); return fill.call(this, text, ...rest); }; };
+  const f34Sweep = async page => {      // the open list's last task done, then a clean sweep, up to its card having landed
+    await page.tap('#open .row:not(.done) .check'); await page.waitForTimeout(900);
+    await page.tap('#clear-done');
+    await page.waitForSelector('#sweep-card.landed', { timeout: 4000 });
+  };
+  const f34Words = page => page.evaluate(() => ['All quiet.', '5', 'tasks cleared', new Date().toLocaleDateString(undefined, { weekday: 'long' }), 'Quiet List']);
+  await run('[f34] Haptics: a knock for each gesture, none for taps; the switch beside Quiet mode, kept, and not Quiet mode', devices['Pixel 7'], async page => {
+    await page.addInitScript(f34Felt); await page.reload(); await page.waitForSelector('#open .row'); await page.waitForTimeout(450);
+    await page.tap('#open .row:nth-child(1) .check'); await page.waitForTimeout(500);
+    assert.deepEqual(await f34Buzz(page), [12], 'a task done: success');
+    // a swipe to the left: the delete arms with the firmer knock, and letting go deletes without another
+    const t = await center(page, '#open .row:nth-child(2) .text');
+    const f = await hand(page);
+    await f.down(t); await f.to({ x: t.x - 260, y: t.y }, 14); await page.waitForTimeout(200);
+    const armed = await f34Buzz(page);
+    assert.equal(armed.at(-1), 10, `the delete tier arms: ${JSON.stringify(armed)}`);
+    assert.ok(armed.every(p => p === 6 || p === 10), 'only stops on the way');
+    await f.up();
+    assert.deepEqual(await f34Buzz(page), [], 'the deletion was felt as it armed');
+    // a tap on a button is answered by the screen, not the phone
+    await page.tap('#toast-undo'); await page.waitForTimeout(400);
+    assert.deepEqual(await f34Buzz(page), [], 'Undo: no knock');
+    await page.tap('#back'); await page.waitForTimeout(600);
+    await page.tap('#open-settings'); await page.waitForTimeout(600);
+    assert.equal(await page.isVisible('#haptics-row'), true, 'a phone that can vibrate is offered the switch');
+    const rows = await page.$$eval('#settings-body .setting', nodes => nodes.map(n => n.id || n.querySelector('[role="switch"]')?.id || ''));
+    assert.equal(rows.indexOf('haptics-row'), rows.indexOf('sound-toggle') + 1, 'right after Quiet mode');
+    assert.equal(await page.getAttribute('#haptics-toggle', 'aria-checked'), 'true', 'on to begin with');
+    await page.tap('#haptics-toggle'); await page.waitForTimeout(300);
+    assert.deepEqual([await page.getAttribute('#haptics-toggle', 'aria-checked'), await f34Buzz(page)], ['false', []]);
+    assert.equal(await page.evaluate(() => JSON.parse(localStorage.getItem('quiet-list-ui')).haptics), false, 'kept on this device');
+    await page.tap('#sound-toggle'); await page.waitForTimeout(300);
+    assert.deepEqual(await f34Buzz(page), [], 'Quiet mode is a plain switch: no knock');
+    await page.tap('#settings-close-x'); await page.waitForTimeout(500);
+    await page.tap('#lists .tile-row:nth-child(1) .tile-open'); await page.waitForTimeout(700);
+    await page.tap('#open .row:nth-child(1) .check'); await page.waitForTimeout(500);
+    assert.deepEqual(await f34Buzz(page), [], 'switched off: nothing');
+    await page.reload(); await page.waitForSelector('#app[data-view]'); await page.waitForTimeout(450);
+    if (await page.isVisible('#back')) { await page.tap('#back'); await page.waitForTimeout(600); }
+    await page.tap('#open-settings'); await page.waitForTimeout(600);
+    assert.deepEqual([await page.getAttribute('#haptics-toggle', 'aria-checked'), await page.getAttribute('#sound-toggle', 'aria-checked')], ['false', 'true'], 'both kept across a reload');
+    await page.tap('#haptics-toggle'); await page.waitForTimeout(300);
+    assert.deepEqual(await f34Buzz(page), [12], 'switched on: a taste of it, in Quiet mode too');
+    await page.tap('#settings-close-x'); await page.waitForTimeout(500);
+    await page.tap('#lists .tile-row:nth-child(1) .tile-open'); await page.waitForTimeout(700);
+    await page.tap('#open .row:nth-child(1) .check'); await page.waitForTimeout(500);
+    assert.deepEqual(await f34Buzz(page), [12], 'Quiet mode silences sound, not touch');
+  });
+  await run('[f34] Haptics: no switch on a desktop; inside the iPhone shell it is offered, and the shell is asked by name', desktop, async page => {
+    await page.click('#open-settings'); await page.waitForTimeout(500);
+    assert.equal(await page.isVisible('#haptics-row'), false, 'nothing to shake: no switch');
+    await page.addInitScript(() => { window.__native = []; window.QuietNative = { platform: 'ios', haptic: name => window.__native.push(name) }; });
+    await page.addInitScript(f34Felt); await page.reload(); await page.waitForSelector('#open .row'); await page.waitForTimeout(450);
+    await page.click('#open-settings'); await page.waitForTimeout(500);
+    assert.equal(await page.isVisible('#haptics-row'), true, 'the shell can give them');
+    await page.click('#settings-close-x'); await page.waitForTimeout(400);
+    await page.click('#open .row:nth-child(1) .check'); await page.waitForTimeout(500);
+    assert.deepEqual([await page.evaluate(() => window.__native), await f34Buzz(page)], [['success'], []], 'by name, and the browser is not asked as well');
+  });
+  await run('[f34] Share card: a corner button on the clean-sweep card saves a 1080 x 1350 picture with no task or list words', { ...devices['iPhone 13'], fixture: rewardData({ open: 1, done: 4 }) }, async page => {
+    await page.addInitScript(f34Drawn); await page.reload(); await page.waitForSelector('#app[data-view]'); await page.waitForTimeout(450);
+    await f34Sweep(page);
+    await page.waitForTimeout(500);
+    const button = await boxOf(page, '#sweep-share'), card = await boxOf(page, '#sweep-card');
+    assert.ok(button.width >= 44 && button.height >= 44, 'a full-size target');
+    assert.ok(button.top >= card.top && button.right <= card.right && button.top < card.top + 70 && card.right - button.right < 30, 'in the card\'s top corner');
+    assert.equal(await page.getAttribute('#sweep-share', 'aria-label'), 'Save a picture of this clean sweep', 'where files cannot be shared, it saves');
+    assert.deepEqual(await page.evaluate(() => window.__drawn), [], 'nothing is drawn until it is asked for');
+    const download = page.waitForEvent('download');
+    await page.tap('#sweep-share');
+    const file = await download;
+    assert.equal(file.suggestedFilename(), 'all-quiet.png');
+    const png = fs.readFileSync(await file.path());
+    assert.deepEqual([png.readUInt32BE(16), png.readUInt32BE(20)], [1080, 1350], '1080 x 1350');
+    const drawn = await page.evaluate(() => window.__drawn);
+    assert.deepEqual(drawn, await f34Words(page), 'only these words: the count, the day and the name');
+    assert.ok(!drawn.some(text => /Sample/.test(text)), 'no task text and no list name');
+    await page.waitForTimeout(600);
+    assert.deepEqual([await page.isVisible('#sweep-card'), await page.isVisible('#unlock-card')], [false, true], 'saved: the card moves on, here to the reward these first five reached');
+  });
+  await run('[f34] Share card: where files can be shared, the sheet gets the picture and the card waits for it (Reduce Motion)', { ...devices['iPhone 13'], reducedMotion: 'reduce', fixture: rewardData({ open: 1, done: 4, stats: { swept: 131, sweeps: 11 } }) }, async page => {
+    await page.addInitScript(() => {
+      window.__shared = [];
+      navigator.canShare = data => !!data?.files?.length;
+      navigator.share = data => new Promise(resolve => { window.__shared.push(data.files.map(f => [f.name, f.type, f.size > 20000])); window.__done = resolve; });
+    });
+    await page.reload(); await page.waitForSelector('#app[data-view]'); await page.waitForTimeout(450);
+    await f34Sweep(page);
+    assert.equal(await page.getAttribute('#sweep-share', 'aria-label'), 'Share a picture of this clean sweep');
+    assert.equal(await page.getAttribute('#sweep-share use', 'href'), '#i-share');
+    await page.waitForTimeout(500);
+    await page.tap('#sweep-share');
+    await page.waitForFunction(() => window.__shared.length === 1);
+    assert.deepEqual(await page.evaluate(() => window.__shared), [[['all-quiet.png', 'image/png', true]]]);
+    await page.waitForTimeout(5600);
+    assert.equal(await page.isVisible('#sweep-card'), true, 'while the share sheet is open the card stays, past its usual time');
+    await page.evaluate(() => window.__done());
+    await page.waitForTimeout(600);
+    assert.equal(await page.evaluate(() => document.getElementById('moment').hidden), true, 'shared: the card goes');
+    // the next clean sweep offers it again, once, on its own card
+    await page.tap('#fab'); await page.keyboard.type('Sample again'); await page.keyboard.press('Enter'); await page.waitForTimeout(400);
+    await page.locator('#title').tap(); await page.waitForTimeout(300);
+    await f34Sweep(page);
+    assert.equal(await page.isVisible('#sweep-share'), true);
+    await page.waitForTimeout(500);
+    await page.tap('#sweep-card .moment-title'); await page.waitForTimeout(500);
+    assert.equal(await page.evaluate(() => window.__shared.length), 1, 'a touch elsewhere on the card only sends it away');
+  });
+  await run('[f34] Share card in all ten themes, with the palest and deepest colours: words readable, the drawing drawn', devices['iPhone 13'], async page => {
+    const report = await page.evaluate(async () => {
+      const card = await import('./share-card.js');
+      const pixel = document.createElement('canvas').getContext('2d', { willReadFrequently: true });
+      const rgb = colour => { pixel.fillStyle = '#000'; pixel.fillRect(0, 0, 1, 1); pixel.fillStyle = colour; pixel.fillRect(0, 0, 1, 1); return [...pixel.getImageData(0, 0, 1, 1).data].slice(0, 3); };
+      const lum = c => c.map(v => { v /= 255; return v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4; }).reduce((sum, v, i) => sum + v * [0.2126, 0.7152, 0.0722][i], 0);
+      const ratio = (a, b) => { const [x, y] = [lum(rgb(a)), lum(rgb(b))].sort((p, q) => q - p); return (x + 0.05) / (y + 0.05); };
+      const low = { ink: 99, muted: 99, pill: 99 }, blank = [];
+      const probe = document.createElement('i'); probe.className = 'hue'; probe.hidden = true; document.body.append(probe);
+      for (const theme of ['jewel', 'noir', 'neon', 'aurora', 'deepsea', 'blossom', 'moonstone', 'gilt', 'sunset', 'light']) {
+        document.documentElement.dataset.theme = theme;
+        for (const [l, c, h, h2] of [[0.42, 0.15, 15, 29], [0.95, 0.08, 100, 86], [0.9, 0.18, 102, 88], [0.52, 0.218, 350, 364], [0.84, 0.01, 265, 265], [0.38, 0.012, 265, 265], [0.9, 0.09, 170, 184], [0.5, 0.19, 262, 276]]) {
+          Object.entries({ '--cl': l, '--cc': c, '--h': h, '--h2': h2 }).forEach(([k, v]) => probe.style.setProperty(k, v));
+          const k = card.cardColours(probe, theme);
+          low.ink = Math.min(low.ink, ratio(k.ink, k.bg)); low.muted = Math.min(low.muted, ratio(k.muted, k.bg));
+          low.pill = Math.min(low.pill, ratio(k.onTile, k.tile), ratio(k.onTile, k.tile2));
+        }
+        const k = card.cardColours(probe, theme), canvas = document.createElement('canvas');
+        canvas.width = card.CARD_SIZE.width; canvas.height = card.CARD_SIZE.height;
+        const ctx = canvas.getContext('2d', { willReadFrequently: true });
+        card.drawCard(ctx, card.cardWords(12, new Date(2026, 0, 5)), k);
+        const at = (x, y) => [...ctx.getImageData(x, y, 1, 1).data].slice(0, 3).join();
+        if (at(540, 588) === at(540, 660) || at(5, 5) === '0,0,0' && theme !== 'gilt') blank.push(theme);         // the still line, against the room under it
+      }
+      probe.remove();
+      return { low: Object.fromEntries(Object.entries(low).map(([k, v]) => [k, Math.round(v * 100) / 100])), blank };
+    });
+    assert.deepEqual(report.blank, [], 'every theme draws its room and its still line');
+    assert.ok(report.low.ink >= 7, `the title (${report.low.ink}:1)`);
+    assert.ok(report.low.muted >= 4.5, `the day and the name (${report.low.muted}:1)`);
+    assert.ok(report.low.pill >= 4.5, `the number on its pill (${report.low.pill}:1)`);
+  });
   if (!process.env.ONLY || /account|sync/i.test(process.env.ONLY)) await accountFlows();
   running.server.close(); previewServer.close();
   for (const r of results) console.log(r.join('  '));

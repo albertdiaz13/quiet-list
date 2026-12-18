@@ -71,15 +71,17 @@ export function drawCard(ctx, words, colours) {
 
   // the noise turned down: a wave, a ripple, a still line
   const left = mid - 312;
-  ctx.lineCap = 'round'; ctx.lineJoin = 'round'; ctx.lineWidth = 20;
-  ctx.strokeStyle = colours.line;
-  if (colours.pale) { ctx.shadowColor = seeThrough(colours.ink, 0.28); ctx.shadowBlur = 6; ctx.shadowOffsetY = 4; }
+  ctx.lineCap = 'round'; ctx.lineJoin = 'round';
   for (const [y, height, alpha] of [[372, 66, 0.3], [480, 26, 0.6], [588, 0, 1]]) {
     ctx.globalAlpha = alpha;
+    if (colours.pale) {             // a pale room: a fine edge in ink under the colour, so a pale list's line still shows (as in the app)
+      ctx.strokeStyle = seeThrough(colours.ink, 0.2); ctx.lineWidth = 26;
+      waveRow(ctx, left, y + 1.5, 624, height);
+    }
+    ctx.strokeStyle = colours.line; ctx.lineWidth = 20;
     waveRow(ctx, left, y, 624, height);
   }
   ctx.globalAlpha = 1;
-  ctx.shadowColor = 'transparent';
 
   // the words
   ctx.textAlign = 'center'; ctx.textBaseline = 'alphabetic';

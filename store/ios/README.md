@@ -117,6 +117,7 @@ the review notes keep these lines out of their boxes, in tables of what to add.
 | Badge | `updateBadge()` | Works as it is, but iPhone shows it only after notifications are allowed, which today only the reminders change above will ask for. |
 | Invitation links (**must be done, or sharing hidden, before submitting**) | `shareLink` in the list's Share sheet: ``url: `${location.origin}${location.pathname}#join-…` `` | Inside the shell the page's address is `capacitor://localhost`, so the link handed to "Copy" is dead for the person who receives it. Build it from `window.QuietNative.server` when that is set (`https://YOUR-DOMAIN/#join-…`). Then decide how an invitation opened on an iPhone reaches the app: a joining link opens Safari, never the app, unless the shell claims the domain (Associated Domains in Xcode, `applinks:YOUR-DOMAIN`, plus an `apple-app-site-association` file the server sends at `/.well-known/`), or the app offers a "Paste an invitation link" entry that starts the same join screen. Joining in Safari and then signing in to the app with the same account works today. |
 | Share sheet | "Copy" beside the invitation link; Backup | Offer `QuietNative.share({ title, text, url })` for the invitation link, once the link itself is right (row above). |
+| Clean-sweep picture | The share button on the clean-sweep card: `offerShare()` in `dist/app.js`, `shareOrSave()` in `dist/share-card.js` | In the shell the button shows only if the web view itself can share files (`navigator.canShare({ files })`); otherwise it is hidden, because its fallback is a download link. To offer it there too: add `@capacitor/filesystem`, write the PNG to the cache directory, hand its `uri` to `Share.share({ files: [uri] })` from a new `QuietNative.shareFile(blob, name)`, and have `shareOrSave()` and `offerShare()` use that when it exists. |
 | Backup file | "Download a backup file" | A download link does not save a file in an iPhone web view. In the shell, hand the backup to the share sheet instead. "Copy backup as text" already works. |
 | Web-only words | `dist/support.html` "Putting the app on my phone"; "Saved in this browser only."; "The lists already in this browser…" | The bridge marks the page with `data-native="ios"`. Hide the install section when it is set, and say "on this device" in place of "in this browser". |
 | Version | `APP_VERSION` in `dist/account.js` | Says 0.8.0; the store version is 1.0. |
@@ -166,7 +167,7 @@ inside the app, no forced sign-in, a privacy policy link in the app.
 - `node tools/check-ios-bridge.mjs` copies `dist/` as Capacitor would, runs `add-bridge.mjs` over the copy,
   opens it in Chromium with a stand-in for the native layer, and confirms: the app starts with the bridge on
   the page; finishing a task asks for the success haptic, Settings shows the Haptics switch, and switched off
-  nothing is asked; the badge, share sheet, reminders and status bar
+  nothing is asked; a clean sweep's card offers no Save image (a download link saves nothing in a web view); the badge, share sheet, reminders and status bar
   calls are the ones the plugins expect; `/api/…` is sent to the server address; the lists are copied out
   when the app leaves the screen and brought back if the web view's storage is found empty.
 

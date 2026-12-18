@@ -1942,7 +1942,6 @@ function settleNav(target, direction, ghost) {
   if (navLeft && navLeft !== ghost) { navLeft.remove(); navLeft = null; }
   gesture = 'nav';
   sound.play('nav', { index: state.lists.indexOf(target), direction });
-  haptics.play('tick');
   if (calm.matches || !ghost) { landOnList(target, direction, ghost); return; }
   const width = listPane.offsetWidth;
   for (const pane of [listPane, ghost]) { pane.classList.remove('nav-drag'); pane.classList.add('nav-settle'); }
@@ -2044,7 +2043,7 @@ app.addEventListener('pointerdown', event => {
     const direction = dx < 0 ? 1 : -1;
     const target = neighbour(direction);
     const flicked = Math.abs(speed) > 0.45 && Math.sign(speed) === Math.sign(dx);
-    if (ev.type === 'pointerup' && target && (Math.abs(dx) > width * 0.3 || flicked)) settleNav(target, direction, ghost);
+    if (ev.type === 'pointerup' && target && (Math.abs(dx) > width * 0.3 || flicked)) { haptics.play('tick'); settleNav(target, direction, ghost); }      // (a drag is felt landing; a dot or a key is not)
     else cancelNav(direction, ghost);
   };
   addEventListener('pointermove', move, { passive: false });
@@ -4394,20 +4393,33 @@ function showCleanSweep(list, won) {
   pendingUnlock = won.news.length ? won.news : null;
   announce(`Clean sweep. ${clearedWords(won.count)}, ${fmt(won.total)} in all. ${sentence($('sweep-next').textContent)}`);
   if (calm.matches) { open(); land(); } else { later(ENTER, open); later(CHORD, land); }
-  offerShare(list, won, later(pendingUnlock ? 2700 : calm.matches ? 5200 : 4400, nextMoment));
+  offerShare(list, won, pendingUnlock ? 3400 : calm.matches ? 5200 : 4400);
 }
 // The clean-sweep card's one quiet action: a picture of the moment to share, or to save where sharing a file is not
-// possible (share-card.js). It shows the count, the day and the room, never a task or the list's name. Touching it
-// keeps the card up until the share sheet is done with; the drawing starts as the finger lands.
-let sweepShot = null;                // the clean sweep on the card: { color, count, at, leave (its timer), image (a promise) }
+// possible (share-card.js). It shows the count, the day and the room, never a task or the list's name. The drawing
+// starts as the finger lands. While the button is touched or has focus (a keyboard's or a screen reader's) the card
+// does not leave from under it; let go, it takes its whole stay again.
+let sweepShot = null;                // the clean sweep on the card: { color, count, at, stay (ms), leave (its timer), image (a promise) }
 const shareBtn = $('sweep-share');
-function offerShare(list, won, leave) {
-  sweepShot = { color: list.color, count: won.count, at: new Date(), leave, image: null };
+function offerShare(list, won, stay) {
+  sweepShot = { color: list.color, count: won.count, at: new Date(), stay, leave: later(stay, nextMoment), image: null };
   const share = canShareFiles();
+  // In the iPhone shell a download link saves nothing (store/ios/README.md): there it is offered only to share.
+  shareBtn.hidden = !share && !!window.QuietNative;
   shareBtn.setAttribute('aria-label', share ? 'Share a picture of this clean sweep' : 'Save a picture of this clean sweep');
   shareBtn.title = share ? 'Share' : 'Save image';
   shareBtn.querySelector('use').setAttribute('href', share ? '#i-share' : '#i-save');
   shareBtn.removeAttribute('aria-busy');
+}
+const onSweepCard = shot => sweepShot === shot && momentUp() && momentEl.dataset.face === 'sweep';
+function holdSweep() {
+  if (!sweepShot) return;
+  clearTimeout(sweepShot.leave);
+  sweepShot.leave = 0;
+}
+function letSweepGo(shot = sweepShot) {
+  if (!shot || shot.leave || !onSweepCard(shot) || shareBtn.getAttribute('aria-busy') === 'true') return;
+  shot.leave = later(shot.stay, nextMoment);
 }
 function sweepImage(shot) {
   if (!shot.image) {
@@ -4424,16 +4436,23 @@ function sweepImage(shot) {
 async function shareSweep() {
   const shot = sweepShot;
   if (!shot || shareBtn.getAttribute('aria-busy') === 'true') return;
-  clearTimeout(shot.leave);
+  holdSweep();
   shareBtn.setAttribute('aria-busy', 'true');
   let made = true;
   try { await shareOrSave(await sweepImage(shot)); } catch { made = false; }
   shareBtn.removeAttribute('aria-busy');
-  if (sweepShot !== shot || !momentUp() || momentEl.dataset.face !== 'sweep') return;     // the card went meanwhile (Undo, a new sweep)
-  if (made) nextMoment();
-  else { refuse(); announce('The picture could not be made.'); }
+  if (!onSweepCard(shot)) return;                     // the card went meanwhile (Undo, a new sweep)
+  if (made) { nextMoment(); return; }
+  // said where it can be seen, on the card's foot line, and the card goes on its way as it would have
+  $('sweep-count').textContent = 'The picture could not be made.';
+  refuse();
+  announce('The picture could not be made.');
+  letSweepGo(shot);
 }
-shareBtn.addEventListener('pointerdown', () => { if (sweepShot) sweepImage(sweepShot).catch(() => {}); });
+shareBtn.addEventListener('pointerdown', () => { holdSweep(); if (sweepShot) sweepImage(sweepShot).catch(() => {}); });
+shareBtn.addEventListener('focus', holdSweep);
+shareBtn.addEventListener('blur', () => letSweepGo());
+shareBtn.addEventListener('pointercancel', () => letSweepGo());
 const UNLOCK_WORDS = { finale: 'A new finale for your clean sweeps.', theme: 'A new look for the whole app.', sounds: 'A new voice for every sound.' };
 // A sweep reached one reward or several: one card says what, shows each, and offers to put them to use.
 function showUnlock(rungs) {

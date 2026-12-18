@@ -126,6 +126,17 @@ try {
   check('lists missing from the web view come back from the phone\'s preferences', (await app.page.textContent('#title')).includes('Kept safe') && (await app.page.textContent('#open')).includes('Still here'), app.errors.join(' | '));
   await app.close();
 
+  // A clean sweep: a download link saves nothing in a web view, so the card offers no Save image here, and the share
+  // button shows only if the web view itself can hand a picture to the share sheet (store/ios/README.md, Still to build).
+  const sweepable = { version: 2, lists: [{ id: 'sweep-list', name: 'Sample sweep', color: 'teal', rev: 1, tasks: [{ id: 'open-task', text: 'Sample open', done: false, rev: 1 }, { id: 'done-task', text: 'Sample done', done: true, rev: 1 }] }] };
+  app = await open({ 'quiet-list-v1': JSON.stringify(sweepable) });
+  await app.page.waitForFunction(() => document.getElementById('title')?.textContent.includes('Sample sweep'));
+  await app.page.locator('#open .row:not(.done) .check').first().tap(); await app.page.waitForTimeout(900);
+  await app.page.tap('#clear-done');
+  await app.page.waitForSelector('#sweep-card.landed', { timeout: 4000 }); await app.page.waitForTimeout(600);
+  check('a clean sweep\'s card offers no Save image in the shell, where a download link saves nothing', await app.page.isVisible('#sweep-card') && !(await app.page.isVisible('#sweep-share')), app.errors.join(' | '));
+  await app.close();
+
   // The privacy page (once the store-readiness pages are in dist/) reads its contact line the same way.
   if (existsSync(path.join(copy, 'privacy.html'))) {
     app = await open({}, { at: '/privacy.html' });

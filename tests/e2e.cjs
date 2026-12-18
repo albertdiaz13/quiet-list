@@ -5766,6 +5766,44 @@ const motionAutoBoot = async page => {
     assert.ok(report.low.muted >= 4.5, `the day and the name (${report.low.muted}:1)`);
     assert.ok(report.low.pill >= 4.5, `the number on its pill (${report.low.pill}:1)`);
   });
+  await run('[f34] Haptics: a pager dot or a key changes list without a knock; a swipe that lands on a list is felt', { ...devices['Pixel 7'], fixture: rewardData({ open: 3, done: 1 }) }, async page => {
+    await page.addInitScript(f34Felt); await page.reload(); await page.waitForSelector('#open .row'); await page.waitForTimeout(450);
+    const first = await page.textContent('#title');
+    await page.tap('#pager button:nth-child(2)'); await page.waitForTimeout(800);
+    assert.notEqual(await page.textContent('#title'), first, 'the dot changed the list');
+    assert.deepEqual(await f34Buzz(page), [], 'a dot is a tap: no knock');
+    const row = await center(page, '#open .row:nth-child(1) .text');
+    await finger(page, [{ x: 40, y: row.y }, { x: page.viewportSize().width - 60, y: row.y + 6 }]);
+    assert.equal(await page.textContent('#title'), first, 'swiped back');
+    assert.deepEqual(await f34Buzz(page), [6], 'a swipe that lands: one tick');
+  });
+  await run('[f34] Share card: focus on its button holds the card until focus leaves; a picture that cannot be made says so on the card', { ...desktop, fixture: rewardData({ open: 1, done: 4, stats: { swept: 131, sweeps: 11 } }) }, async page => {
+    const sweepByKeys = async () => {
+      await page.focus('#open .row:not(.done) .check'); await page.keyboard.press('Space'); await page.waitForTimeout(900);
+      await page.focus('#clear-done'); await page.keyboard.press('Enter');
+      await page.waitForSelector('#sweep-card.landed', { timeout: 4000 }); await page.waitForTimeout(700);
+    };
+    const up = () => page.evaluate(() => !document.getElementById('moment').hidden);
+    await sweepByKeys();
+    await page.keyboard.press('Tab');
+    assert.equal(await page.evaluate(() => document.activeElement.id), 'sweep-share', 'Tab reaches it');
+    await page.waitForTimeout(5200);
+    assert.equal(await up(), true, 'it stays while it has focus, past its usual time');
+    await page.keyboard.press('Tab');
+    assert.notEqual(await page.evaluate(() => document.activeElement.id), 'sweep-share');
+    await page.waitForTimeout(2000);
+    assert.equal(await up(), true, 'focus gone: it takes its whole stay again');
+    await page.waitForTimeout(3000);
+    assert.equal(await up(), false, 'and then goes');
+    // a picture that cannot be made: said on the card, where it is seen, and the card goes on its way
+    await page.focus('#thought'); await page.keyboard.type('Sample again'); await page.keyboard.press('Enter'); await page.waitForTimeout(500);
+    await sweepByKeys();
+    await page.evaluate(() => { HTMLCanvasElement.prototype.toBlob = done => done(null); });
+    await page.click('#sweep-share'); await page.waitForTimeout(1500);
+    assert.deepEqual([await page.textContent('#sweep-count'), await page.isVisible('#sweep-count'), await page.textContent('#live')], ['The picture could not be made.', true, 'The picture could not be made.']);
+    await page.waitForTimeout(4400);
+    assert.equal(await up(), false, 'it still leaves by itself');
+  });
   if (!process.env.ONLY || /account|sync/i.test(process.env.ONLY)) await accountFlows();
   running.server.close(); previewServer.close();
   for (const r of results) console.log(r.join('  '));

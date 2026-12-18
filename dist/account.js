@@ -6,7 +6,7 @@
 // (`app`, below) and calls it when the Account section is drawn (render), when the server hands over a
 // recovery code (showCode), when the server has said who is signed in (sessionSeen), before signing in
 // (blocks) or out (heldBack), and once at start-up (start).
-import { applyOp, validate, trashOf } from './model.js';
+import { applyOp, validate, trashOf, daysOf } from './model.js';
 import { api } from './sync.js';
 
 export const APP_VERSION = '0.8.0';
@@ -17,7 +17,7 @@ const UNANSWERED_MS = 10 * 60 * 1000;
 
 // After an account is deleted its own lists stay on the device, as the browser's lists. Lists the browser
 // already held from before signing in are kept beside them (the import never overwrites anything), and so is
-// what was in its Recently deleted. Returns null when the account has no list of its own to keep; throws
+// what was in its Recently deleted, and so are the browser's own counts. Returns null when the account has no list of its own to keep; throws
 // when the two sets do not fit together, so the caller can stop before anything is deleted.
 export function listsToKeep(own, local = null) {
   let doc;
@@ -30,7 +30,27 @@ export function listsToKeep(own, local = null) {
   const binned = new Set(trashOf(doc).map(entry => entry.id));
   const older = trashOf(local).filter(entry => !binned.has(entry.id));
   if (older.length) doc.trash = [...trashOf(doc), ...structuredClone(older)];
+  keepCounts(doc, local);
   return validate(doc);
+}
+// The browser's tasks cleared, clean sweeps, old lists cleared and streak days were never copied into the account
+// (the offer to copy lists says they stay with this browser), so they must not give way to the account's. Each
+// number, and each day's count, is the larger of the two: never a sum, so working this out again on lists already
+// kept (a deletion settled later meets the copy set aside at the time) counts nothing twice.
+function keepCounts(doc, local) {
+  const n = value => (Number.isInteger(value) && value > 0 ? value : 0), plain = v => (v && typeof v === 'object' && !Array.isArray(v) ? v : null);
+  const lists = d => (Number.isInteger(plain(d.tally)?.lists) ? n(d.tally.lists) : n(plain(d.stats)?.cleared));
+  const more = (field, of) => Math.max(n(of(doc)?.[field]), n(of(local)?.[field]));
+  if (plain(doc.tally) || plain(local.tally)) {
+    doc.tally = { ...plain(doc.tally), swept: more('swept', d => plain(d.tally)), sweeps: more('sweeps', d => plain(d.tally)), lists: Math.max(lists(doc), lists(local)) };
+  }
+  const cleared = more('cleared', d => plain(d.stats)), days = { ...daysOf(doc) };
+  for (const [day, count] of Object.entries(daysOf(local))) days[day] = Math.max(days[day] ?? 0, count);
+  if (!cleared && !Object.keys(days).length) return;
+  doc.stats = { ...plain(doc.stats), cleared, ...(Object.keys(days).length ? { days } : {}) };
+  if (!Object.keys(days).length) return;
+  const record = plain(doc.streak) ?? {}, theirs = plain(local.streak) ?? {}, best = Math.max(n(record.best), n(theirs.best));
+  doc.streak = { ...record, days: { ...days }, ...(best ? { best } : {}), ...(!record.carry && theirs.carry ? { carry: theirs.carry } : {}) };
 }
 // A browser list that was copied into the account earlier has the same id as the account's list. The account's
 // version is the current one, but tasks the browser added to its own copy afterwards (while signed out) exist

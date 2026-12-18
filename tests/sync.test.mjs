@@ -144,6 +144,31 @@ test('letting go of an account keeps what the browser added to its own copy of a
   assert.deepEqual(own.lists[0].tasks.map(t => t.id), ['t-1', 't-2'], 'inputs are never modified');
 });
 
+test('letting go of an account keeps the browser\'s own tasks cleared, clean sweeps and streak days, and working it out twice adds nothing', () => {
+  const today = new Date(), day = back => { const d = new Date(today); d.setDate(d.getDate() - back); return d.toISOString().slice(0, 10); };
+  // the account counted little of its own; the browser earned more before signing in (never copied, as the offer says)
+  const own = doc([list('acc-1', 'From the account', [['t-1', 'Synced task']])], { tally: { swept: 6, sweeps: 1, lists: 0 }, stats: { cleared: 0, days: { [day(0)]: 2 } } });
+  const local = doc([list('loc-1', 'Only on this device')], { tally: { swept: 40, sweeps: 3, lists: 4 }, stats: { cleared: 4, days: { [day(0)]: 1, [day(1)]: 3, [day(2)]: 5 } }, streak: { days: { [day(0)]: 1, [day(1)]: 3, [day(2)]: 5 }, best: 9 } });
+  const kept = listsToKeep(own, local);
+  assert.deepEqual(kept.tally, { swept: 40, sweeps: 3, lists: 4 }, 'the larger of each count');
+  assert.equal(kept.stats.cleared, 4);
+  assert.deepEqual(kept.stats.days, { [day(2)]: 5, [day(1)]: 3, [day(0)]: 2 }, 'each day keeps the larger count, so the streak goes on');
+  assert.deepEqual(kept.streak.days, kept.stats.days);
+  assert.equal(kept.streak.best, 9);
+  assert.doesNotThrow(() => validate(structuredClone(kept)));
+  // a deletion settled later works it out again from the copy set aside: nothing is counted twice
+  assert.deepEqual(listsToKeep(kept, local).tally, kept.tally);
+  assert.deepEqual(listsToKeep(kept, local).stats, kept.stats);
+  // a browser from before rewards had totals (lists cleared the old way, no tally) keeps those too
+  const v8 = doc([list('loc-2', 'Older browser list')], { stats: { cleared: 12, days: { [day(0)]: 1 } } });
+  const fromV8 = listsToKeep(own, v8);
+  assert.deepEqual([fromV8.tally.lists, fromV8.stats.cleared], [12, 12]);
+  // with nothing counted on either side, no counts are made up
+  const bare = listsToKeep(doc([list('acc-1', 'From the account')]), doc([list('loc-1', 'Only on this device')]));
+  assert.equal('tally' in bare || 'stats' in bare || 'streak' in bare, false);
+  assert.deepEqual(own.tally, { swept: 6, sweeps: 1, lists: 0 }, 'inputs are never modified');
+});
+
 test('nothing of one\'s own to keep gives null; lists that cannot fit together stop the deletion before it starts', () => {
   assert.equal(listsToKeep(doc([]), sample()), null, 'an account holding only lists shared by others');
   const many = n => Array.from({ length: n }, (_, i) => list(`many-${n}-${i}`, `List ${i + 1}`));

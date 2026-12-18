@@ -5608,7 +5608,7 @@ function fillNext(node, list) {
 const examplesNew = () => example().filter(list => !state.lists.some(l => l.name === list.name));
 // Called from each drawing of the open list.
 function welcomeRest(list) {
-  const next = $('empty-next'), below = list.tasks.some(t => !t.done);
+  const next = $('empty-next'), below = isStartHere(list) && list.tasks.some(t => !t.done);
   if (below !== next.classList.contains('after-open')) { next.classList.toggle('after-open', below); (below ? $('open') : $('empty-text')).after(next); }
   fillNext(next, list);
   markWelcome(list);

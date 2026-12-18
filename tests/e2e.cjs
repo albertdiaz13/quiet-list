@@ -350,7 +350,7 @@ const keyboardFlows = async page => {
   await page.click('#open-settings');
   await page.setInputFiles('#file', { name: 'bad.json', mimeType: 'application/json', buffer: Buffer.from('{"version":2,"lists":[{"id":"a"}]}') });
   await page.waitForTimeout(200);
-  assert.match(await page.textContent('#settings-status'), /Invalid list/);
+  assert.match(await page.textContent('#settings-status'), /A list in this file cannot be read, so nothing was changed/);
   assert.equal(await page.isVisible('#settings-confirm'), false);
   await page.click('#reset');
   await page.click('#settings-confirm-yes');

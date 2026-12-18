@@ -1338,12 +1338,21 @@ let usingKeyboard = false;
 // Keys typed into a text box on a touch screen are typing, not moving about with keys: a phone's own keyboard sends
 // letters, Backspace and Enter (Tab, Escape or an arrow there is a real keyboard, and counts).
 const typedOnScreen = event => touchFirst.matches && typing(event.target) && (event.key.length === 1 || event.isComposing || /^(Enter|Backspace|Unidentified|Process)$/.test(event.key));
-addEventListener('keydown', event => { if (!typedOnScreen(event)) usingKeyboard = true; }, true);
+addEventListener('keydown', event => { if (typedOnScreen(event)) return; usingKeyboard = true; delete document.activeElement?.dataset?.noRing; }, true);
 addEventListener('pointerdown', () => { usingKeyboard = false; }, true);
 // Focus the app moves for its own reasons (Back to the list's tile, a task just added or edited, a list just renamed)
 // keeps the place, a screen reader's too, but rings it only for someone moving about with keys. Left to itself the
 // browser rings it after any key at all, a phone keyboard's Enter included, and when nothing has been touched yet.
-function placeFocus(node) { node?.focus({ preventScroll: true, focusVisible: usingKeyboard }); }
+// A browser that cannot be told so (no focusVisible option) has its ring held off by a mark instead, until focus
+// moves on or keys are used.
+let canTellRing = false;
+document.createElement('button').focus({ get focusVisible() { canTellRing = true; return false; } });
+function placeFocus(node) {
+  node?.focus({ preventScroll: true, focusVisible: usingKeyboard });
+  if (!node || usingKeyboard || canTellRing) return;
+  node.dataset.noRing = '';
+  node.addEventListener('blur', () => delete node.dataset.noRing, { once: true });
+}
 // A double tap is one tap. Thumbs double-tap by habit, and the first tap of the pair opens, reveals or moves
 // something, so the second comes down on whatever has just arrived under the finger: the next task's circle, a
 // task in the list being opened, the editor's text, a fresh draft, a sheet's backdrop. A touch that lands soon after

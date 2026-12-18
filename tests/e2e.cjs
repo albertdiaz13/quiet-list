@@ -8395,7 +8395,8 @@ const bvMarks = async page => {
   // phone keyboard's Enter) keeps the place for a screen reader but draws no ring for a finger, even straight after
   // launch, when nothing has been touched yet. A real Tab still rings, and with keys the same moves ring as before.
   const zfbFocus = page => page.evaluate(() => { const a = document.activeElement; return { on: a.matches('.tile-open') ? 'tile' : a.matches('button.text') ? 'task' : a.id || a.className, ring: a.matches(':focus-visible'), outline: getComputedStyle(a).outlineStyle }; });
-  const zfbNoRing = async (page, on, label) => assert.deepEqual(await zfbFocus(page), { on, ring: false, outline: 'none' }, label);
+  // (Where the browser cannot be told to leave a focus unringed, it still counts as focus-visible; the ring is held off by hand.)
+  const zfbNoRing = async (page, on, label) => { const now = await zfbFocus(page); assert.deepEqual(page.untold ? { ...now, ring: false } : now, { on, ring: false, outline: 'none' }, label); };
   const zfbTouchFocus = async page => {
     await page.tap('#back'); await page.waitForTimeout(900);
     await zfbNoRing(page, 'tile', 'launched into a list, Back: the tile has the focus, with no ring');
@@ -8422,6 +8423,13 @@ const bvMarks = async page => {
   };
   await run('[z-final-b] No focus ring for a finger after Back, Enter in a field or a rename; a real Tab still rings (Pixel 7)', { ...devices['Pixel 7'], fixture: gestureData() }, zfbTouchFocus);
   await run('[z-final-b] No focus ring for a finger after Back, Enter in a field or a rename (iPhone 13)', { ...devices['iPhone 13'], fixture: gestureData() }, zfbTouchFocus);
+  await run('[z-final-b] No focus ring for a finger, in a browser without the focusVisible option (the ring held off by hand until focus moves on)', { ...devices['iPhone 13'], fixture: gestureData() }, async page => {
+    await page.context().addInitScript(() => { const focus = HTMLElement.prototype.focus; HTMLElement.prototype.focus = function (options) { return focus.call(this, options && { preventScroll: options.preventScroll }); }; });
+    await page.reload(); await page.waitForSelector('#open .row'); await page.waitForTimeout(450);
+    page.untold = true;
+    await zfbTouchFocus(page);
+    assert.equal(await page.locator('[data-no-ring]').count(), 0, 'and the mark goes once focus moves on');
+  });
   await run('[z-final-b] With keys at phone size, Back and Enter in a field still ring where focus lands', { viewport: { width: 390, height: 844 }, fixture: gestureData() }, async page => {
     await page.focus('#back'); await page.keyboard.press('Enter'); await page.waitForTimeout(900);
     assert.deepEqual(await zfbFocus(page), { on: 'tile', ring: true, outline: 'solid' }, 'Back by keys: the tile rings');

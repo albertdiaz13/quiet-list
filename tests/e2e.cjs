@@ -5574,6 +5574,21 @@ const baSlowConnection = async page => {
   await page.context().unroute('**/api/ops');
 };
 
+// The help pages, opened offline on a phone that never opened them online, still show their logo; the manifest
+// offers Android a one-colour icon that is really there.
+const baPagesOffline = async page => {
+  const manifest = await page.evaluate(() => fetch('manifest.webmanifest').then(r => r.json()));
+  const mono = manifest.icons.find(icon => icon.purpose === 'monochrome');
+  assert.ok(mono, 'the manifest lists a monochrome icon');
+  assert.equal(await page.evaluate(src => fetch(src).then(r => r.ok && r.headers.get('content-type')), mono.src), 'image/png', 'and it is there');
+  await page.evaluate(() => navigator.serviceWorker.ready); await page.waitForTimeout(800);
+  await page.context().setOffline(true);
+  for (const file of ['privacy.html', 'support.html', 'delete-account.html']) {
+    await page.goto(`${base}/${file}`); await page.waitForSelector('h1'); await page.waitForTimeout(200);
+    assert.equal(await page.evaluate(() => { const img = document.querySelector('.back img'); return img.complete && img.naturalWidth > 0; }), true, `${file} shows its logo offline`);
+  }
+  await page.context().setOffline(false);
+};
 (async () => {
   const { startServer } = await import('../server/node.js');
   ({ sample } = await import('../dist/model.js'));
@@ -5701,6 +5716,7 @@ const baSlowConnection = async page => {
   // [ba] data, sync, store, accessibility and copy
   await run('[ba] Two signed-out tabs: an Undo or an edit in one never deletes what the other added', desktop, baTwoTabs);
   await run('[ba] Slow connection: Undo puts back everything it offered; signing out waits for changes on their way', desktop, baSlowConnection);
+  await run('[ba] Help pages show their logo offline; a monochrome icon for Android', { ...devices['iPhone 13'], expected: /ERR_INTERNET_DISCONNECTED|ERR_FAILED/ }, baPagesOffline);
   if (!process.env.ONLY || /account|sync/i.test(process.env.ONLY)) await accountFlows();
   running.server.close(); previewServer.close();
   for (const r of results) console.log(r.join('  '));

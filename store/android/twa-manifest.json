@@ -16,6 +16,7 @@
   "startUrl": "/",
   "iconUrl": "https://your-domain.example/icons/icon-512.png",
   "maskableIconUrl": "https://your-domain.example/icons/maskable-512.png",
+  "monochromeIconUrl": "https://your-domain.example/icons/monochrome-512.png",
   "splashScreenFadeOutDuration": 300,
   "signingKey": {
     "path": "./android.keystore",

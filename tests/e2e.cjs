@@ -5555,13 +5555,26 @@ const bpLongList = async page => {
   // the screen out of view sleeps, both ways, and Back keeps the focus on the tile
   const asleep = () => page.evaluate(() => ['home', 'list'].map(id => getComputedStyle(document.getElementById(id)).contentVisibility).join());
   assert.equal(await asleep(), 'hidden,visible', 'on a list, the Lists screen sleeps');
+  // part-way down; leaving and waking, the rows far from there are passed over at their own height
+  await page.evaluate(() => { document.getElementById('scroller').scrollTop = 6000; }); await page.waitForTimeout(400);
+  const place = () => page.evaluate(() => { const row = [...document.querySelectorAll('#open > .row')].find(r => r.getBoundingClientRect().top > 150); return [document.getElementById('scroller').scrollTop, row.dataset.id, Math.round(row.getBoundingClientRect().top)]; });
+  const there = await place();
+  const far = () => page.evaluate(() => document.querySelectorAll('#list .row.far').length);
   await page.tap('#back'); await page.waitForTimeout(1200);
   assert.equal(await asleep(), 'visible,hidden', 'on the Lists screen, the list sleeps');
   assert.equal(await page.evaluate(() => document.activeElement.closest('.tile-row')?.dataset.id), LONG_LIST, 'focus is on the tile');
+  assert.ok(await far() > 200, `while it is away, the rows far from where it was left are passed over (${await far()})`);
   await page.tap(`#lists .tile-row[data-id="${LONG_LIST}"] .tile-open`); await page.waitForTimeout(1200);
   assert.equal(await asleep(), 'hidden,visible');
   assert.equal(await page.textContent('#title'), 'Long list');
   assert.equal(await page.textContent('#open .row:nth-child(1) .t'), second, 'the list is as it was');
+  assert.deepEqual(await place(), there, 'at the same place, every row at the same height');
+  assert.equal(await far(), 0, 'once it has landed, every row is drawn again');
+  const again = await page.context().newCDPSession(page);
+  const read = (await again.send('Accessibility.getFullAXTree')).nodes.filter(node => !node.ignored && node.role?.value === 'checkbox').length;
+  assert.ok(read >= 299, `and read out (${read})`);
+  await again.detach();
+  await page.evaluate(() => { document.getElementById('scroller').scrollTop = 0; }); await page.waitForTimeout(300);
   // a sheet over it, and back: the list on show throughout
   await page.tap('#list-more'); await page.waitForTimeout(700);
   assert.equal(await page.evaluate(() => document.getElementById('list-dialog').open), true);

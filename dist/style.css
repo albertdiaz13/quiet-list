@@ -656,6 +656,7 @@ kbd { font: 600 0.8em var(--font-body); padding: 1px 6px; border-radius: 6px; ba
 /* ---------- rows: the words are the loudest thing on the screen ---------- */
 .rows { display: grid; gap: 8px; }
 .row { position: relative; border-radius: var(--r-row); }
+.row.far { content-visibility: auto; }       /* a screen or more out of view while its list leaves or wakes (script: passOverFar) */
 .row[data-swipe="complete"] { background: var(--accent); color: var(--on-accent); }
 .row[data-swipe="delete"] { background: var(--danger); color: var(--on-danger); }
 /* An open task has a first stop on the way left: let go there and its steps open. Further, it deletes. */

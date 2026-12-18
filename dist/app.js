@@ -936,6 +936,24 @@ function sleepOffScreen() {
     if (!pane.classList.contains('asleep')) Promise.allSettled(pane.getAnimations().map(move => move.finished)).then(() => pane.classList.toggle('asleep', offScreen(pane)));
   }
 }
+// A long list's rows a screen or more out of view are passed over by styling and layout (style.css: .row.far), at
+// the height each was drawn at, from the moment the list starts folding away until it has opened again and the
+// page is still: leaving or waking, a long list then costs about as much as a short one. They are drawn again in
+// small steps once the list has landed (drawFar), so a screen reader finds every task as soon as nothing is moving.
+function passOverFar() {
+  const view = scroller.getBoundingClientRect(), far = [];
+  for (const row of [...openEl.children, ...doneEl.children]) {          // (every row read before any is changed)
+    const box = row.getBoundingClientRect();
+    if (box.bottom < view.top - innerHeight || box.top > view.bottom + innerHeight) far.push([row, box.height]);
+  }
+  for (const [row, height] of far) { row.style.containIntrinsicBlockSize = `${height}px`; row.classList.add('far'); }
+}
+function drawFar() {
+  if (view !== 'list' && !wide.matches) return;
+  const rows = [...scroller.querySelectorAll('.row.far')].slice(0, 40);
+  for (const row of rows) { row.classList.remove('far'); row.style.containIntrinsicBlockSize = ''; }
+  if (rows.length === 40) (window.requestIdleCallback ?? setTimeout)(drawFar);
+}
 // Which screen can be reached. While a reward card is up, neither can (what is behind it is out of reach; the
 // toast's Undo is not behind it). `arrivingOnly`: mid-move, only the screen arriving is changed now.
 function reach(arrivingOnly = false) {
@@ -1033,6 +1051,7 @@ function settle() {
     afterPaint(() => home.classList.remove('gone'));
   }
   sleepOffScreen();
+  drawFar();
 }
 // Starts (or turns round) the move. `to`: 'list' (tile into header) or 'home' (header into tile).
 // `place`: a last change to the page (focus, scrolling the tile into view) made once both screens are held
@@ -1054,7 +1073,7 @@ function runMorph(to, tileRow, place = null) {
   was?.stop();
   listPane.classList.add('morphing');
   listPane.classList.toggle('folding', !opening);
-  if (!opening) afterPaint(() => listPane.classList.toggle('let-through', listPane.classList.contains('folding')));
+  if (!opening) afterPaint(() => { if (!listPane.classList.contains('folding')) return; passOverFar(); listPane.classList.add('let-through'); });
   home.classList.add('under');
   place?.();
   // Both screens are now held still where they rest (neither is part-way through its own entrance), so both
@@ -1106,6 +1125,7 @@ function runMorph(to, tileRow, place = null) {
     for (const node of listsEl.querySelectorAll('.is-source')) node.classList.remove('is-source');
     listPane.classList.add('gone');                   // (so the pane does not play its own exit now that the move has made it)
     listPane.classList.remove('morphing', 'folding', 'let-through');
+    if (!opening) listPane.classList.toggle('asleep', offScreen(listPane));     // (in the same restyle: its rows are not restyled on the way)
     afterPaint(() => listPane.classList.remove('gone'));
     settleSoon(arriving);
     if (!opening) glint();

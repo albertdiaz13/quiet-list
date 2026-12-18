@@ -2866,6 +2866,11 @@ function cueSoft(name) {
   const asked = performance.now();
   queueMicrotask(() => { if (sound.lastAt < asked - 120) sound.play(name); });
 }
+// How a sheet's own move (rising, leaving, springing home) is laid over its transform. On its own it replaces it, so
+// the compositor plays it whatever the page is doing: an added move is played on the main thread, and stood still
+// through the frame that opens a sheet (which restyles the whole page) and through any long frame after it. Only
+// over a change of height still sliding it (growSheet) is it added, so the two move as one.
+const stacking = dialog => dialog.sizing ? 'add' : 'replace';
 // A sheet rises from the bottom edge (on a wide screen it settles in from just above). The entrance belongs to
 // the act of opening, not to the sheet being open, so nothing can make it play twice.
 function sheetArrive(dialog, from = null) {
@@ -2873,7 +2878,7 @@ function sheetArrive(dialog, from = null) {
   const frames = calm.matches ? [{ opacity: 0 }, { opacity: 1 }]
     : wide.matches ? [{ opacity: 0, transform: 'translateY(-14px) scale(0.97)' }, { opacity: 1, transform: 'none' }]
     : [{ transform: from ?? 'translateY(100%)' }, { transform: 'none' }];
-  const timing = calm.matches ? { duration: 120 } : wide.matches ? { duration: MOTION.move, easing: MOTION.out } : { duration: MOTION.enter, easing: MOTION.drawer, composite: 'add' };   // (on a phone, added to a change of height still sliding it: growSheet)
+  const timing = calm.matches ? { duration: 120 } : wide.matches ? { duration: MOTION.move, easing: MOTION.out } : { duration: MOTION.enter, easing: MOTION.drawer, composite: stacking(dialog) };
   const move = dialog.sheetMove = dialog.animate(frames, timing);
   afterMotion(move, () => { if (dialog.sheetMove === move) dialog.sheetMove = null; });
 }
@@ -2919,7 +2924,7 @@ function leaveSheet(dialog, { speed = 0 } = {}) {
       : [{ transform: `translateY(${down}px)` }, { transform: `translateY(${Math.ceil(height * 1.04)}px)` }];     // (in px: a change of height may still end on the way out)
     // about two thirds of the arrival; a thrown sheet keeps the speed it was thrown at
     const duration = calm.matches ? 120 : wide.matches ? MOTION.quick : speed > 0.3 ? Math.max(140, Math.min(260, (height - down) / Math.max(speed, 1.4))) : 240;
-    const move = dialog.animate(exit, { duration, easing: MOTION.drawer, fill: 'forwards', composite: calm.matches || wide.matches ? 'replace' : 'add' });
+    const move = dialog.animate(exit, { duration, easing: MOTION.drawer, fill: 'forwards', composite: calm.matches || wide.matches ? 'replace' : stacking(dialog) });
     const fade = scrim.animate([{ opacity: dim }, { opacity: 0 }], { duration: calm.matches ? 120 : Math.max(duration, 200), easing: MOTION.out, fill: 'forwards' });
     let over = false;
     dialog.leave = () => {
@@ -3012,7 +3017,7 @@ function sheetDrag(dialog) {
       dialog.style.transform = '';
       dialog.style.removeProperty('--dim');
       if (calm.matches || Math.abs(dy) < 0.5) return;
-      const home = dialog.sheetMove = dialog.animate([{ transform: `translateY(${dy}px)` }, { transform: 'none' }], { duration: MOTION.snapFor, easing: MOTION.snap, composite: 'add' });
+      const home = dialog.sheetMove = dialog.animate([{ transform: `translateY(${dy}px)` }, { transform: 'none' }], { duration: MOTION.snapFor, easing: MOTION.snap, composite: stacking(dialog) });
       afterMotion(home, () => { if (dialog.sheetMove === home) dialog.sheetMove = null; });
     },
   };

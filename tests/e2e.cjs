@@ -4739,8 +4739,9 @@ const grandfathered = async page => {
   await page.click('#sounds-classic', { force: true }); await page.click('#sounds-hush', { force: true }); await page.waitForTimeout(150);
   assert.equal((await uiPrefs(page)).sounds, 'hush');
   await page.evaluate(() => document.getElementById('settings-dialog').close());
-  // a finale that had been chosen but never earned the old way was not in use, and is not kept; Balloons is gone, and falls back to Confetti
-  for (const [finale, cleared, kept] of [['supernova', 3, 'confetti'], ['balloons', 50, 'confetti'], ['fireworks', 3, 'fireworks']]) {
+  // a finale that had been chosen but never earned the old way was not in use, and is not kept; Balloons is gone, and falls back to Confetti.
+  // The live version's Gem shower and Aurora wave (earned at 10 and 25 lists) stay as the finales that took their places.
+  for (const [finale, cleared, kept] of [['supernova', 3, 'confetti'], ['balloons', 50, 'confetti'], ['fireworks', 3, 'fireworks'], ['gems', 12, 'petals'], ['aurora', 30, 'stars'], ['aurora', 24, 'confetti']]) {
     await page.evaluate(([finale, cleared]) => {
       localStorage.setItem('quiet-list-ui', JSON.stringify({ finale }));
       const doc = JSON.parse(localStorage.getItem('quiet-list-v1')); doc.stats = { cleared }; localStorage.setItem('quiet-list-v1', JSON.stringify(doc));

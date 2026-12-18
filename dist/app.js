@@ -4364,8 +4364,12 @@ const choiceOf = kind => (kind === 'theme' ? themeChoice() : kind === 'sounds' ?
 // lists. The first time this version runs on a device it notes what was in use, and those stay unlocked here for
 // good, so nobody loses the look they have. (Balloons is gone: a choice of it falls back to Confetti.)
 const EARLIER_FINALE_AT = { fireworks: 3, petals: 10, poppers: 15, stars: 25, supernova: 50 };      // in lists cleared, as it was counted then
+// The version before those finales had two others, earned at the same counts: a device still on one of them keeps
+// the finale that took its place.
+const EARLIER_FINALE_NAMES = { gems: 'petals', aurora: 'stars' };
 if (!prefs.kept) {
-  prefs.finale = clearedOf(state) >= (EARLIER_FINALE_AT[prefs.finale] ?? Infinity) ? prefs.finale : 'confetti';      // what was really playing: a finale had to be earned to be in use
+  const was = EARLIER_FINALE_NAMES[prefs.finale] ?? prefs.finale;
+  prefs.finale = clearedOf(state) >= (EARLIER_FINALE_AT[was] ?? Infinity) ? was : 'confetti';      // what was really playing: a finale had to be earned to be in use
   prefs.kept = { theme: themeChoice(), sounds: sound.pack, finale: prefs.finale };
   savePrefs();
 }

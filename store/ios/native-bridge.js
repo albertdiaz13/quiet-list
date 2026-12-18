@@ -57,12 +57,17 @@
   };
 
   /* ---------- status bar: light words on dark looks, dark words on light ones ---------- */
-  // The app keeps <meta name="theme-color"> at the colour of the room it is showing.
+  // The app keeps <meta name="theme-color"> at the colour right under the status bar (the room, or an open list's
+  // header). The words go whichever way reads better on it: dark once black has more contrast than white (WCAG).
   const themeMeta = document.querySelector('meta[name="theme-color"]');
+  const linear = v => (v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4);
   function tintStatusBar() {
-    const [r, g, b] = (themeMeta?.content.match(/[0-9a-f]{2}/gi) ?? ['00', '00', '00']).map(hex => parseInt(hex, 16));
-    call('StatusBar', 'setStyle', { style: 0.2126 * r + 0.7152 * g + 0.0722 * b > 150 ? 'LIGHT' : 'DARK' });      // 'LIGHT' means a light background: dark words
+    const [r, g, b] = (themeMeta?.content.match(/[0-9a-f]{2}/gi) ?? ['00', '00', '00']).map(hex => linear(parseInt(hex, 16) / 255));
+    const lum = 0.2126 * r + 0.7152 * g + 0.0722 * b;
+    const style = (lum + 0.05) / 0.05 > 1.05 / (lum + 0.05) ? 'LIGHT' : 'DARK';       // 'LIGHT' means a light background: dark words
+    if (style !== shown) { shown = style; call('StatusBar', 'setStyle', { style }); }
   }
+  let shown = '';
   if (themeMeta) { new MutationObserver(tintStatusBar).observe(themeMeta, { attributes: true }); tintStatusBar(); }
 
   /* ---------- a second copy of the lists, outside the web view ---------- */

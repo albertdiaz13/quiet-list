@@ -4097,22 +4097,25 @@ const storePages = async page => {
   const overflow = () => page.evaluate(() => document.documentElement.scrollWidth - innerWidth);
   // the install manifest has what a store listing and an Android wrapper read, and its colours are the default theme's own ground
   const installed = await page.evaluate(async () => {
-    const probe = document.createElement('canvas').getContext('2d');
+    const probe = document.createElement('canvas').getContext('2d', { willReadFrequently: true });
     probe.fillStyle = getComputedStyle(document.documentElement).getPropertyValue('--bg').trim(); probe.fillRect(0, 0, 1, 1);
     const ground = '#' + [...probe.getImageData(0, 0, 1, 1).data].slice(0, 3).map(v => v.toString(16).padStart(2, '0')).join('');
-    return { ground, theme: document.documentElement.dataset.theme, meta: document.querySelector('meta[name=theme-color]').content, manifest: await (await fetch(document.querySelector('link[rel=manifest]').href)).json() };
+    probe.fillStyle = getComputedStyle(document.getElementById('list')).getPropertyValue('--bar-top').trim(); probe.fillRect(0, 0, 1, 1);
+    const header = '#' + [...probe.getImageData(0, 0, 1, 1).data].slice(0, 3).map(v => v.toString(16).padStart(2, '0')).join('');
+    return { ground, header, theme: document.documentElement.dataset.theme, meta: document.querySelector('meta[name=theme-color]').content, manifest: await (await fetch(document.querySelector('link[rel=manifest]').href)).json() };
   });
   assert.equal(installed.theme, 'jewel');
   const { manifest } = installed;
   assert.equal(manifest.theme_color, installed.ground, 'theme colour is the default theme\'s ground');
   assert.equal(manifest.background_color, installed.ground, 'so the splash screen and the first frame are one colour');
-  assert.equal(installed.meta, installed.ground);
+  assert.equal(installed.meta, installed.header, 'with a list open, the phone\'s toolbar is its header\'s colour');
   assert.deepEqual([manifest.id, manifest.start_url, manifest.scope, manifest.display, manifest.orientation], ['./', './', './', 'standalone', 'portrait']);
   assert.ok(manifest.name === 'Quiet List' && manifest.short_name.length <= 12 && manifest.description.length >= 20 && manifest.description.length <= 132);
   assert.ok(manifest.icons.some(i => i.purpose === 'maskable' && i.sizes === '512x512') && manifest.icons.some(i => !i.purpose && i.sizes === '512x512') && manifest.icons.some(i => i.sizes === '192x192'));
   assert.ok(manifest.shortcuts.length >= 1 && manifest.shortcuts.every(s => s.name && s.url && s.icons?.length));
   // from Settings › About, in the same window, with a visible way back that returns to About
   await page.tap('#back'); await page.waitForTimeout(400);
+  assert.equal(await page.evaluate(() => document.querySelector('meta[name=theme-color]').content), installed.ground, 'and on the Lists screen, the room\'s ground');
   await page.tap('#open-settings'); await page.waitForTimeout(450);
   await page.evaluate(() => { const b = document.getElementById('settings-body'); b.scrollTop = b.scrollHeight; });
   await page.tap('#about-privacy');

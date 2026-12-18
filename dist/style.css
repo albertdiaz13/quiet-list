@@ -232,6 +232,7 @@
   --on-tile: oklch(clamp(0.2, calc((0.62 - var(--tint-l)) * 1000), 0.99) calc(var(--tint-c) * 0.3) var(--h));
   --jewel: linear-gradient(160deg, var(--tile), var(--tile2));
   --jewel-glow: oklch(var(--tint-l) var(--tint-c) var(--h) / 0.35);         /* coloured light cast below a mark; always used with an offset */
+  --bar-top: var(--tile);           /* what an open list's header shows under the status bar: the phone's toolbar and status bar take it */
   /* the same surfaces, as the material chosen in Settings */
   --card: oklch(var(--surface-lc) var(--room-hue, var(--h)) / var(--sa));
   --chrome: oklch(var(--surface-hi-lc) var(--room-hue, var(--h)) / var(--ca));
@@ -349,6 +350,7 @@
   background: linear-gradient(180deg, oklch(0.21 0.014 88), oklch(0.11 0.007 88) 58%, oklch(0.075 0.004 88));
   box-shadow: inset 0 -1.5px 0 oklch(0.86 0.115 88 / 0.8), 0 16px 34px -20px oklch(var(--tint-l) var(--tint-c) var(--h) / 0.9);
 }
+:root[data-theme="gilt"] :where(#list) { --bar-top: oklch(0.21 0.014 88); }
 :root[data-theme="gilt"] :is(#list, .pane.ghost) > .bar .title { color: oklch(0.9 0.1 90); }
 :root[data-theme="gilt"] :is(#list, .pane.ghost) > .bar .title:not(.has-icon)::before { box-shadow: inset 0 1px 0 oklch(1 0 0 / 0.35), 0 0 12px 1px var(--jewel-glow); }
 :root[data-theme="gilt"] :is(#list, .pane.ghost) > .bar .dock-btn.primary { background: var(--jewel); color: var(--on-tile); }

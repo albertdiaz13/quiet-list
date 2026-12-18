@@ -22,7 +22,8 @@
     if (/^#[0-9a-f]{6}$/.test(room || '')) {
       root.style.backgroundColor = room;
       var bar = document.querySelector('meta[name="theme-color"]');
-      if (bar) bar.content = room;
+      // the status bar as it was left: an open list's header, or the room (only while that look is the one opening)
+      if (bar) bar.content = /^#[0-9a-f]{6}$/.test(look.top || '') && look.top !== look.room && room === look.room ? look.top : room;
     }
     if (look.auto) root.style.colorScheme = theme === 'light' ? 'light' : 'dark';
   }

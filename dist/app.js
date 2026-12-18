@@ -75,7 +75,7 @@ function applyTheme() {
 }
 // What the page looks like right now, kept for the next launch: boot.js puts it back before anything is drawn.
 // (Not while a theme is on preview from Rewards: a reload then starts in the theme that is chosen.)
-function rememberLook(room) {
+function rememberLook(room, top = room) {
   if (trying) return;
   const root = document.documentElement, style = root.style;
   let look = {};
@@ -85,6 +85,7 @@ function rememberLook(room) {
   if (room) {
     look.room = room;
     look.rooms = { ...(look.rooms && typeof look.rooms === 'object' ? look.rooms : {}), [root.dataset.theme]: room };     // (one for each look: Match phone moves between two)
+    look.top = top;                    // the status bar's colour as it was left (the app reopens on the same screen)
   }
   try { storage.setItem(LOOK_KEY, JSON.stringify(look)); } catch { /* cosmetic only */ }
 }
@@ -866,7 +867,7 @@ function paintChrome(landing = false) {
   // The Lists screen has its own copy, refreshed only while it is on show, so opening a list
   // does not recolour the screen being left before the new one has covered it.
   if (homeOnShow()) tint(home, list?.color);
-  const look = `${list?.color}|${document.documentElement.dataset.theme}`;
+  const look = `${list?.color}|${document.documentElement.dataset.theme}|${headerOnTop()}`;
   if (look !== chromeShows) { chromeShows = look; afterPaint(paintBrowserChrome); }      // it reads computed styles: never inside the frame that answers a touch
 }
 // The screen that is not on show is redrawn when nothing else is going on, so it is never what a tap waits for.
@@ -893,17 +894,25 @@ function render({ flip = true, focus = null, landing = false, ...glide } = {}) {
   if ((staleHome || staleList) && !catchingUp) catchingUp = whenIdle(catchUp);
 }
 
-// Tints the phone's status bar / browser toolbar to match the open list.
+// Tints the phone's status bar / browser toolbar with the colour right under it: the room's ground on the Lists
+// screen, the list's own header when a list is open on a phone (a butter header gets a butter toolbar, and the
+// iPhone shell dark words on it). The room's ground is what boot.js paints the page with before the stylesheet.
 const themeMeta = document.querySelector('meta[name="theme-color"]');
 const paint = document.createElement('canvas').getContext('2d', { willReadFrequently: true });
+const headerOnTop = () => !wide.matches && view === 'list';
+function hexOf(color) {
+  paint.fillStyle = '#000';
+  paint.fillStyle = color;
+  paint.fillRect(0, 0, 1, 1);
+  return '#' + [...paint.getImageData(0, 0, 1, 1).data].slice(0, 3).map(v => v.toString(16).padStart(2, '0')).join('');
+}
 function paintBrowserChrome() {
   if (!themeMeta || !paint) return;
   try {
-    paint.fillStyle = getComputedStyle(document.documentElement).getPropertyValue('--bg').trim();
-    paint.fillRect(0, 0, 1, 1);
-    const [r, g, b] = paint.getImageData(0, 0, 1, 1).data;
-    themeMeta.content = '#' + [r, g, b].map(v => v.toString(16).padStart(2, '0')).join('');
-    rememberLook(themeMeta.content);
+    const room = hexOf(getComputedStyle(document.documentElement).getPropertyValue('--bg').trim());
+    const top = headerOnTop() ? hexOf(getComputedStyle(listPane).getPropertyValue('--bar-top').trim()) : room;
+    if (themeMeta.content !== top) themeMeta.content = top;
+    rememberLook(room, top);
   } catch { /* cosmetic only */ }
 }
 phoneIsLight.addEventListener('change', () => { applyTheme(); paintChrome(); });

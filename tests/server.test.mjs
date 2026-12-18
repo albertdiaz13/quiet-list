@@ -335,6 +335,27 @@ test('new changes sync through the server: insert position, move, bin and restor
   assert.deepEqual((await phone.json('GET', '/api/state')).body.doc.tally, { swept: 1, sweeps: 1, lists: 0 });
 });
 
+test('tasks brought in to a list sync through the server still marked as counted, and sweeping them counts nothing', async () => {
+  const phone = await account('bring-in');
+  const tablet = new Browser();
+  await tablet.json('POST', '/api/login', { username: 'bring-in', password: 'correct horse battery' });
+  const first = await firstList(phone);
+  const [open, done, mine] = [randomUUID(), randomUUID(), randomUUID()];
+  const bring = op({ type: 'import_tasks', listId: first.id, tasks: [{ id: open, text: 'Sample brought in, open', done: false }, { id: done, text: 'Sample brought in, done', done: true, swept: true }] });
+  let out = (await phone.json('POST', '/api/ops', { ops: [bring, op({ type: 'add_item', listId: first.id, id: mine, text: 'Sample of my own', top: true })] })).body;
+  assert.ok(out.results.every(r => r.ok));
+  let seen = (await tablet.json('GET', '/api/state')).body.doc;
+  assert.deepEqual(seen.lists[0].tasks.map(t => [t.text, t.done, t.swept === true]), [['Sample of my own', false, false], ['Sample brought in, open', false, false], ['Sample brought in, done', true, true]]);
+  // the same request again (a retry after a lost answer) adds nothing twice
+  out = (await phone.json('POST', '/api/ops', { ops: [bring] })).body;
+  assert.equal((await tablet.json('GET', '/api/state')).body.doc.lists[0].tasks.length, 3);
+  // swept from the other device, with one of the person's own finished: only that one counts
+  await tablet.json('POST', '/api/ops', { ops: [op({ type: 'update_item', listId: first.id, itemId: mine, done: true }), op({ type: 'award_sweep', listId: first.id }), op({ type: 'clear_done', listId: first.id })] });
+  seen = (await phone.json('GET', '/api/state')).body.doc;
+  assert.deepEqual(seen.tally, { swept: 1, sweeps: 0, lists: 0 });
+  assert.deepEqual(seen.trash.map(e => [e.task.text, e.task.swept === true]).sort(), [['Sample brought in, done', true], ['Sample of my own', true]]);
+});
+
 test('the assistant connector has the everyday tools and none of the account, sharing or reward powers', async () => {
   const phone = await account('toolcheck');
   const list = await firstList(phone);

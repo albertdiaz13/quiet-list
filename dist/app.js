@@ -2510,7 +2510,7 @@ function sweepDone(listId, { tile = null, pill = false } = {}) {
   const list = state.lists.find(l => l.id === listId);
   const { count, clean, finish } = sweepOf(list);
   if (!count) return false;
-  const before = sweptOf(state);
+  const before = sweptOf(state), teaching = list.tasks.some(t => t.done && t.swept !== true && hintKind(t.id));
   const ops = [{ type: 'clear_done', listId }];
   if (!isGuest(list)) ops.unshift({ type: 'award_sweep', listId });
   const onShow = list === current() && (view === 'list' || wide.matches);          // its tasks are on screen
@@ -2519,6 +2519,7 @@ function sweepDone(listId, { tile = null, pill = false } = {}) {
   // The toast lands where the pill was asking: it waits for the pill to step out rather than fading in through it.
   if (!act(ops, { toast: `Swept ${plural(count, 'done task')}`, undo: true, toastDelay: pill ? MOTION.press : 0 })) return false;
   const total = sweptOf(state);
+  if (teaching && total > before) { prefs.welcome.counted = true; savePrefs(); }        // Start here's five have counted once (plantAgain)
   if (!pill) sweepCue(count, clean);                                  // (a pull has already answered, at the moment it was let go)
   render({ flip: false });
   // swept clean: until its card has been and gone, the list's rest shows the noise (three rows of waves) that will settle
@@ -6115,7 +6116,7 @@ $('join-form').addEventListener('submit', async event => {
 /* ---------- the first run: "Start here" ---------- */
 // `prefs.welcome` (on this device only): { ids: { list, right, add, drag, left, sweep } of the Start here list,
 // hinted: [the kinds whose hint has played], met: true once Settings or a list's options (where Sharing is) have been
-// opened, examples: [the list ids "See an example" added] }.
+// opened, examples: [the list ids "See an example" added], counted: true once a sweep has counted its teaching tasks }.
 function welcomeIds() {
   const ids = prefs.welcome?.ids;
   return ids && typeof ids === 'object' && typeof ids.list === 'string' ? ids : null;
@@ -6348,10 +6349,12 @@ $('see-example').addEventListener('click', () => {
   showHome({ fold: true });
 });
 // Settings → About: Start here again, at the top, with its hints. The one already here is used (its teaching tasks
-// open again, any that are gone come back first); only when it has gone is a new one put beside whatever is there.
+// open again, any that are gone come back first), or the one in Recently deleted; only when it has gone from there
+// too is a new one put beside whatever is there.
 $('replay-welcome').addEventListener('click', () => {
   const ids = welcomeIds(), there = ids && state.lists.find(l => l.id === ids.list && !isGuest(l));
-  if (there) replayHere(there); else plantAgain();
+  const binned = ids && !there && trashOf(state).find(entry => entry.kind === 'list' && entry.list?.id === ids.list);
+  if (there) replayHere(there); else if (binned) replayHere(binned.list, binned); else plantAgain();
   prefs.welcome.met = true;
   prefs.welcome.hinted = [];
   savePrefs();
@@ -6359,8 +6362,9 @@ $('replay-welcome').addEventListener('click', () => {
   sound.play('open');
   openList(prefs.welcome.ids.list, { replace: true });
 });
-function replayHere(list) {
-  const ids = { ...welcomeIds() }, ops = [];
+// `binned`: Start here's own entry in Recently deleted, which comes back first (with `list` as it was put there).
+function replayHere(list, binned = null) {
+  const ids = { ...welcomeIds() }, ops = binned ? [{ type: 'restore_trash', trashId: binned.id }] : [];
   const missing = WELCOME.filter(([kind]) => !list.tasks.some(t => t.id === ids[kind]));
   for (const [kind, onTouch, onMouse] of missing.reverse()) {
     // One swept or deleted comes back from Recently deleted as it was, so one already swept is never counted again
@@ -6375,11 +6379,14 @@ function replayHere(list) {
   if (!ops.length) return;
   const was = prefs.welcome.ids;
   prefs.welcome.ids = ids;
-  if (!act(ops, { toast: '“Start here” is ready again, at the top', undo: true })) prefs.welcome.ids = was;
+  if (!act(ops, { toast: binned ? '“Start here” is back, at the top' : '“Start here” is ready again, at the top', undo: true })) prefs.welcome.ids = was;
 }
+// A new Start here. Once the five have been counted by a sweep, the new five are marked as counted too, so deleting
+// Start here and its Recently deleted and replaying cannot be a way to earn the same clean sweep again.
 function plantAgain() {
   const was = prefs.welcome, list = plantWelcome().lists[0];
-  prefs.welcome = { ...prefs.welcome, ...(was?.examples ? { examples: was.examples } : {}) };       // (the examples are not offered twice)
+  if (was?.counted) for (const task of list.tasks) task.swept = true;
+  prefs.welcome = { ...prefs.welcome, ...(was?.examples ? { examples: was.examples } : {}), ...(was?.counted ? { counted: true } : {}) };       // (the examples are not offered twice)
   if (!act([{ type: 'import_lists', lists: [list] }, { type: 'move_list', listId: list.id, beforeId: state.lists[0].id }],
     { toast: '“Start here” is back, at the top', undo: true })) prefs.welcome = was;
 }

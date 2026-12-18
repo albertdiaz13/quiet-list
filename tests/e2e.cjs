@@ -7569,6 +7569,55 @@ const bvMarks = async page => {
     await page.tap('#toast-undo'); await page.waitForTimeout(600);
     assert.deepEqual([(await stored(page)).lists.find(l => l.id === ids.list).tasks.length, (await stored(page)).trash.length], [0, 5]);
   });
+  // The same with Start here deleted after its sweep: Replay brings the list back from Recently deleted with its five,
+  // still counted; and once Recently deleted is emptied, the new five it plants are counted already too.
+  await run('[z-seams] Replay the welcome after Start here was deleted counts nothing again, from Recently deleted or after it is emptied', { ...devices['iPhone 13'], firstRun: true }, async page => {
+    const sweepAll = async () => {
+      for (let i = 0; i < 5; i++) { await page.tap('#open .row:nth-child(1) .check'); await page.waitForTimeout(450); }
+      await page.tap('#clear-done'); await page.waitForTimeout(1500);
+      if (await page.isVisible('#sweep-card')) { await page.tap('#sweep-card'); await page.waitForTimeout(600); }
+      if (await page.isVisible('#unlock-later')) { await page.tap('#unlock-later'); await page.waitForTimeout(2500); }
+    };
+    const settings = async () => { await goHome(page); await page.tap('#open-settings'); await page.waitForTimeout(500); };
+    const replay = async () => { await settings(); await page.locator('#replay-welcome').scrollIntoViewIfNeeded(); await page.tap('#replay-welcome'); await page.waitForTimeout(1200); };
+    const deleteStartHere = async () => {
+      await page.click('#list-more'); await page.waitForTimeout(400);
+      await page.click('#list-delete'); await page.waitForTimeout(300);
+      await page.click('#list-confirm-yes'); await page.waitForTimeout(900);
+    };
+    const ids = (await welcomePrefs(page)).ids;
+    await sweepAll();
+    assert.deepEqual(await tallies(page), [5, 1], 'the first clean sweep counts');
+    await goHome(page);
+    await page.click('#home-add'); await page.waitForTimeout(500);
+    await page.fill('#list-name', 'Sample spare'); await page.click('#list-save'); await page.waitForTimeout(900);
+    await goHome(page);
+    await page.click(`#lists .tile-row[data-id="${ids.list}"] .tile-open`); await page.waitForTimeout(900);
+    await deleteStartHere();
+    assert.equal((await stored(page)).lists.some(l => l.id === ids.list), false, 'Start here is deleted');
+    await replay();
+    assert.equal(await page.textContent('#title'), 'Start here');
+    assert.deepEqual(await openTexts(page), START_HERE, 'all five open again, in order');
+    const back = (await stored(page)).lists.find(l => l.id === ids.list);
+    assert.deepEqual(back.tasks.map(t => [t.id, t.swept === true]), ['right', 'add', 'drag', 'left', 'sweep'].map(kind => [ids[kind], true]), 'the same list and tasks, back from Recently deleted, still counted');
+    assert.equal((await stored(page)).lists[0].id, ids.list, 'at the top');
+    await sweepAll();
+    assert.deepEqual(await tallies(page), [5, 1], 'sweeping them again counts nothing');
+    // gone from Recently deleted as well: the five planted anew are counted already
+    await deleteStartHere();
+    await settings();
+    await page.locator('#open-trash').scrollIntoViewIfNeeded(); await page.tap('#open-trash'); await page.waitForTimeout(600);
+    await page.tap('#trash-empty'); await page.waitForTimeout(300); await page.tap('#trash-confirm-yes'); await page.waitForTimeout(400);
+    assert.equal((await stored(page)).trash?.length ?? 0, 0, 'Recently deleted is empty');
+    await page.evaluate(() => document.getElementById('trash-dialog').close()); await page.waitForTimeout(400);
+    await page.evaluate(() => document.getElementById('settings-dialog').close()); await page.waitForTimeout(400);
+    await replay();
+    assert.deepEqual(await openTexts(page), START_HERE);
+    assert.ok((await stored(page)).lists[0].tasks.every(t => t.swept === true), 'the new five are marked as counted');
+    await sweepAll();
+    assert.deepEqual(await tallies(page), [5, 1], 'and sweeping them counts nothing either');
+    assert.equal(await page.isVisible('#moment'), false, 'and no card says it did');
+  });
   // A list brought in from another app can hold thousands: its counts are written as Rewards writes its numbers.
   const zBig = (second = false) => {
     const now = new Date(), today = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;

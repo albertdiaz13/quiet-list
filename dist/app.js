@@ -3,6 +3,7 @@ import { createLocalStore, safeStorage } from './store.js';
 import { createAccountSync, api } from './sync.js';
 import { createAccountTools } from './account.js';
 import { createSound, SOUND_PACKS } from './sound.js';
+import { readImport, planImport, matchFor, nameFromFile } from './importers.js';
 import { REWARD_LADDER, REWARD_KINDS, isUnlocked, rungOf, progressTo, earnedBetween, starsAt } from './rewards.js';
 import { MOTION, afterMotion, riseIn, shownTransform, shownY, speedometer, rubberBand, rollText, writeCount, growClip } from './motion.js';
 
@@ -4932,6 +4933,164 @@ $('paste-form').addEventListener('submit', event => {
   render({ delay: calm.matches ? 0 : 120 });          // (they arrive one after another as the sheet clears; the rest make room)
 });
 $('paste-open').addEventListener('click', () => { listDialog.close(); openPaste(''); });
+
+/* ---------- bring your lists: another app's lists, read on this device, looked over, then brought in with one Undo ---------- */
+const bringDialog = $('bring-dialog');
+const BRING_FILE_MAX = 5 * 1024 * 1024;
+let bringing = null;              // while the preview is up: what was read ({ kind, lists, left, from })
+let bringMerge = false;
+// Opens the sheet at its first step. Settings calls it; so can anything else that offers to bring lists in.
+function openImport() {
+  if (editingId) finishEdit({ refocus: false });
+  bringing = null;
+  bringMerge = false;
+  $('bring-text').value = '';
+  $('bring-error').textContent = '';
+  bringStep('source', { instant: true });
+  openSheet(bringDialog);
+}
+// The two steps share one sheet: the next one comes in from the side it lies on, the way a page turns.
+function bringStep(step, { instant = false, back = false } = {}) {
+  const source = step === 'source';
+  $('bring-source').hidden = !source;
+  $('bring-preview').hidden = source;
+  $('bring-back').hidden = source;
+  $('bring-cancel').hidden = !source;
+  $('bring-body').scrollTop = 0;
+  syncBringGo();
+  if (instant) return;
+  const shown = $(source ? 'bring-source' : 'bring-preview');
+  shown.animate(calm.matches ? [{ opacity: 0 }, { opacity: 1 }] : [{ opacity: 0, transform: `translateX(${back ? -28 : 28}px)` }, { opacity: 1, transform: 'none' }],
+    { duration: calm.matches ? 120 : MOTION.move, easing: MOTION.out });
+}
+const bringPlan = () => planImport(state, bringing.lists, { merge: bringMerge });
+function syncBringGo() {
+  const go = $('bring-go');
+  if (!bringing) { go.textContent = 'Look it over'; go.disabled = !$('bring-text').value.trim(); return; }
+  const plan = bringPlan();
+  const tasks = plan.added.reduce((n, a) => n + a.tasks, 0), fresh = plan.added.filter(a => !a.merged && a.tasks).length;
+  go.textContent = fresh ? `Bring in ${plural(fresh, 'list')}` : `Add ${plural(tasks, 'task')}`;
+  go.disabled = !tasks;
+}
+const KIND_WORDS = { todoist: 'a Todoist export', csv: 'a CSV file', text: 'text, one task per line' };
+function readBring(text, { name = '', from = '' } = {}) {
+  const found = readImport(text, { name });
+  if (!found.lists.length) {
+    $('bring-error').textContent = from ? `No tasks found in “${from}”. Choose a CSV file with a header row, or a text file with one task per line.`
+      : 'No tasks found in that text. Put one task on each line.';
+    refuse();
+    return;
+  }
+  $('bring-error').textContent = '';
+  bringing = { ...found, from };
+  bringMerge = false;
+  renderBring();
+  sound.play('open');
+  bringStep('preview');
+  $('bring-go').focus({ preventScroll: true });
+}
+function renderBring() {
+  $('bring-lists').replaceChildren(...bringing.lists.map((list, i) => {
+    const li = el('li', 'bring-card');
+    const name = el('input', 'field bring-name');
+    name.type = 'text'; name.value = list.name; name.maxLength = 80; name.dataset.at = String(i);
+    name.setAttribute('aria-label', `Name of list ${i + 1}`);
+    name.setAttribute('enterkeyhint', 'done');
+    const peek = list.tasks.slice(0, 3).map(t => t.text).join(' · ') + (list.tasks.length > 3 ? ` · ${list.tasks.length - 3} more` : '');
+    li.append(el('span', 'bring-dot'), name, el('p', 'bring-meta'), el('p', 'bring-peek', peek));
+    return li;
+  }));
+  const where = bringing.from ? `Read from “${bringing.from}”, as ${KIND_WORDS[bringing.kind]}.` : `Read as ${KIND_WORDS[bringing.kind]}.`;
+  $('bring-kind').textContent = `${where} Rename a list here if you like.`;
+  syncBring();
+}
+// Counts, colours, the merge switch and what stays behind, from the plan as it stands (names can change it).
+function syncBring() {
+  const plan = bringPlan();
+  const cards = [...$('bring-lists').children];
+  const matching = bringing.lists.filter(list => matchFor(state, list.name.trim() || 'Imported')).length;
+  $('bring-merge-row').hidden = !matching;
+  $('bring-merge').setAttribute('aria-checked', String(bringMerge));
+  $('bring-merge-note').textContent = matching === 1 ? 'One of these has the name of a list you already have. Off, it arrives as a new list.'
+    : `${matching} of these have the names of lists you already have. Off, they arrive as new lists.`;
+  let lists = 0, tasks = 0;
+  bringing.lists.forEach((list, i) => {
+    const card = cards[i], got = plan.added.find(a => a.at === i);
+    const dot = card.querySelector('.bring-dot'), meta = card.querySelector('.bring-meta');
+    card.classList.toggle('out', !got?.tasks);
+    if (!got?.tasks) { dot.style.background = ''; meta.textContent = 'Does not fit: a hundred lists is the most.'; return; }
+    const [, l, c, h] = colourOf(got.color);
+    dot.style.background = `oklch(${l} ${c} ${h})`;
+    const kept = list.tasks.slice(0, got.tasks);
+    const done = kept.filter(t => t.done).length, dated = kept.filter(t => t.due).length, stepped = kept.filter(t => t.steps?.length).length;
+    const parts = [plural(got.tasks, 'task'), done && `${done} done`, dated && `${dated} with dates`, stepped && `${stepped} with steps`].filter(Boolean);
+    meta.textContent = got.merged ? `Adds ${plural(got.tasks, 'task')} to your “${got.name}”` : parts.join(' · ');
+    lists += 1; tasks += got.tasks;
+  });
+  $('bring-count').textContent = `${plural(lists, 'list')}, ${plural(tasks, 'task')}`;
+  const left = [];
+  const { notes = 0, repeats = 0 } = bringing.left;
+  if (notes || repeats) left.push(`Left behind: ${[notes && plural(notes, 'note'), repeats && `${repeats} repeating ${repeats === 1 ? 'date' : 'dates'}`].filter(Boolean).join(' and ')}. Their tasks come across without them.`);
+  if (plan.cut) left.push(`${plural(plan.cut, 'task')} ${plan.cut === 1 ? 'is' : 'are'} more than one go can carry. Bring ${plan.cut === 1 ? 'it' : 'them'} in from a smaller file.`);
+  $('bring-left').textContent = left.join(' ');
+  $('bring-left').hidden = !left.length;
+  syncBringGo();
+}
+async function readBringFile(file) {
+  if (!file) return;
+  const from = file.name || 'that file';
+  if (file.size > BRING_FILE_MAX) { $('bring-error').textContent = `“${from}” is larger than 5 MB. Export one project or list at a time.`; refuse(); return; }
+  let text;
+  try {
+    const bytes = new Uint8Array(await file.arrayBuffer());
+    // spreadsheet programs often save CSV as UTF-16, marked by its first two bytes
+    const encoding = bytes[0] === 0xff && bytes[1] === 0xfe ? 'utf-16le' : bytes[0] === 0xfe && bytes[1] === 0xff ? 'utf-16be' : 'utf-8';
+    text = new TextDecoder(encoding).decode(bytes);
+  } catch { $('bring-error').textContent = 'That file could not be read. Try choosing it again.'; refuse(); return; }
+  if (/\u0000/.test(text.slice(0, 4096))) { $('bring-error').textContent = `“${from}” is not a text file. Choose a CSV, text or Markdown file.`; refuse(); return; }
+  readBring(text, { name: nameFromFile(from), from });
+}
+$('bring-open').addEventListener('click', () => openImport());
+if (STANDALONE) $('bring-guide').hidden = true;                 // (the single-file preview has no pages beside it)
+$('bring-file-open').addEventListener('click', () => $('bring-file').click());
+$('bring-file').addEventListener('change', event => { const file = event.target.files?.[0]; event.target.value = ''; readBringFile(file); });
+$('bring-text').addEventListener('input', () => { $('bring-error').textContent = ''; syncBringGo(); });
+$('bring-back').addEventListener('click', () => { bringing = null; sound.play('back'); bringStep('source', { back: true }); });
+$('bring-merge').addEventListener('click', () => { bringMerge = !bringMerge; sound.play('toggle'); syncBring(); });
+$('bring-lists').addEventListener('input', event => {
+  const field = event.target.closest('.bring-name');
+  if (!field) return;
+  bringing.lists[Number(field.dataset.at)].name = field.value;
+  syncBring();
+});
+$('bring-lists').addEventListener('keydown', event => {
+  if (event.key === 'Enter' && event.target.matches('.bring-name')) { event.preventDefault(); event.target.blur(); }        // a name is done; it never brings everything in by surprise
+});
+$('bring-lists').addEventListener('focusout', event => {
+  const field = event.target.closest('.bring-name');
+  if (field && !field.value.trim()) { field.value = 'Imported'; bringing.lists[Number(field.dataset.at)].name = 'Imported'; syncBring(); }
+});
+$('bring-form').addEventListener('submit', event => {
+  event.preventDefault();
+  if (!bringing) { readBring($('bring-text').value); return; }
+  const plan = bringPlan();
+  try { const trial = structuredClone(state); for (const op of plan.ops) applyOp(trial, op); }      // all of it, or none of it
+  catch (error) { $('bring-left').hidden = false; $('bring-left').textContent = error.message; refuse(); return; }
+  const fresh = plan.added.filter(a => !a.merged && a.tasks), tasks = plan.added.reduce((n, a) => n + a.tasks, 0);
+  // Settings and this sheet step aside first, so the lists can be seen arriving with the Undo on show
+  for (const dialog of [bringDialog, settingsDialog]) { dialog.quietClose = true; dialog.close(); }
+  const words = fresh.length === plan.added.length ? `Brought in ${plural(fresh.length, 'list')}, ${plural(tasks, 'task')}` : `Brought in ${plural(tasks, 'task')}`;
+  if (!act(plan.ops, { toast: words, undo: true, toastDelay: 140 })) return;
+  bringing = null;
+  sound.play('add'); buzz(8);
+  if (!homeOnShow()) showHome({ focus: false });
+  render({ flip: false });
+  const arrived = new Set(plan.ops.flatMap(op => (op.type === 'import_lists' ? op.lists.map(l => l.id) : [op.listId])));
+  const tiles = [...listsEl.children].filter(tile => arrived.has(tile.dataset.id));
+  tiles[0]?.scrollIntoView({ block: 'nearest', behavior: calm.matches ? 'auto' : 'smooth' });
+  if (!calm.matches) tiles.forEach((tile, i) => tile.animate([{ opacity: 0, transform: `translateY(${MOTION.rise}px) scale(0.97)` }, { opacity: 1, transform: 'none' }],
+    { duration: MOTION.enter, delay: 120 + Math.min(i, 7) * MOTION.stagger * 1.5, easing: MOTION.out, fill: 'backwards' }));
+});
 
 /* ---------- touch: swipe up to the top edge, release to see all lists ----------
    One deliberate gesture: the finger starts in the lower part of the screen and travels all the way

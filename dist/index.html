@@ -402,6 +402,50 @@
   </form>
 </dialog>
 
+<dialog id="bring-dialog" class="sheet tall" aria-labelledby="bring-title">
+  <form id="bring-form" class="sheet-frame" autocomplete="off">
+    <header class="sheet-head">
+      <h2 id="bring-title">Bring your lists</h2>
+      <button type="button" class="icon-btn" data-close aria-label="Close"><svg><use href="#i-close"/></svg></button>
+    </header>
+    <div class="sheet-body" id="bring-body">
+      <div id="bring-source" class="bring-step">
+        <p class="lead">From Todoist, Microsoft To Do, Apple Reminders, or any list you can copy. It is read here on your device and never uploaded.</p>
+        <button type="button" id="bring-file-open" class="bring-file"><svg aria-hidden="true"><use href="#i-lists"/></svg><span>Choose a file<small>A CSV export, or a text or Markdown file</small></span></button>
+        <input type="file" id="bring-file" accept=".csv,.tsv,.txt,.md,.markdown,text/csv,text/plain,text/markdown" hidden>
+        <label for="bring-text">Or paste a list</label>
+        <textarea id="bring-text" class="field area" rows="5" maxlength="2000000" placeholder="One task per line. A line like “Groceries:” starts a new list."></textarea>
+        <p id="bring-error" class="error" role="alert"></p>
+        <details class="bring-help">
+          <summary>Where to find yours</summary>
+          <dl>
+            <dt>Todoist</dt><dd>Open a project and its ••• menu, then Manage data › Export as CSV. One file per project; the file’s name becomes the list’s name.</dd>
+            <dt>Microsoft To Do</dt><dd>Paste a list’s tasks as text, one list at a time, or choose a CSV file that has a header row. <a id="bring-guide" href="moving-from-microsoft-to-do.html?from=settings">A short guide to moving from To Do</a></dd>
+            <dt>Apple Reminders</dt><dd>Select the reminders in a list, copy them and paste them here.</dd>
+            <dt>Anything else</dt><dd>Plain lines, Markdown checklists (<code>- [x]</code> is done), or a CSV with a title column and, if you like, list, done, due and notes columns.</dd>
+          </dl>
+        </details>
+      </div>
+      <div id="bring-preview" class="bring-step" hidden>
+        <h3 id="bring-count" role="status" aria-live="polite"></h3>
+        <p id="bring-kind" class="note"></p>
+        <div id="bring-merge-row" class="setting" hidden>
+          <span id="bring-merge-label">Add to lists with the same name<small id="bring-merge-note"></small></span>
+          <button type="button" id="bring-merge" class="switch" role="switch" aria-checked="false" aria-labelledby="bring-merge-label"></button>
+        </div>
+        <ol id="bring-lists" class="bring-lists" aria-label="Lists to bring in"></ol>
+        <p id="bring-left" class="note" hidden></p>
+      </div>
+    </div>
+    <footer class="sheet-foot">
+      <button type="button" id="bring-back" class="quiet-btn" hidden>Back</button>
+      <span class="spacer"></span>
+      <button type="button" class="quiet-btn" data-close id="bring-cancel">Cancel</button>
+      <button type="submit" id="bring-go" class="solid-btn" disabled>Look it over</button>
+    </footer>
+  </form>
+</dialog>
+
 <dialog id="focus-pick-dialog" class="sheet tall hue" aria-labelledby="focus-pick-title">
   <div class="sheet-frame">
     <header class="sheet-head">
@@ -578,6 +622,7 @@
           </div>
           <p class="note">Recolours all your own lists in one matching set. Undo puts every colour back.</p>
         </fieldset>
+        <button type="button" id="bring-open" class="setting bring-row"><span>Bring your lists<small>From Todoist, Microsoft To Do, Apple Reminders or a file</small></span><svg aria-hidden="true"><use href="#i-back"/></svg></button>
         <fieldset class="setting stacked">
           <legend>Surfaces</legend>
           <div class="segmented two" id="surface-choice">

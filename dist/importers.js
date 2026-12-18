@@ -274,8 +274,8 @@ function pickColors(state, n) {
 /**
  * The changes that bring `lists` in, as one batch (one Undo). Each list either becomes a new list or, when `merge`
  * is on and you already have a list of that name, is added to the end of it. Done tasks stay done and carry the
- * `swept` mark, so sweeping them later never counts them as tasks cleared. Returns { ops, added: [{ name, color,
- * tasks, merged }], skipped, cut }: `skipped` lists did not fit (a hundred lists in all), `cut` tasks were past
+ * `swept` mark, so sweeping them later never counts them as tasks cleared. Returns { ops, added: [{ at, name, color,
+ * tasks, merged }], skipped, cut } (`at`: the list's place in `lists`): `skipped` lists did not fit (a hundred lists in all), `cut` tasks were past
  * what one import carries or what a list holds.
  */
 export function planImport(state, lists, { merge = false, newId = () => crypto.randomUUID() } = {}) {
@@ -300,22 +300,22 @@ export function planImport(state, lists, { merge = false, newId = () => crypto.r
     return out;
   };
   const colors = pickColors(state, lists.length);
-  for (const list of lists) {
+  lists.forEach((list, at) => {
     const name = importClip(list.name, IMPORT_NAME_MAX) || 'Imported';
     const into = merge ? matchFor(state, name) : null;
     if (into) {
       const tasks = fit(list.tasks, LIMITS.tasks - into.tasks.length);
       if (tasks.length) ops.push({ type: 'import_tasks', listId: into.id, tasks });
-      added.push({ name: into.name, color: into.color, tasks: tasks.length, merged: true });
-      continue;
+      added.push({ at, name: into.name, color: into.color, tasks: tasks.length, merged: true });
+      return;
     }
-    if (room <= 0) { skipped += 1; cut += list.tasks.length; continue; }
+    if (room <= 0) { skipped += 1; cut += list.tasks.length; return; }
     const made = { id: newId(), name, color: colors[fresh.length], tasks: fit(list.tasks, LIMITS.tasks) };
-    if (!made.tasks.length) continue;                         // nothing of it fitted: no empty list either
+    if (!made.tasks.length) return;                           // nothing of it fitted: no empty list either
     room -= 1;
     fresh.push(made);
-    added.push({ name, color: made.color, tasks: made.tasks.length, merged: false });
-  }
+    added.push({ at, name, color: made.color, tasks: made.tasks.length, merged: false });
+  });
   // One change per new list keeps each change small, however many lists arrive.
   for (const list of fresh) ops.push({ type: 'import_lists', lists: [list] });
   return { ops, added, skipped, cut };

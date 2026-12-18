@@ -135,6 +135,11 @@
           <div id="empty-art" class="empty-art"></div>
           <h2 id="empty-title"></h2>
           <p id="empty-text"></p>
+          <div id="empty-next" class="empty-next" hidden>
+            <button type="button" id="first-list" class="solid-btn first-list">Make your first list</button>
+            <button type="button" id="see-example" class="quiet-btn see-example">See an example</button>
+            <!-- "Bring your lists" (the importer) joins these two here, after See an example, at the merge. -->
+          </div>
         </div>
         <section id="done-wrap" aria-label="Done" hidden>
           <div class="done-head">
@@ -715,6 +720,7 @@
 
       <section id="about" aria-labelledby="about-title">
         <h3 id="about-title">About</h3>
+        <div class="stack"><button type="button" id="replay-welcome" class="row-btn">Replay the welcome</button></div>
         <div class="stack" id="about-links">
           <a id="about-privacy" class="row-btn row-link" href="privacy.html?from=settings">Privacy<svg aria-hidden="true"><use href="#i-back"/></svg></a>
           <a id="about-support" class="row-btn row-link" href="support.html?from=settings">Support<svg aria-hidden="true"><use href="#i-back"/></svg></a>

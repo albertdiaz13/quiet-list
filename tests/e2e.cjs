@@ -27,6 +27,9 @@ const CUE_RECORDER = () => {
   document.addEventListener('quiet:finale', e => window.__finales.push(e.detail.kind + (e.detail.shown ? '' : ':still')));
 };
 const cues = page => page.evaluate(() => window.__cues.splice(0));
+// A device that has used the app before (it has settings): it opens in the sample lists, as every scenario but the
+// first-run ones expects. A device with nothing stored starts in "Start here" instead.
+const USED_BEFORE = () => { if (!localStorage.getItem('quiet-list-ui')) localStorage.setItem('quiet-list-ui', '{}'); };
 let base;
 let e2e = null;            // the test server's database, app and the pushes it sent (reminders scenario)
 const openTexts = page => page.$$eval('#open .row .t, #open .row .edit-text', nodes => nodes.map(n => n.value ?? n.textContent));
@@ -55,10 +58,11 @@ async function finger(page, points, { hold = 0, steps = 10 } = {}) {
 async function run(name, contextOptions, body, url = '/') {
   if (process.env.ONLY && !new RegExp(process.env.ONLY, 'i').test(name)) return;      // ONLY=theme node tests/e2e.cjs
   const browser = await chromium.launch();
-  const { theme, fixture, expected, ...deviceOptions } = contextOptions;       // `expected`: console messages the scenario causes on purpose
+  const { theme, fixture, expected, firstRun, ...deviceOptions } = contextOptions;       // `expected`: console messages the scenario causes on purpose
   const context = await browser.newContext(deviceOptions);
   if (fixture) await context.addInitScript(doc => { if (!localStorage.getItem('quiet-list-v1')) localStorage.setItem('quiet-list-v1', doc); }, JSON.stringify(fixture));
   if (contextOptions.theme) await context.addInitScript(theme => { if (!localStorage.getItem('quiet-list-ui')) localStorage.setItem('quiet-list-ui', JSON.stringify({ theme })); }, contextOptions.theme);
+  if (!firstRun) await context.addInitScript(USED_BEFORE);
   await context.addInitScript(CUE_RECORDER);
   const page = await context.newPage();
   const problems = [];
@@ -429,6 +433,7 @@ async function accountFlows() {
   const problems = [];
   const device = async (name, options, url = base + '/') => {
     const context = await browser.newContext(options);
+    await context.addInitScript(USED_BEFORE);
     await context.addInitScript(CUE_RECORDER);
     const page = await context.newPage();
     page.on('console', m => { if (m.type() === 'error' && !/ERR_INTERNET_DISCONNECTED|Failed to load resource: the server responded with a status of 401/.test(m.text())) problems.push(`${name}: ${m.text()}`); });
@@ -3765,6 +3770,7 @@ const storeSafety = async page => {
   const others = [];
   const secondDevice = async name => {               // another phone, signed in to the same account
     const context = await page.context().browser().newContext(phone);
+    await context.addInitScript(USED_BEFORE);
     const p = await context.newPage();
     p.problems = [];
     p.on('pageerror', e => p.problems.push(e.message));
@@ -4013,6 +4019,7 @@ const storeSafety = async page => {
     assert.equal((await fetch(base + '/api/signup', { method: 'POST', headers: { 'content-type': 'application/json', 'x-quiet': '1' }, body: JSON.stringify({ username: name, password, setupCode: SETUP }) })).status, 201);
   }
   const sameBrowser = await page.context().browser().newContext(phone);
+  await sameBrowser.addInitScript(USED_BEFORE);
   const tab = await sameBrowser.newPage(), otherTab = await sameBrowser.newPage();
   for (const p of [tab, otherTab]) { p.problems = []; p.on('pageerror', e => p.problems.push(e.message)); others.push(p); }
   const accountRequests = [];

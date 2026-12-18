@@ -5,6 +5,7 @@ import { createAccountTools } from './account.js';
 import { createSound, SOUND_PACKS } from './sound.js';
 import { REWARD_LADDER, REWARD_KINDS, isUnlocked, rungOf, progressTo, earnedBetween, starsAt } from './rewards.js';
 import { MOTION, afterMotion, riseIn, shownTransform, shownY, speedometer, rubberBand, rollText, writeCount, growClip } from './motion.js';
+import { welcome, WELCOME, example } from './model.js';
 
 const $ = id => document.getElementById(id);
 const ICONS = ['✨', '🏠', '🛒', '💼', '🎁', '📚', '🎯', '💡', '🌱', '🏃', '🍳', '✈️', '🎨', '🎵', '💰', '🧹', '🐾', '❤️', '🎉', '🧠', '📌', '🔧', '🌙', '☀️'];
@@ -39,7 +40,11 @@ const storage = safeStorage();
 const store = createLocalStore(storage);
 const calm = matchMedia('(prefers-reduced-motion: reduce)');
 const wide = matchMedia('(min-width: 900px)');
+const STANDALONE = false;      // the single-file preview build flips this: no server, no offline shell
 
+// A first run: this device has kept nothing of the app's yet (no lists, settings, look or account). Read before
+// anything is written, since starting writes the look.
+const firstRun = ![STORAGE_KEY, UI_KEY, LOOK_KEY, 'quiet-list-account'].some(key => storage.getItem(key) != null);
 const loaded = store.load();
 let state = loaded.state;
 // Account mode: lists come from the server (with an on-device copy). Local mode: this browser only.
@@ -52,6 +57,13 @@ if (resumed) { account = { username: resumed }; state = sync.current(); }
 let prefs = {};
 try { prefs = JSON.parse(storage.getItem(UI_KEY)) || {}; } catch { prefs = {}; }
 if (typeof prefs !== 'object' || Array.isArray(prefs)) prefs = {};       // a damaged value (a bare word or number) must not stop the app starting: it writes to prefs as it starts
+// The first run opens in "Start here" (model.js), one real list that teaches by doing, not in the sample lists (the
+// single-file preview keeps those; Settings → About → Replay the welcome works everywhere). Until it is changed it is
+// not stored, as the sample lists were not, so the next launch plants it again from the ids kept in `prefs.welcome`.
+if (!resumed && !STANDALONE && (firstRun || (welcomeIds() && !localListsExist()))) {
+  state = plantWelcome(firstRun ? null : welcomeIds());
+  try { storage.setItem(UI_KEY, JSON.stringify(prefs)); } catch { /* preference only */ }
+}
 // Per-device preferences: sound is on unless Quiet mode switched it off (stored as `sound: false`), in the chosen pack; dark is the default look.
 const sound = createSound({ enabled: prefs.sound !== false, pack: prefs.sounds });
 const phoneIsLight = matchMedia('(prefers-color-scheme: light)');
@@ -168,7 +180,7 @@ const sweptClean = list => !list.tasks.length && trashOf(state).some(entry => en
 const emptyKind = list => (list.tasks.length ? 'done' : sweptClean(list) ? 'quiet' : 'fresh');
 function emptyWords(list) {
   if (list.tasks.length) return ['All done', touchFirst.matches ? 'Pull up to sweep clean' : 'Press Sweep clean'];
-  if (sweptClean(list)) return ['All quiet', 'Swept clean. Nothing is waiting here.'];
+  if (sweptClean(list)) return ['All quiet', isStartHere(list) ? 'That is the whole trick: finish, then sweep.' : 'Swept clean. Nothing is waiting here.'];
   let sum = 0;
   for (const ch of list.id) sum = (sum + ch.charCodeAt(0)) % 997;
   return FRESH_WORDS[sum % FRESH_WORDS.length];
@@ -686,6 +698,7 @@ function renderList({ landing = false } = {}) {
   [$('empty-title').textContent, $('empty-text').textContent] = emptyWords(list);
   const rest = emptyKind(list);
   if ($('empty').dataset.kind !== rest) { $('empty').dataset.kind = rest; $('empty').classList.remove('settle', 'unsettled'); $('empty-art').replaceChildren(emptyArt(rest)); }
+  welcomeRest(list);
 
   $('done-wrap').hidden = !doneTasks.length;
   const toggle = $('done-toggle');
@@ -1887,6 +1900,7 @@ function ghostPane(list) {
     const empty = el('div', 'empty'); const art = el('div', 'empty-art'); art.append(emptyArt(emptyKind(list)));
     empty.dataset.kind = emptyKind(list);
     empty.append(art, el('h2', '', title), el('p', '', text));
+    ghostNext(empty, list);
     body.append(empty);
   }
   if (done.length) {
@@ -3354,7 +3368,7 @@ function renderSyncLine(status = {}) {
     if (status.signedOut ?? sync.isSignedOut()) { text = 'Signed out. Changes are kept on this device.'; button = 'Sign in again'; }
     else if (status.online === false) text = waiting ? `Offline. ${plural(waiting, 'change')} waiting to sync.` : 'Offline. Showing the last synced lists.';
     else text = waiting ? 'Syncing…' : `Synced to your account (${account.username}).`;
-  } else if (server) button = 'Sign in to sync';
+  } else if (server && !accountsUnmet()) button = 'Sign in to sync';
   else text = 'Saved in this browser only. No account, no sync.';
   if (line.textContent !== text) {
     if (line.textContent && !calm.matches) line.animate([{ opacity: 0.35 }, { opacity: 1 }], { duration: 120, easing: 'linear' });
@@ -3462,7 +3476,7 @@ function leaveAccount(keep = null) {
   sync.stop({ forget: true });                   // removes the account copy from this device; local lists were never touched
   account = null;
   editingId = null;
-  state = keep ?? store.load().state;
+  state = keep ?? localState();
   activeId = state.lists[0].id;
   hideToast();
   render({ flip: false });
@@ -5380,6 +5394,209 @@ $('join-form').addEventListener('submit', async event => {
   finally { submit.disabled = false; }
 });
 
+/* ---------- the first run: "Start here" ---------- */
+// `prefs.welcome` (on this device only): { ids: { list, right, add, drag, left, sweep } of the Start here list,
+// hinted: [the kinds whose hint has played], met: true once Settings or a list's options (where Sharing is) have been
+// opened, examples: [the list ids "See an example" added] }.
+function welcomeIds() {
+  const ids = prefs.welcome?.ids;
+  return ids && typeof ids === 'object' && typeof ids.list === 'string' ? ids : null;
+}
+// A Start here list: again with the kept ids (as it was), or new. Returns the document it is the one list of.
+function plantWelcome(ids = null) {
+  let doc;
+  try { doc = welcome(ids ?? {}); } catch { doc = welcome(); }
+  const list = doc.lists[0];
+  prefs.welcome = { ...(ids ? prefs.welcome : {}), ids: { list: list.id, ...Object.fromEntries(WELCOME.map(([kind], i) => [kind, list.tasks[i].id])) } };
+  return doc;
+}
+// This browser's own lists: as stored; or, with nothing stored, Start here again if this device began with it.
+function localState() {
+  return !STANDALONE && !localListsExist() && welcomeIds() ? plantWelcome(welcomeIds()) : store.load().state;
+}
+const isStartHere = list => !!list && list.id === welcomeIds()?.list;
+const hintKind = taskId => WELCOME.find(([kind]) => welcomeIds()?.[kind] === taskId)?.[0] ?? null;
+// Until Settings or Sharing has been opened, the Lists screen of a first run says nothing about accounts.
+const accountsUnmet = () => !!prefs.welcome && !prefs.welcome.met;
+for (const id of ['open-settings', 'list-more']) {
+  $(id).addEventListener('click', () => {
+    if (!accountsUnmet()) return;
+    prefs.welcome.met = true;
+    savePrefs();
+    renderSyncLine();
+  });
+}
+
+// Each teaching task shows its gesture once: a finger comes down on it and the card (or the list) moves the way the
+// gesture would, then everything goes back. One at a time, and only when nothing else is going on: never while a
+// finger is down or has just lifted, a sheet or card is up, or something is being edited. The first plays as the list
+// settles; each next one after the person has done something. Never again once its task is done. With Reduce Motion
+// none plays: each teaching task carries a small still arrow instead.
+const HINT_PAUSE = 1600;
+let hintTimer = 0, hinting = null, touchedAt = 0;
+function hintSoon(wait = HINT_PAUSE) {
+  clearTimeout(hintTimer);
+  if (nextHint()) hintTimer = setTimeout(playHint, wait);
+}
+// The first open teaching task, in the list's order, whose hint has not played. The sweep's waits until something is
+// done: before that, pulling up has nothing to sweep.
+function nextHint() {
+  const list = current();
+  if (!isStartHere(list) || calm.matches) return null;
+  const hinted = prefs.welcome.hinted ?? [], anyDone = list.tasks.some(t => t.done);
+  for (const task of list.tasks) {
+    const kind = !task.done && hintKind(task.id);
+    if (kind && !hinted.includes(kind) && (kind !== 'sweep' || anyDone)) return { task, kind };
+  }
+  return null;
+}
+function playHint() {
+  const next = nextHint();
+  if (!next) return;
+  if (document.hidden || !listOnShow() || gesture || editingId || draft || renaming || momentUp() || document.querySelector('dialog[open]')
+    || performance.now() - touchedAt < HINT_PAUSE) { hintTimer = setTimeout(playHint, HINT_PAUSE); return; }
+  const li = openEl.querySelector(`.row[data-id="${CSS.escape(next.task.id)}"]`);
+  const box = li?.getBoundingClientRect(), frame = scroller.getBoundingClientRect();
+  if (!li || box.top < frame.top || box.bottom > frame.bottom) return;          // out of sight: it waits for the next change
+  prefs.welcome.hinted = [...(prefs.welcome.hinted ?? []), next.kind];
+  savePrefs();
+  showHint(li, next.kind);
+}
+function showHint(li, kind) {
+  const card = li.querySelector(':scope > .card');
+  if (!card) return;
+  endHint();
+  const dot = el('span', 'hint-dot');
+  dot.setAttribute('aria-hidden', 'true');
+  card.append(dot);
+  li.dataset.hint = kind;
+  const T = 1700, anims = [];
+  const run = (node, frames) => { const a = node.animate(frames, { duration: T, easing: 'linear' }); anims.push(a); return a; };
+  const across = { right: 1, left: -1 }[kind] ?? 0, down = { add: 1, sweep: -1 }[kind] ?? 0;
+  // the finger: lands (a soft press), goes with the card, lifts as the card is let go
+  const lift = kind === 'drag' ? 0.78 : 0.66;
+  run(dot, [
+    { offset: 0, opacity: 0, transform: 'scale(1.35)', easing: MOTION.out },
+    { offset: 0.12, opacity: 1, transform: 'scale(1)', easing: MOTION.out },
+    { offset: kind === 'drag' ? 0.4 : 0.2, opacity: 1, transform: 'scale(0.86)', easing: MOTION.ease },
+    { offset: 0.58, opacity: 1, transform: `translateY(${down * 22}px) scale(0.86)` },
+    { offset: lift, opacity: 1, transform: `translateY(${down * 22}px) scale(0.86)`, easing: MOTION.out },
+    { offset: lift + 0.12, opacity: 0, transform: `translateY(${down * 22}px) scale(1.15)` },
+    { offset: 1, opacity: 0, transform: `translateY(${down * 22}px) scale(1.15)` },
+  ]);
+  if (across) {
+    // as a swipe: the card goes most of the way to its first stop and the strip under it shows what letting go there does
+    const strip = li.querySelector(`:scope > .reveal.${across > 0 ? 'left' : 'right'}`);
+    run(card, [
+      { offset: 0, transform: 'none' },
+      { offset: 0.2, transform: 'none', easing: MOTION.ease },
+      { offset: 0.58, transform: `translateX(${across * 58}px)` },
+      { offset: 0.66, transform: `translateX(${across * 58}px)`, easing: MOTION.drawer },      // (no overshoot: it would show the strip's colour on the far side)
+      { offset: 1, transform: 'none' },
+    ]);
+    run(strip, [{ offset: 0, opacity: 0 }, { offset: 0.26, opacity: 0 }, { offset: 0.44, opacity: 1 }, { offset: 0.72, opacity: 1 }, { offset: 0.9, opacity: 0 }, { offset: 1, opacity: 0 }]);
+  } else if (down) {
+    // as a pull: the list gives a little, as it does under a real pull, less far than the finger goes (pulled up,
+    // only once something is done)
+    run(content, [
+      { offset: 0, transform: 'none' },
+      { offset: 0.2, transform: 'none', easing: MOTION.ease },
+      { offset: 0.58, transform: `translateY(${down * 26}px)` },
+      { offset: 0.66, transform: `translateY(${down * 26}px)`, easing: MOTION.snap },
+      { offset: 1, transform: 'none' },
+    ]);
+  } else {
+    // as a hold: the card lifts once the finger has rested, travels a step down, and is set back in its place
+    run(card, [
+      { offset: 0, transform: 'none' },
+      { offset: 0.4, transform: 'none', easing: MOTION.pop },
+      { offset: 0.5, transform: 'scale(1.03)', easing: MOTION.ease },
+      { offset: 0.7, transform: 'translateY(16px) scale(1.03)' },
+      { offset: 0.78, transform: 'translateY(16px) scale(1.03)', easing: MOTION.snap },
+      { offset: 1, transform: 'none' },
+    ]);
+    hinting = { li, dot, anims, timers: [setTimeout(() => li.classList.add('lifted'), T * 0.4), setTimeout(() => li.classList.remove('lifted'), T * 0.8)] };
+  }
+  hinting ??= { li, dot, anims, timers: [] };
+  afterMotion(anims[0], () => { if (hinting?.dot === dot) endHint(); });
+}
+function endHint() {
+  if (!hinting) return;
+  const { li, dot, anims, timers } = hinting;
+  hinting = null;
+  for (const timer of timers) clearTimeout(timer);
+  for (const animation of anims) animation.cancel();
+  dot.remove();
+  delete li.dataset.hint;
+  li.classList.remove('lifted');
+}
+// A finger landing anywhere takes over at once: a hint playing stops where it is, and the next waits.
+addEventListener('pointerdown', () => { touchedAt = performance.now(); endHint(); if (nextHint()) hintSoon(); }, true);
+
+// Reduce Motion: a small still arrow beside each open teaching task, pointing the way of its gesture.
+const HINT_ARROWS = { right: 'M5 12h13M12.5 6.5L18 12l-5.5 5.5', add: 'M12 5v13M6.5 12.5L12 18l5.5-5.5', drag: 'M12 4.5v15M8 8.5l4-4 4 4M8 15.5l4 4 4-4',
+  left: 'M19 12H6M11.5 6.5L6 12l5.5 5.5', sweep: 'M12 19V6M6.5 11.5L12 6l5.5 5.5' };
+function markWelcome(list) {
+  const on = calm.matches && isStartHere(list);
+  if (!on && !openEl.querySelector('.hint-arrow')) return;
+  for (const li of openEl.children) {
+    const kind = on ? hintKind(li.dataset.id) : null, text = li.querySelector(':scope > .card > .text'), had = text?.querySelector('.hint-arrow');
+    if (had && had.dataset.kind !== kind) had.remove();
+    if (!kind || !text || had?.dataset.kind === kind) continue;
+    const svg = document.createElementNS(SVG, 'svg'), path = document.createElementNS(SVG, 'path');
+    svg.setAttribute('viewBox', '0 0 24 24'); svg.setAttribute('aria-hidden', 'true'); svg.classList.add('hint-arrow'); svg.dataset.kind = kind;
+    path.setAttribute('d', HINT_ARROWS[kind]);
+    svg.append(path);
+    text.append(svg);
+  }
+}
+
+// Swept clean, Start here offers what comes next: a list of one's own, or the examples (once; Undo offers them again).
+const welcomeQuiet = list => isStartHere(list) && emptyKind(list) === 'quiet';
+function fillNext(node, list) {
+  node.hidden = !welcomeQuiet(list);
+  if (node.hidden) return;
+  const examples = prefs.welcome.examples ?? [];
+  const others = state.lists.filter(l => !isStartHere(l) && !examples.includes(l.id) && !isGuest(l)).length;
+  node.querySelector('.first-list').textContent = others ? 'Make a new list' : 'Make your first list';
+  node.querySelector('.see-example').hidden = examples.some(id => state.lists.some(l => l.id === id));
+}
+// Called from each drawing of the open list.
+function welcomeRest(list) {
+  fillNext($('empty-next'), list);
+  markWelcome(list);
+  hintSoon();
+}
+// The same, for the list travelling in beside the open one (it must arrive looking exactly as it will be).
+function ghostNext(empty, list) {
+  if (!welcomeQuiet(list)) return;
+  const next = $('empty-next').cloneNode(true);
+  for (const node of [next, ...next.querySelectorAll('[id]')]) node.removeAttribute('id');
+  for (const button of next.querySelectorAll('button')) button.tabIndex = -1;
+  fillNext(next, list);
+  empty.append(next);
+}
+$('first-list').addEventListener('click', () => openListDialog('new'));
+$('see-example').addEventListener('click', () => {
+  const lists = example();
+  if (!act({ type: 'import_lists', lists }, { toast: `${plural(lists.length, 'example list')} added`, undo: true })) return;
+  prefs.welcome.examples = lists.map(l => l.id);
+  savePrefs();
+  sound.play('add');
+  showHome({ fold: true });
+});
+// Settings → About: Start here again, at the top, beside whatever is there (nothing is replaced), with its hints.
+$('replay-welcome').addEventListener('click', () => {
+  const was = prefs.welcome, list = plantWelcome().lists[0];
+  prefs.welcome.met = true;
+  if (!act([{ type: 'import_lists', lists: [list] }, { type: 'move_list', listId: list.id, beforeId: state.lists[0].id }],
+    { toast: '“Start here” is back, at the top', undo: true })) { prefs.welcome = was; return; }
+  savePrefs();
+  settingsDialog.close();
+  sound.play('open');
+  openList(list.id, { replace: true });
+});
+
 /* ---------- home-screen shortcuts (long-press the installed app's icon, where the phone supports it) ---------- */
 function runShortcut(kind) {
   if (kind === 'add') {
@@ -5454,7 +5671,6 @@ function arrive() {
   }
 }
 arrive();
-const STANDALONE = false;      // the single-file preview build flips this: no server, no offline shell
 if (account) sync.begin(account.username);   // start from the device copy at once, even with no connection
 const sessionReady = STANDALONE ? Promise.resolve() : checkSession();
 if (!STANDALONE && 'serviceWorker' in navigator && (location.protocol === 'https:' || ['localhost', '127.0.0.1'].includes(location.hostname))) {

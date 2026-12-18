@@ -2075,3 +2075,27 @@ dialog.sheet.leaving { z-index: 60; pointer-events: none; }
   #acct-form .sheet-foot { flex-direction: column-reverse; align-items: stretch; }
   #acct-form .sheet-foot .spacer { display: none; }
 }
+
+/* The first run ("Start here"). A teaching task's hint: a soft fingertip in the card's own ink, so it reads on every
+   card colour and style; while it plays, the row looks as it does under a real swipe or lift. */
+.hint-dot {
+  position: absolute; top: 50%; left: 34%; width: 40px; height: 40px; margin: -20px 0 0 -20px; border-radius: 50%; pointer-events: none;
+  background: color-mix(in oklch, currentColor 20%, transparent); border: 2px solid color-mix(in oklch, currentColor 42%, transparent);
+  box-shadow: 0 0 0 7px color-mix(in oklch, currentColor 7%, transparent); opacity: 0;
+}
+.row[data-hint="left"] .hint-dot { left: 66%; }
+.row[data-hint="drag"] .hint-dot { left: 50%; }
+.row[data-hint] { z-index: 2; }
+.row[data-hint="right"] { background: var(--accent); color: var(--on-accent); overflow: hidden; }
+.row[data-hint="left"] { background: var(--sunk); color: var(--ink); overflow: hidden; }
+.row[data-hint="left"] > .reveal .for-steps { opacity: 1; transform: scale(1.2); color: var(--accent); }
+.row[data-hint="drag"] > .card { transition: box-shadow var(--t-quick) var(--ease-out); }
+.row[data-hint="drag"].lifted > .card { box-shadow: var(--shadow), 0 0 0 1.5px var(--accent); }
+/* With Reduce Motion: a still arrow after the words, the way the gesture goes. */
+.hint-arrow { display: inline-block; width: 1.05em; height: 1.05em; margin-left: 0.4em; vertical-align: -0.16em; opacity: 0.62; }
+.hint-arrow path { fill: none; stroke: currentColor; stroke-width: 2.4; stroke-linecap: round; stroke-linejoin: round; }
+/* Swept clean, Start here's next steps: they come up with the words as the waves settle. */
+.empty-next { display: grid; gap: 4px; width: min(100%, 300px); margin-top: 16px; }
+.empty-next[hidden] { display: none; }
+.empty.unsettled .empty-next { opacity: 0; }
+.empty.settle .empty-next { animation: fade-in 0.6s ease-out 0.8s backwards; }

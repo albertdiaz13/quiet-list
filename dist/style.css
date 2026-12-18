@@ -415,6 +415,7 @@ kbd { font: 600 0.8em var(--font-body); padding: 1px 6px; border-radius: 6px; ba
 #app[data-view="list"] #home { transform: scale(1.06); opacity: 0; visibility: hidden; }
 #app[data-view="home"] #list { transform: scale(0.94); opacity: 0; visibility: hidden; }
 .pane { overflow: hidden; overflow: clip; }      /* clip: a pane must never become scrollable itself */
+.pane.asleep { content-visibility: hidden; }     /* a phone's screen out of view (script: sleepOffScreen): nothing in it is styled or laid out */
 .pane > * { position: relative; z-index: 1; }
 /* A travelling pane rounds its corners as it leaves the front and squares them as it arrives, so a pane at
    rest is exactly a pane: nothing is left to snap when the stand-in hands over to the real list. */

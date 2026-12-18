@@ -945,6 +945,17 @@ function autosize(area) {
 function applyView({ later = false } = {}) {
   app.dataset.view = view;
   reach(later);
+  sleepOffScreen();
+}
+// On a phone the screen out of view sleeps (style.css: .pane.asleep): every restyle of the page (a sheet opening
+// above all, which restyles everything behind it) then passes it by. It sleeps once it has finished leaving and
+// is no part of a move, and wakes as it is put on show, before anything about it is read.
+const offScreen = pane => !wide.matches && pane !== (view === 'home' ? home : listPane) && !pane.matches('.under, .morphing');
+function sleepOffScreen() {
+  for (const pane of [home, listPane]) {
+    if (!offScreen(pane)) { pane.classList.remove('asleep'); continue; }
+    if (!pane.classList.contains('asleep')) Promise.allSettled(pane.getAnimations().map(move => move.finished)).then(() => pane.classList.toggle('asleep', offScreen(pane)));
+  }
 }
 // Which screen can be reached. While a reward card is up, neither can (what is behind it is out of reach; the
 // toast's Undo is not behind it). `arrivingOnly`: mid-move, only the screen arriving is changed now.
@@ -1042,6 +1053,7 @@ function settle() {
     home.classList.add('gone'); home.classList.remove('under');
     afterPaint(() => home.classList.remove('gone'));
   }
+  sleepOffScreen();
 }
 // Starts (or turns round) the move. `to`: 'list' (tile into header) or 'home' (header into tile).
 // `place`: a last change to the page (focus, scrolling the tile into view) made once both screens are held

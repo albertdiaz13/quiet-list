@@ -1004,6 +1004,7 @@ summary { min-height: 44px; display: flex; align-items: center; cursor: pointer;
 .bring-file svg { flex: none; width: 26px; height: 26px; color: var(--accent); }
 .bring-file span { min-width: 0; }
 .bring-file small { display: block; font-weight: 400; font-size: 0.8125rem; color: var(--muted); margin-top: 2px; }
+#bring-error { margin-top: 0; }
 .bring-help { margin-top: 0; }
 .bring-help dl { font-size: 0.875rem; line-height: 1.5; padding: 0 0 8px; }
 .bring-help dt { font-weight: 700; margin-top: 10px; }

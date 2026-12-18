@@ -7,22 +7,48 @@
 import { validate, sample, STORAGE_KEY } from './model.js';
 
 // Several tabs of one browser can have the lists open at once. Each saves the whole document, so before a change
-// a tab takes in any newer save from another tab (`newer`), and the changes themselves are logged (`key-log`, the
-// last LOG_MAX) so that an Undo in one tab can put its own document back and replay what the other tabs did
-// meanwhile, instead of throwing their work away. The document itself is stored exactly as before.
-const LOG_MAX = 100;
+// a tab takes in any newer save from another tab (`newer`), and the changes themselves are logged (`key-log`) so
+// that an Undo in one tab can put its own document back and replay what the other tabs did meanwhile, instead of
+// throwing their work away. The document itself is stored exactly as before.
+//
+// The log is only for that, so it is kept short: the last LOG_MAX changes of the last LOG_KEEP_MS. A change that
+// carries whole lists, or ends something for good (emptying Recently deleted), is not kept at all, and neither is
+// anything before it: no text deleted for good stays behind in the log. What has gone is noted in one `cut` entry,
+// { seq, cut: { tab: its last change gone } }, so an Undo that needed it knows it cannot replay the other tabs.
+const LOG_MAX = 100, LOG_KEEP_MS = 10 * 60 * 1000;
+const CUT_OPS = new Set(['replace_all', 'import_lists', 'empty_trash']);
+// `log` without what is too old or too many, and without everything up to a cutting change; returns a new array.
+export function trimLog(log, now = Date.now()) {
+  let cut = log[0]?.cut ? { ...log[0], cut: { ...log[0].cut } } : null;
+  const drop = entry => {
+    cut ??= { seq: 0, cut: {} };
+    cut.seq = Math.max(cut.seq, entry.seq);
+    const gone = entry.cut ?? { [entry.tab]: entry.seq };
+    for (const [who, seq] of Object.entries(gone)) cut.cut[who] = Math.max(cut.cut[who] ?? 0, seq);
+  };
+  let kept = [];
+  for (const entry of log.slice(cut ? 1 : 0)) {
+    if (!entry || entry.cut) continue;
+    if (CUT_OPS.has(entry.op?.type)) { kept.forEach(drop); kept = []; drop(entry); continue; }
+    kept.push(entry);
+  }
+  while (kept.length && (kept.length > LOG_MAX || !(now - kept[0].at < LOG_KEEP_MS))) drop(kept.shift());
+  if (cut) cut.at = now;
+  return cut ? [cut, ...kept] : kept;
+}
 
 export function createLocalStore(storage, key = STORAGE_KEY) {
   const logKey = key + '-log';
   const tab = Math.random().toString(36).slice(2) + Date.now().toString(36);
   let seen = null;                          // the stored text as this tab last read, wrote or took in
   const readLog = () => { try { const log = JSON.parse(storage.getItem(logKey)); return Array.isArray(log) ? log : []; } catch { return []; } };
-  const writeLog = log => { try { storage.setItem(logKey, JSON.stringify(log.slice(-LOG_MAX))); } catch { try { storage.removeItem(logKey); } catch { /* the log is a help, not a must */ } } };
+  const writeLog = log => { try { storage.setItem(logKey, JSON.stringify(trimLog(log))); } catch { try { storage.removeItem(logKey); } catch { /* the log is a help, not a must */ } } };
   return {
     // Returns { state, problem }. A read failure never overwrites what is stored.
     load() {
       let raw = null;
       try {
+        if (storage.getItem(logKey)) writeLog(readLog());          // what has aged out of the log goes now, not at the next change
         raw = storage.getItem(key);
         seen = raw;
         if (raw) return { state: validate(JSON.parse(raw)), problem: null };
@@ -40,7 +66,8 @@ export function createLocalStore(storage, key = STORAGE_KEY) {
         if (ops.length) {
           const log = readLog();
           let seq = Number(log.at(-1)?.seq) || 0;
-          for (const op of ops) log.push({ seq: ++seq, tab, op });
+          const at = Date.now();
+          for (const op of ops) log.push({ seq: ++seq, tab, at, op });
           writeLog(log);
         }
         const raw = JSON.stringify(state);
@@ -62,9 +89,14 @@ export function createLocalStore(storage, key = STORAGE_KEY) {
         return state;
       } catch { return null; }
     },
-    // Undo's bookmark in the log, and the changes other tabs logged after it, oldest first.
+    // Undo's bookmark in the log, and the changes other tabs logged after it, oldest first; null when some of them
+    // are no longer in the log (another tab replaced the lists or emptied Recently deleted, or it has been too long).
     mark: () => Number(readLog().at(-1)?.seq) || 0,
-    othersSince: mark => readLog().filter(entry => entry.seq > mark && entry.tab !== tab).map(entry => entry.op),
+    othersSince(mark) {
+      const log = readLog();
+      if (log.some(entry => entry.cut && Object.entries(entry.cut).some(([who, seq]) => who !== tab && seq > mark))) return null;
+      return log.filter(entry => entry.op && entry.seq > mark && entry.tab !== tab).map(entry => entry.op);
+    },
     // This tab's own changes after the bookmark were undone: they are no longer there for another tab to replay.
     forget(mark) {
       const log = readLog();

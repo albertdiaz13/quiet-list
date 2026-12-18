@@ -323,6 +323,13 @@ function undo() {
   else {
     // this tab's document as it was, with what other tabs of the browser changed since then played over it
     const others = store.othersSince(undoSnapshot.mark);
+    if (!others) {
+      // another tab replaced the lists or emptied Recently deleted since: putting this copy back would undo that too
+      hideToast({ quick: true });
+      takeNewer();
+      showToast('Not undone: the lists were changed in another tab.');
+      return;
+    }
     store.forget(undoSnapshot.mark);
     state = undoSnapshot.state;
     for (const op of others) { try { applyOp(state, op); } catch { /* it no longer applies here */ } }

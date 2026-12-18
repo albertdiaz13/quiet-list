@@ -106,3 +106,42 @@ b, strong { font-weight: 700; }
 .foot nav a[aria-current="page"] { color: var(--ink); text-decoration: none; }
 .foot p { margin-top: 6px; }
 @media (prefers-reduced-motion: reduce) { .back:active, .go:active { transform: none; } }
+
+/* Moving from Microsoft To Do: three steps, each with a small drawing of the screen it happens on. */
+.move-steps { list-style: none; padding: 0; margin-top: 0; counter-reset: step; display: grid; gap: 0; }
+.move-steps > li { counter-increment: step; position: relative; padding-left: 52px; }
+.move-steps > li::before {
+  content: counter(step); position: absolute; left: 0; top: 36px; width: 36px; height: 36px; border-radius: 50%;
+  display: grid; place-items: center; background: var(--go); color: var(--on-go); font: 800 1.0625rem/1 var(--font-display);
+}
+.mock { margin-top: 18px; }
+.mock-screen {
+  position: relative; width: min(300px, 100%); display: grid; gap: 8px; padding: 14px; border-radius: 22px;
+  background: var(--surface); border: 1px solid var(--edge); font: 600 0.9375rem/1.25 var(--font-body);
+  box-shadow: inset 0 1px 0 oklch(1 0 0 / 0.07), 0 18px 34px -22px oklch(0 0 0 / 0.7);
+}
+.mock-bar { display: flex; align-items: center; justify-content: space-between; min-height: 30px; }
+.mock-title, .mock-h, .mock-name { font: 700 1.0625rem/1.2 var(--font-display); letter-spacing: -0.01em; }
+.mock-more { display: flex; gap: 3px; padding: 9px 8px; border-radius: 10px; background: var(--press); }
+.mock-more i { width: 4px; height: 4px; border-radius: 50%; background: var(--ink); }
+.mock-menu {
+  position: absolute; z-index: 1; right: 12px; top: 50px; min-width: 148px; display: grid; padding: 6px; border-radius: 14px;
+  background: var(--sunk); border: 1px solid var(--edge); box-shadow: 0 16px 28px -14px oklch(0 0 0 / 0.65);
+}
+.mock-menu span { padding: 8px 10px; border-radius: 9px; font-size: 0.875rem; color: var(--muted); }
+.mock-menu .on { background: var(--press); color: var(--ink); box-shadow: inset 0 0 0 1.5px var(--accent); }
+.mock-row { display: flex; align-items: center; gap: 10px; padding: 11px 12px; border-radius: 12px; background: var(--sunk); }
+.mock-ring { flex: none; width: 16px; height: 16px; border-radius: 50%; border: 2px solid var(--muted); }
+.mock-sheet { padding-top: 8px; }
+.mock-grab { justify-self: center; width: 36px; height: 4px; border-radius: 2px; background: var(--muted); opacity: 0.45; }
+.mock-area { display: grid; gap: 3px; padding: 10px 12px; border-radius: 12px; border: 1.5px solid var(--accent); background: var(--sunk); font-weight: 500; }
+.mock-area span:first-child { font-weight: 700; }
+.mock-caret { display: inline-block; width: 2px; height: 1.05em; margin-left: 1px; vertical-align: -0.15em; background: var(--accent); animation: mock-caret 1.1s steps(1) infinite; }
+@keyframes mock-caret { 50% { opacity: 0; } }
+.mock-go { justify-self: end; padding: 9px 16px; border-radius: 13px; background: var(--go); color: var(--on-go); font-weight: 700; font-size: 0.875rem; }
+.mock-card { display: grid; grid-template-columns: 12px minmax(0, 1fr); align-items: center; column-gap: 10px; row-gap: 2px; padding: 11px 12px; border-radius: 14px; background: var(--sunk); }
+.mock-dot { width: 12px; height: 12px; border-radius: 50%; background: oklch(0.8 0.1 235); }
+.mock-meta, .mock-peek { grid-column: 2; font-size: 0.8125rem; }
+.mock-meta { margin-top: 4px; }
+.mock-peek { color: var(--muted); font-weight: 500; }
+@media (prefers-reduced-motion: reduce) { .mock-caret { animation: none; } }

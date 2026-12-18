@@ -708,6 +708,22 @@ export function applyOp(state, op, now = Date.now()) {
       }
       return state;
     }
+    case 'import_tasks': {
+      // Adds tasks to the end of one of your lists (lists brought in from another app, merged into the list of the
+      // same name). Never overwrites; a task whose id is already on the list was added by an earlier try.
+      const target = list();
+      if (!Array.isArray(op.tasks) || op.tasks.length > LIMITS.tasks) throw Error('Invalid change.');
+      for (const task of op.tasks) {
+        if (!task || !okId(task.id) || typeof task.text !== 'string' || !task.text.trim() || task.text.length > LIMITS.text
+          || typeof task.done !== 'boolean') throw Error('Invalid change.');
+      }
+      for (const task of op.tasks) {
+        if (target.tasks.some(t => t.id === task.id)) continue;                                // already applied
+        if (target.tasks.length >= LIMITS.tasks) throw Error('That list is full.');
+        target.tasks.push(revive(state, task));
+      }
+      return state;
+    }
     case 'replace_all': {
       const doc = validate(structuredClone(op.doc));
       state.version = SCHEMA_VERSION;

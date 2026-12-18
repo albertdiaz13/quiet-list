@@ -5804,6 +5804,153 @@ const motionAutoBoot = async page => {
     await page.waitForTimeout(4400);
     assert.equal(await up(), false, 'it still leaves by itself');
   });
+  // ---- [f5] Bring your lists: other apps' lists read on the device, looked over, brought in with one Undo ----
+  const bringStored = page => page.evaluate(() => JSON.parse(localStorage.getItem('quiet-list-v1')));
+  const bringOpen = async (page, tap) => {
+    await goHome(page);
+    await tap('#open-settings'); await page.waitForTimeout(450);
+    await page.$eval('#bring-open', n => n.scrollIntoView({ block: 'center' }));
+    await tap('#bring-open'); await page.waitForTimeout(500);
+    assert.equal(await isOpen(page, 'bring-dialog'), true);
+  };
+  const bringPaste = async page => {
+    const tap = sel => page.tap(sel);
+    await bringOpen(page, tap);
+    assert.equal(await isOpen(page, 'settings-dialog'), true, 'Settings waits underneath');
+    assert.equal(await page.isDisabled('#bring-go'), true, 'nothing to look at yet');
+    const before = await bringStored(page);
+    const weekend = before.lists.find(l => l.name === 'Weekend');
+    await page.fill('#bring-text', 'weekend:\n- [ ] Clean the bike chain\n- [x] Book the campsite\n\nPacking\n☐ Head torch\n  ☐ Spare batteries\n☑ Tent pegs\n✓ Rain jacket');
+    await tap('#bring-go'); await page.waitForTimeout(40);
+    const moves = await page.$eval('#bring-preview', n => n.getAnimations().map(a => JSON.stringify(a.effect.getKeyframes())).join());
+    assert.match(moves, /translateX/, 'the preview comes in from the side it lies on');
+    await page.waitForTimeout(400);
+    assert.equal(await page.isVisible('#bring-preview'), true);
+    assert.equal(await page.isVisible('#bring-source'), false);
+    assert.equal(await page.textContent('#bring-count'), '2 lists, 5 tasks');
+    assert.match(await page.textContent('#bring-kind'), /Read as text/);
+    assert.deepEqual(await page.$$eval('.bring-meta', n => n.map(m => m.textContent)), ['2 tasks · 1 done', '3 tasks · 2 done · 1 with steps']);
+    assert.equal(await page.isVisible('#bring-merge-row'), true, 'a list of that name exists');
+    assert.equal(await page.getAttribute('#bring-merge', 'aria-checked'), 'false', 'merging is the person’s choice');
+    assert.equal(await page.textContent('#bring-go'), 'Bring in 2 lists');
+    await tap('#bring-merge'); await page.waitForTimeout(150);
+    assert.equal((await page.$$eval('.bring-meta', n => n.map(m => m.textContent)))[0], 'Adds 2 tasks to your “Weekend”');
+    assert.equal(await page.textContent('#bring-go'), 'Bring in 1 list');
+    // a name can be changed; Enter keeps the name and brings nothing in by surprise
+    await page.fill('.bring-card:nth-child(2) .bring-name', 'Camping kit');
+    await page.press('.bring-card:nth-child(2) .bring-name', 'Enter');
+    assert.equal(await isOpen(page, 'bring-dialog'), true);
+    const overflow = await page.evaluate(() => document.getElementById('bring-body').scrollWidth - document.getElementById('bring-body').clientWidth);
+    assert.ok(overflow <= 0, 'nothing runs off the side of the sheet');
+    // Back keeps what was pasted
+    await tap('#bring-back'); await page.waitForTimeout(350);
+    assert.match(await page.inputValue('#bring-text'), /Clean the bike chain/);
+    await tap('#bring-go'); await page.waitForTimeout(400);
+    await tap('#bring-merge'); await page.fill('.bring-card:nth-child(2) .bring-name', 'Camping kit');
+    await page.evaluate(() => document.activeElement.blur());
+    await tap('#bring-go'); await page.waitForTimeout(800);
+    assert.equal(await isOpen(page, 'bring-dialog'), false);
+    assert.equal(await isOpen(page, 'settings-dialog'), false, 'Settings steps aside so the lists are seen arriving');
+    assert.equal(await page.getAttribute('#app', 'data-view'), 'home');
+    assert.match(await page.textContent('#toast-text'), /^Brought in 5 tasks$/);
+    const after = await bringStored(page);
+    const merged = after.lists.find(l => l.id === weekend.id), kit = after.lists.find(l => l.name === 'Camping kit');
+    assert.deepEqual(merged.tasks.slice(0, weekend.tasks.length).map(t => t.id), weekend.tasks.map(t => t.id), 'added after the tasks already there');
+    assert.deepEqual(merged.tasks.slice(weekend.tasks.length).map(t => [t.text, t.done]), [['Clean the bike chain', false], ['Book the campsite', true]]);
+    assert.deepEqual(kit.tasks.map(t => [t.text, t.done, t.steps?.map(x => x.text) ?? []]), [['Head torch', false, ['Spare batteries']], ['Tent pegs', true, []], ['Rain jacket', true, []]]);
+    assert.ok(kit.tasks.filter(t => t.done).every(t => t.swept === true), 'done tasks arrive done and are never counted as cleared');
+    assert.deepEqual(after.tally ?? null, before.tally ?? null, 'nothing earned by bringing lists in');
+    assert.equal(await page.locator(`#lists .tile-row[data-id="${kit.id}"]`).count(), 1);
+    await tap('#toast-undo'); await page.waitForTimeout(500);
+    assert.deepEqual((await bringStored(page)).lists, before.lists, 'one Undo takes the whole import back');
+  };
+  const bringFiles = async page => {
+    const tap = sel => page.click(sel);
+    await bringOpen(page, tap);
+    const csv = ['TYPE,CONTENT,DESCRIPTION,PRIORITY,INDENT,AUTHOR,RESPONSIBLE,DATE,DATE_LANG,TIMEZONE',
+      'section,Kitchen,,,,,,,,', 'task,Descale the kettle,Use the citric one,4,1,Sam (1),,2027-01-08,en,Europe/London', 'task,Buy descaler,,4,2,Sam (1),,,en,Europe/London',
+      'task,Wipe the hob,,1,1,Sam (1),,every saturday,en,Europe/London'].join('\n');
+    // a file that is not text, and one with nothing in it, are turned away with a reason
+    await page.setInputFiles('#bring-file', { name: 'photo.csv', mimeType: 'text/csv', buffer: Buffer.from([0x89, 0x50, 0x4e, 0x47, 0, 0, 0, 0x0d]) });
+    await page.waitForTimeout(250);
+    assert.match(await page.textContent('#bring-error'), /“photo.csv” is not a text file/);
+    await page.setInputFiles('#bring-file', { name: 'empty.txt', mimeType: 'text/plain', buffer: Buffer.from('\n\n  \n') });
+    await page.waitForTimeout(250);
+    assert.match(await page.textContent('#bring-error'), /No tasks found in “empty.txt”/);
+    assert.equal(await page.isVisible('#bring-source'), true);
+    // Todoist's export, saved as UTF-16 by a spreadsheet program on the way
+    await page.setInputFiles('#bring-file', { name: 'Home_chores.csv', mimeType: 'text/csv', buffer: Buffer.concat([Buffer.from([0xff, 0xfe]), Buffer.from(csv, 'utf16le')]) });
+    await page.waitForTimeout(500);
+    assert.equal(await page.textContent('#bring-error'), '');
+    assert.equal(await page.isVisible('#bring-preview'), true);
+    assert.match(await page.textContent('#bring-kind'), /Read from “Home_chores.csv”, as a Todoist export/);
+    assert.equal(await page.inputValue('.bring-name'), 'Home chores');
+    assert.equal(await page.textContent('.bring-meta'), '2 tasks · 1 with dates · 1 with steps');
+    assert.equal(await page.isVisible('#bring-merge-row'), false, 'no list of that name: no switch');
+    assert.equal(await page.textContent('#bring-left'), 'Left behind: 1 note, 1 section heading and 1 repeating date. Their tasks come across without them.');
+    assert.equal(await page.evaluate(() => document.activeElement.id), 'bring-go', 'the keyboard lands on the next step');
+    await page.keyboard.press('Enter'); await page.waitForTimeout(700);
+    const list = (await bringStored(page)).lists.find(l => l.name === 'Home chores');
+    assert.deepEqual(list.tasks.map(t => [t.text, t.due?.date ?? null, (t.steps ?? []).map(x => x.text)]), [['Descale the kettle', '2027-01-08', ['Buy descaler']], ['Wipe the hob', null, []]]);
+    assert.equal(await isOpen(page, 'bring-dialog'), false);
+    // the static guide is in the offline shell and reads well
+    const guide = await page.evaluate(() => fetch('moving-from-microsoft-to-do.html').then(r => r.status));
+    assert.equal(guide, 200);
+  };
+  const bringCalm = async page => {
+    const tap = sel => page.tap(sel);
+    await bringOpen(page, tap);
+    await page.fill('#bring-text', 'Errands:\n- Post the parcel\n- Pick up the dry cleaning');
+    await tap('#bring-go'); await page.waitForTimeout(20);
+    const moves = await page.$eval('#bring-preview', n => n.getAnimations().map(a => JSON.stringify(a.effect.getKeyframes())).join());
+    assert.match(moves, /opacity/, 'the step still shows it changed');
+    assert.doesNotMatch(moves, /translate/, 'with Reduce Motion the step only fades');
+    await page.waitForTimeout(300);
+    await tap('#bring-go'); await page.waitForTimeout(100);
+    const sliding = await page.evaluate(() => document.getAnimations().filter(a => /translate|scale/.test(JSON.stringify(a.effect?.getKeyframes?.() ?? []))
+      && a.effect.target?.closest?.('#lists')).length);
+    assert.equal(sliding, 0, 'the new lists appear without travel');
+    const fading = await page.evaluate(() => document.getAnimations().filter(a => a.effect.target?.closest?.('#lists') && /opacity/.test(JSON.stringify(a.effect.getKeyframes()))).length);
+    assert.ok(fading >= 1, 'they still fade in, so the new ones can be told apart');
+    await page.waitForTimeout(500);
+    assert.match(await page.textContent('#toast-text'), /Brought in 1 list, 2 tasks/);
+  };
+  await run('[f5] Bring your lists: paste, look it over, merge, rename, bring in, one Undo (phone)', { ...devices['Pixel 7'], fixture: sample() }, bringPaste);
+  await run('[f5] Bring your lists: a Todoist CSV file, a file that is not text, an empty file (desktop)', desktop, bringFiles);
+  await run('[f5] Bring your lists with Reduce Motion', { ...devices['iPhone 13'], reducedMotion: 'reduce' }, bringCalm);
+  // A CSV saved by Excel on Windows (the old Windows encoding, UK dates), with one list more than fits; Back with the
+  // keyboard; the To Do guide's way back opens the sheet again.
+  const bringWindows = async page => {
+    const tap = sel => page.click(sel);
+    const cp1252 = text => Buffer.from([...text].map(ch => ({ '€': 0x80, '“': 0x93, '”': 0x94 })[ch] ?? ch.charCodeAt(0)));
+    const file = { name: 'Tasks.csv', mimeType: 'text/csv', buffer: cp1252('Subject,Folder,Due Date\r\nCafé au lait,Shop,05/01/2027\r\nPay the € 50 deposit,Home,20/01/2027\r\nAsk about the “big” room,Trip,\r\n') };
+    await bringOpen(page, tap);
+    await page.setInputFiles('#bring-file', file); await page.waitForTimeout(500);
+    assert.equal(await page.textContent('#bring-count'), '2 lists, 2 tasks');
+    assert.deepEqual(await page.$$eval('.bring-peek', n => n.map(p => p.textContent)), ['Café au lait', 'Pay the € 50 deposit', 'Ask about the “big” room']);
+    assert.equal(await page.textContent('#bring-left'), '1 list does not fit: a hundred lists is the most.');
+    const faded = await page.$eval('.bring-card.out', card => [getComputedStyle(card).opacity, getComputedStyle(card.querySelector('.bring-meta')).opacity, getComputedStyle(card.querySelector('.bring-dot')).opacity]);
+    assert.deepEqual(faded, ['1', '1', '0.55'], 'the words that say why it does not fit stay readable');
+    await page.focus('#bring-back'); await page.keyboard.press('Enter'); await page.waitForTimeout(350);
+    assert.equal(await page.evaluate(() => document.activeElement.id), 'bring-file-open', 'Back hides itself; focus stays in the sheet');
+    // the guide, and its way back to this sheet
+    await page.click('.bring-help summary');
+    assert.match(await page.getAttribute('#bring-guide', 'href'), /from=bring$/);
+    await Promise.all([page.waitForNavigation(), page.click('#bring-guide')]);
+    assert.equal(await page.getAttribute('a.go[data-bring]', 'href'), './?shortcut=bring#overview');
+    await Promise.all([page.waitForNavigation(), page.click('a.back')]);
+    await page.waitForTimeout(800);
+    assert.equal(await isOpen(page, 'bring-dialog'), true, 'back from the guide, the sheet is open again');
+    assert.doesNotMatch(page.url(), /shortcut/);
+    await page.setInputFiles('#bring-file', file); await page.waitForTimeout(500);
+    await page.click('#bring-go'); await page.waitForTimeout(700);
+    const stored = (await bringStored(page)).lists;
+    assert.equal(stored.length, 100);
+    assert.deepEqual(stored.slice(-2).map(l => [l.name, l.tasks[0].text, l.tasks[0].due?.date]), [['Shop', 'Café au lait', '2027-01-05'], ['Home', 'Pay the € 50 deposit', '2027-01-20']]);
+  };
+  const crowded = sample();
+  while (crowded.lists.length < 98) crowded.lists.push({ ...structuredClone(crowded.lists[0]), id: `crowd-${crowded.lists.length}`, name: `Crowd ${crowded.lists.length}`, tasks: [] });
+  await run('[f5] Bring your lists: a Windows CSV with UK dates, one list too many, Back by keyboard, the guide and back (desktop)', { ...desktop, fixture: crowded }, bringWindows);
   if (!process.env.ONLY || /account|sync/i.test(process.env.ONLY)) await accountFlows();
   running.server.close(); previewServer.close();
   for (const r of results) console.log(r.join('  '));

@@ -1,8 +1,8 @@
 // Offline shell for the installed app. Caches only the app's own static files; never
 // requests to /api, /oauth or /mcp, so no list data or sign-in traffic is stored here.
 const CACHE = 'quiet-list-shell-v9';
-const SHELL = ['./', 'style.css', 'boot.js', 'app.js', 'motion.js', 'model.js', 'store.js', 'sync.js', 'sound.js', 'haptics.js', 'share-card.js', 'rewards.js', 'account.js',
-  'manifest.webmanifest', 'privacy.html', 'support.html', 'delete-account.html', 'pages.css', 'pages.js',
+const SHELL = ['./', 'style.css', 'boot.js', 'app.js', 'motion.js', 'model.js', 'store.js', 'sync.js', 'sound.js', 'haptics.js', 'share-card.js', 'rewards.js', 'importers.js', 'account.js',
+  'manifest.webmanifest', 'privacy.html', 'support.html', 'delete-account.html', 'moving-from-microsoft-to-do.html', 'pages.css', 'pages.js',
   'fonts/bricolage-grotesque-latin.woff2', 'icons/icon-192.png', 'icons/icon-512.png', 'icons/apple-touch-icon.png'];
 // Some hosts answer privacy.html by redirecting to /privacy. A stored answer that arrived through a redirect
 // cannot be handed to a page load as it is; a plain copy of it can.

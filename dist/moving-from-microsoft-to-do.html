@@ -1,0 +1,97 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; font-src 'self'; img-src 'self' data:; connect-src 'self'; base-uri 'none'; form-action 'none'">
+<meta name="color-scheme" content="dark light">
+<meta name="theme-color" content="#09081c">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<link rel="icon" href="icons/icon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
+<link rel="stylesheet" href="pages.css">
+<script src="pages.js"></script>
+<title>Moving from Microsoft To Do · Quiet List</title>
+<meta name="description" content="Bring your lists from Microsoft To Do into Quiet List in three steps, and what comes across.">
+</head>
+<body>
+<header class="top">
+  <a class="back" href="./" data-back aria-label="Back to Quiet List"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M14.5 5.5L8 12l6.5 6.5" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/></svg><img src="icons/icon.svg" alt="" width="28" height="28">Quiet List</a>
+</header>
+<main>
+  <h1>Moving from Microsoft To Do</h1>
+  <p class="lede">Microsoft is retiring the To Do apps on 30 June 2027, for personal accounts as well as work ones. Your lists can come to Quiet List in a few minutes, one list at a time.</p>
+
+  <div class="card">
+    <h2>Before you start</h2>
+    <p>Microsoft has said it will offer a way to export To Do data before the apps close, but not yet in what form. Until then, the sure way is to copy each list as text. If the export turns out to be a CSV file with a header row, Quiet List reads that too.</p>
+  </div>
+
+  <ol class="move-steps">
+    <li>
+      <h2>Get a list out as text</h2>
+      <p>To Do can email a list: open the list’s <b>•••</b> menu and choose <b>Email list</b>, send it to yourself, then copy the tasks from the email. Typing or copying them out by hand works just as well.</p>
+      <div class="mock" aria-hidden="true">
+        <div class="mock-screen">
+          <div class="mock-bar"><span class="mock-title">Groceries</span><span class="mock-more"><i></i><i></i><i></i></span></div>
+          <div class="mock-menu"><span>Sort by</span><span class="on">Email list</span><span>Print list</span></div>
+          <div class="mock-row"><i class="mock-ring"></i><span>Lemons</span></div>
+          <div class="mock-row"><i class="mock-ring"></i><span>Basmati rice</span></div>
+          <div class="mock-row"><i class="mock-ring"></i><span>Fresh basil</span></div>
+        </div>
+      </div>
+    </li>
+    <li>
+      <h2>Paste it into Quiet List</h2>
+      <p>Open <span class="path">Settings&nbsp;› Bring your lists</span>, paste, and choose <b>Look it over</b>. A first line like “Groceries:” names the list; you can also name it in the next step.</p>
+      <a class="go" href="./?shortcut=bring#overview" data-bring>Open Bring your lists</a>
+      <div class="mock" aria-hidden="true">
+        <div class="mock-screen mock-sheet">
+          <span class="mock-grab"></span>
+          <span class="mock-h">Bring your lists</span>
+          <div class="mock-area"><span>Groceries:</span><span>Lemons</span><span>Basmati rice</span><span>Fresh basil<i class="mock-caret"></i></span></div>
+          <span class="mock-go">Look it over</span>
+        </div>
+      </div>
+    </li>
+    <li>
+      <h2>Look it over, then bring it in</h2>
+      <p>You see each list with its tasks counted and its first few named. If you already have a list with that name, you can add to it instead of making a second one. One Undo takes the whole import back.</p>
+      <div class="mock" aria-hidden="true">
+        <div class="mock-screen mock-sheet">
+          <span class="mock-grab"></span>
+          <span class="mock-h">1 list, 3 tasks</span>
+          <div class="mock-card"><i class="mock-dot"></i><span class="mock-name">Groceries</span><span class="mock-meta">3 tasks</span><span class="mock-peek">Lemons · Basmati rice · Fresh basil</span></div>
+          <span class="mock-go">Bring in 1 list</span>
+        </div>
+      </div>
+    </li>
+  </ol>
+
+  <h2>What comes across</h2>
+  <ul>
+    <li>Every task’s text, in its order, and the list’s name.</li>
+    <li>Which tasks are done, where the text marks them (“[x]”, “☑”, “✓”) or a CSV file has a done, completed or status column. They arrive done, and they are not counted as tasks cleared when you sweep them.</li>
+    <li>Due dates, from a CSV file’s due date column.</li>
+    <li>Indented lines under a task, as its steps (up to three).</li>
+  </ul>
+  <h2>What stays behind</h2>
+  <ul class="gone">
+    <li>Notes, reminders, repeats, importance, file attachments and list groups. The preview says when a file had notes or repeats, and their tasks still come across.</li>
+    <li>Who a list was shared with. Share it again from Quiet List if you like.</li>
+  </ul>
+
+  <h2>Your lists stay yours</h2>
+  <p>What you paste or choose is read on your device and is never uploaded. If you have an account, the new lists then sync like any other list. Lists from Todoist and Apple Reminders come across the same way: see <span class="path">Settings&nbsp;› Bring your lists&nbsp;› Where to find yours</span>.</p>
+</main>
+<footer class="foot">
+  <nav aria-label="More about Quiet List">
+    <a href="privacy.html" data-page>Privacy</a>
+    <a href="support.html" data-page>Support</a>
+    <a href="delete-account.html" data-page>Delete account</a>
+  </nav>
+  <p>Last updated 18 December 2026.</p>
+</footer>
+</body>
+</html>

@@ -7537,6 +7537,40 @@ const bvMarks = async page => {
     assert.ok(last, 'the last card scrolls whole into view');
     assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), 'no sideways scroll');
   });
+  // [z-asks] The owner's round 8 asks, checked as they would be met on a phone.
+  // "Pulling up to sweep should appear consistently": "Add a thought" keeps its focus (and the keyboard) after each task
+  // added, which used to hold every pull off until something else was tapped. The pull now puts the keyboard away and
+  // sweeps; words still in the field stay there; a task being edited still holds the pull off.
+  const zAsksPullAfterAdding = async page => {
+    await page.evaluate(() => { window.__push = []; document.addEventListener('quiet:push', e => window.__push.push(e.detail.stage)); });
+    const stages = () => page.evaluate(() => window.__push.splice(0));
+    const x = 195, low = page.viewportSize().height - 90;
+    const pull = async () => {
+      await page.evaluate(() => { const s = document.getElementById('scroller'); s.scrollTop = s.scrollHeight; }); await page.waitForTimeout(150);
+      const f = await hand(page);
+      await f.down({ x, y: low }); await f.to({ x, y: low - 180 }, 10); await page.waitForTimeout(160); await f.up();
+    };
+    assert.equal(await page.textContent('#title'), 'Sample long');
+    await page.tap('#thought'); await page.keyboard.type('Sample added at the end'); await page.keyboard.press('Enter'); await page.waitForTimeout(400);
+    assert.equal(await page.evaluate(() => document.activeElement.id), 'thought', 'the field keeps its focus for the next task');
+    await page.keyboard.type('Sample words not yet added');
+    await pull();
+    assert.deepEqual(await stages(), ['pull', 'armed', 'sweep'], 'the pull comes, arms and sweeps with the field still focused');
+    assert.deepEqual(await doneCounts(page), [0, 3, 0, 0]);
+    assert.notEqual(await page.evaluate(() => document.activeElement.id), 'thought', 'the keyboard went down as the list was pulled');
+    assert.equal(await page.inputValue('#thought'), 'Sample words not yet added', 'words not yet added stay in the field');
+    await page.tap('#toast-undo'); await page.waitForTimeout(500);
+    assert.deepEqual(await doneCounts(page), [6, 3, 0, 0]);
+    // a task open for editing still holds it off
+    await page.evaluate(() => { document.getElementById('toast').hidden = true; document.getElementById('scroller').scrollTop = 0; }); await page.waitForTimeout(150);
+    await page.tap('#open .row:nth-child(1) button.text'); await page.waitForTimeout(300);
+    await pull();
+    assert.deepEqual(await stages(), [], 'not while a task is being edited');
+    assert.deepEqual(await doneCounts(page), [6, 3, 0, 0]);
+  };
+  await run('[z-asks] Pull up to sweep right after adding a task: the keyboard goes down and the sweep comes (iPhone 13 size)', { ...devices['iPhone 13'], fixture: gestureData() }, zAsksPullAfterAdding);
+  await run('[z-asks] Pull up to sweep right after adding a task (Pixel 7 size)', { ...devices['Pixel 7'], fixture: gestureData() }, zAsksPullAfterAdding);
+
   if (!process.env.ONLY || /account|sync/i.test(process.env.ONLY)) await accountFlows();
   running.server.close(); previewServer.close();
   for (const r of results) console.log(r.join('  '));

@@ -2632,7 +2632,9 @@ if (/Android/.test(navigator.userAgent)) scroller.style.overscrollBehaviorY = 'n
 let push = null;                  // the touch being watched: { x, y, edge, scrolled, track, active, base, travel, far, shown, end, limit, armAt, armed, since, frame, wait }
 let pushHome = null;              // the list gliding to rest after a pull or a sweep, so a new pull can catch it on the way
 const sweepable = () => current().tasks.filter(t => t.done).length;
-const inField = () => !!document.activeElement?.matches?.('input, textarea');
+// A field being typed in holds the pull off, except "Add a thought": it keeps its focus (and the keyboard) after each
+// task added, so a pull there would never come. A pull puts it away instead, as a native list does when dragged.
+const inField = () => { const at = document.activeElement; return !!at?.matches?.('input, textarea') && at !== thought; };
 const canPullUp = () => view === 'list' && !gesture && !navBusy && !editingId && !draft && !renaming && !inField() && sweepable() > 0;
 const scrollEnd = () => scroller.scrollHeight - scroller.clientHeight;
 const atEnd = () => scroller.scrollTop >= scrollEnd() - 1.5;
@@ -2703,6 +2705,7 @@ function startPush() {
   // (`end`: where this list's scroll really stops, which on some screens is a fraction short of the arithmetic)
   Object.assign(push, { active: true, end: Math.min(scrollEnd(), scroller.scrollTop), limit, armAt: Math.max(72, Math.min(120, height * 0.16)), base: push.edge - PUSH_SLOP + unrubber(carried, limit) });
   gesture = 'push';
+  if (document.activeElement === thought) thought.blur();          // the keyboard goes down as the list is pulled (words typed stay in the field)
   content.classList.remove('settle');
   pushEl.classList.toggle('above-toast', !toast.hidden);
   pushFill.style.opacity = ''; pushFill.style.transform = '';

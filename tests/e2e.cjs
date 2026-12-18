@@ -7615,6 +7615,40 @@ const bvMarks = async page => {
       assert.equal(await page.evaluate(() => document.querySelectorAll('dialog[open]').length), 0);
     }
   });
+  // From the moment Enter is pressed: how much of the place where the composer stood is covered, frame by frame
+  // (the composer's copy closing up over the new row, and the new row itself).
+  const zmComposed = page => page.evaluate(() => new Promise(done => {
+    const frames = [], t0 = performance.now();
+    const look = () => {
+      const copy = document.querySelector('.row-copy'), row = [...document.querySelectorAll('#open .row:not(.draft)')].find(r => /Sample composed/.test(r.textContent));
+      const seen = row ? Number(getComputedStyle(row).opacity) * Number(getComputedStyle(row.querySelector('.card')).opacity) : 0, over = copy ? Number(getComputedStyle(copy).opacity) : 0;
+      frames.push(Math.round(100 * (1 - (1 - seen) * (1 - over))) / 100);
+      if (performance.now() - t0 < 400) requestAnimationFrame(look); else done(frames);
+    };
+    document.querySelector('.draft-text').dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }));
+    requestAnimationFrame(look);
+  }));
+  const zmThree = { version: 2, lists: [{ id: 'c0000000-0000-4000-8000-0000000000e1', name: 'Sample today', color: 'marigold', rev: 1, tasks: [1, 2, 3].map(n => ({ id: `b0000000-0000-4000-8000-0000000000e${n}`, text: `Sample open task ${n}`, done: false, rev: 1 })) }] };
+  for (const calmly of [false, true]) await run(`[z-motion] A task typed below the list or between two lands where it was typed: the composer closes up into it, never a blank frame${calmly ? ' (Reduce Motion: one cut)' : ''}`, { ...devices['iPhone 13'], fixture: zmThree, ...(calmly ? { reducedMotion: 'reduce' } : {}) }, async page => {
+    await page.tap('#title'); await page.waitForTimeout(300);
+    for (const where of ['below', 'between']) {
+      if (where === 'below') { const last = await center(page, '#open .row:last-child'); await page.touchscreen.tap(200, last.box.y + last.box.height + 40); }
+      else { await page.evaluate(() => document.querySelector('#open .row:nth-child(1) .text').focus()); await page.keyboard.press('+'); }
+      await page.waitForSelector('#open .draft'); await page.waitForTimeout(400);
+      await page.keyboard.type(`Sample composed ${where}`); await cues(page);
+      const frames = await zmComposed(page);
+      assert.ok(frames.every(f => f >= 0.7), `${where}: the place is never left bare (${frames})`);
+      assert.ok(frames[0] >= 0.9, `${where}: the first frame shows the composer or the task, not an empty slot (${frames})`);
+      if (calmly) assert.equal(await page.locator('.row-copy').count(), 0, 'with Reduce Motion the task simply takes the composer\'s place');
+      await page.waitForTimeout(300);
+      assert.deepEqual(await cueNames(page), ['add']);
+      assert.equal(await page.locator('.row-copy').count(), 0, 'the copy is gone once the task has landed');
+      const texts = await page.$$eval('#open .row .t', nodes => nodes.map(n => n.textContent));
+      assert.equal(texts.filter(t => t === `Sample composed ${where}`).length, 1, `${where}: the task is in the list once`);
+      if (where === 'between') assert.equal(texts.indexOf('Sample composed between'), 1, 'between the first two');
+      await page.mouse.click(5, 5); await page.waitForTimeout(300);
+    }
+  });
 
   if (!process.env.ONLY || /account|sync/i.test(process.env.ONLY)) await accountFlows();
   running.server.close(); previewServer.close();

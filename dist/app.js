@@ -663,16 +663,21 @@ function insertBelow(taskId) {
   startDraft(open[at + 1]?.id ?? null);
 }
 function cancelDraft() { if (!draft) return; draft = null; render({ flip: true }); }
+// The composer becomes the task it holds: it closes up into the new row as the rows below glide back (the row is
+// never shown arriving from nothing where the composer just stood).
 function commitDraft({ keepFocus = true } = {}) {
   if (!draft) return;
-  const text = content.querySelector('.draft-text')?.value ?? '';
+  const field = content.querySelector('.draft-text'), text = field?.value ?? '';
   const { beforeId } = draft;
   draft = null;
+  let id = null, hand = () => {};
   if (text.trim()) {
-    const id = crypto.randomUUID();
-    if (act({ type: 'add_item', listId: current().id, id, text, ...(beforeId ? { beforeId } : {}) })) { enteringId = id; sound.play('add'); }
+    const fresh = crypto.randomUUID(), closing = shrinkingRow(field.closest('.row'));
+    if (act({ type: 'add_item', listId: current().id, id: fresh, text, ...(beforeId ? { beforeId } : {}) })) { id = enteringId = fresh; hand = closing; sound.play('add'); }
   }
-  render({ focus: keepFocus && text.trim() ? 't:' + enteringId : null });
+  render({ focus: keepFocus && id ? 't:' + id : null });
+  const row = id && rowOf(id);
+  if (row) { row.classList.remove('entering'); hand(row); }    // (marked entering only so the redraw leaves its arrival to this)
 }
 
 // How much of a list is done, 0 to 100: the bar on its header.

@@ -1687,8 +1687,11 @@ dialog.sheet.leaving { z-index: 60; pointer-events: none; }
 @keyframes swept { from { transform: translateX(-80%); } to { transform: translateX(80%); opacity: 0.2; } }
 
 @media (prefers-reduced-motion: reduce) {
-  .title.holding, .tile-name.holding, .rename-field, .renamed, .tile.swept::before { animation: none !important; }
+  .title.holding, .tile-name.holding, .rename-field, .renamed { animation: none !important; }
+  /* the light does not cross the tile: the whole card warms for a moment where it stands, and is clear again */
+  .tile.swept::before { background: oklch(1 0.03 90 / 0.26); animation: swept-calm 0.8s ease-out both !important; }
 }
+@keyframes swept-calm { from { opacity: 0; } 30% { opacity: 1; } to { opacity: 0; } }
 
 /* ================= round 8: rewards =================
    Tasks cleared, the moments a sweep earns (the count-up pill, the clean-sweep and unlock cards), the resting

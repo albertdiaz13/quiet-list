@@ -633,7 +633,7 @@ kbd { font: 600 0.8em var(--font-body); padding: 1px 6px; border-radius: 6px; ba
    without an icon the title and its count start at the edge. Black Gold keeps the dot, one of its three small lights. */
 :root:not([data-theme="gilt"]) :is(#list, .pane.ghost) > .bar .title:not(.has-icon) { padding-left: 0; }
 :root:not([data-theme="gilt"]) :is(#list, .pane.ghost) > .bar .title:not(.has-icon)::before { content: none; }
-:root:not([data-theme="gilt"]) :is(#list, .pane.ghost) > .bar .title + .count { padding-left: 0; }
+:root:not([data-theme="gilt"]) :is(#list, .pane.ghost) > .bar .title:not(.has-icon) + .count { padding-left: 0; }
 @keyframes icon-pop { from { transform: scale(0.5) rotate(-25deg); } }
 .count { display: flex; align-items: center; gap: 6px; padding-left: 22px; font-size: 0.875rem; font-weight: 500; color: var(--muted); margin-top: 3px; font-variant-numeric: tabular-nums; }
 .count svg { width: 16px; height: 16px; }

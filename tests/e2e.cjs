@@ -2774,7 +2774,7 @@ const pagingHeader = async page => {
     const pane = document.querySelector(sel), bar = pane.querySelector('.bar'), frame = bar.getBoundingClientRect();
     const scale = frame.width / bar.offsetWidth;                                             // a travelling pane is drawn a little smaller
     const lag = new DOMMatrixReadOnly(getComputedStyle(pane.querySelector('.bar-title')).transform).m41;   // the title trails its pane while it travels
-    const rel = (node, dx = 0) => { const r = node.getBoundingClientRect(); return [(r.left - frame.left) / scale - dx, (r.top - frame.top) / scale, r.width / scale, r.height / scale].map(v => Math.round(v * 2) / 2); };
+    const rel = (node, dx = 0) => { const r = node.getBoundingClientRect(); return [(r.left - frame.left) / scale - dx, (r.top - frame.top) / scale, r.width / scale, r.height / scale].map(v => Math.round(Math.round(v * 100) / 50) / 2); };   // (to the hundredth first: a quarter pixel divided by the scale is 186.7499…, not a different place)
     const part = name => pane.querySelector(name);
     return { words: part('.title').textContent + ' / ' + part('.count').textContent, icon: getComputedStyle(part('.title'), '::before').content, size: [bar.offsetWidth, bar.offsetHeight],
       title: rel(part('.title'), lag), count: rel(part('.count'), lag), progress: rel(part('.progress')), fill: rel(part('.progress i')), back: rel(part('.back-btn')), add: rel(part('.dock-btn.primary')),

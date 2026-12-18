@@ -1,25 +1,26 @@
 // The clean-sweep share card: its words, and that it draws nothing it was not given.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { cardWords, drawCard, CARD_SIZE } from '../dist/share-card.js';
+import { cardWords, drawCard, contrastOf, CARD_SIZE } from '../dist/share-card.js';
 
 // A stand-in 2D context that writes down the words drawn and where, and accepts everything else.
 function recorder() {
-  const words = [];
+  const words = [], strokes = [];
   const gradient = { addColorStop() {} };
   const ctx = new Proxy({}, {
     get(target, name) {
       if (name in target) return target[name];
       if (name === 'fillText') return (text, x, y) => words.push({ text: String(text), x, y });
+      if (name === 'stroke') return () => strokes.push(target.lineWidth);
       if (name === 'measureText') return text => ({ width: String(text).length * 28 });
       if (name === 'createRadialGradient' || name === 'createLinearGradient') return () => gradient;
       return () => {};
     },
     set(target, name, value) { target[name] = value; return true; },
   });
-  return { ctx, words };
+  return { ctx, words, strokes };
 }
-const COLOURS = { pale: false, bg: [17, 17, 17], ink: [255, 255, 255], muted: [204, 204, 204], line: [153, 204, 255], tile: [51, 102, 204], tile2: [34, 85, 187], onTile: [255, 255, 255] };
+const COLOURS = { pale: false, bg: [17, 17, 17], ink: [255, 255, 255], muted: [204, 204, 204], line: [153, 204, 255], tile: [51, 102, 204], tile2: [34, 85, 187], onTile: [255, 255, 255], edge: [60, 60, 60] };
 
 test('the words: a count, "task" or "tasks", the weekday and the name', () => {
   const words = cardWords(12, new Date(2026, 11, 17));
@@ -46,6 +47,16 @@ test('nothing about a list or a task can reach the card: it is only ever given t
   const given = { ...cardWords(3), list: 'Sample list name', task: 'Sample task text' };
   drawCard(ctx, given, COLOURS);
   assert.ok(!words.some(w => /Sample/.test(w.text)));
+});
+
+test('a pale room edges a list colour only when it is close to the room; the card always has its hairline', () => {
+  const pale = { ...COLOURS, pale: true, bg: [250, 248, 245], ink: [30, 30, 40] };
+  assert.equal(Math.round(contrastOf([255, 255, 255], [0, 0, 0])), 21);
+  const edges = line => { const { ctx, strokes } = recorder(); drawCard(ctx, cardWords(3), { ...pale, line }); return strokes; };
+  assert.deepEqual(edges([255, 185, 31]), [3, 20, 20, 20], 'a marigold line is drawn clean, under the hairline');
+  assert.deepEqual(edges([228, 226, 232]), [3, 26, 20, 26, 20, 26, 20], 'a silver line gets its fine edge');
+  const { ctx, strokes } = recorder(); drawCard(ctx, cardWords(3), { ...COLOURS, line: [228, 226, 232] });
+  assert.deepEqual(strokes, [3, 20, 20, 20], 'a dark room needs none');
 });
 
 // tools/build-preview.mjs joins every module into one script, so two modules may not share a top-level name.

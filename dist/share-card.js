@@ -7,6 +7,7 @@ export const CARD_SIZE = { width: 1080, height: 1350 };                 // 4:5, 
 const CARD_FONT = '"Bricolage Grotesque", ui-rounded, "SF Pro Rounded", system-ui, sans-serif';
 const CARD_BODY = 'system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", sans-serif';
 const PALE_ROOMS = ['light', 'sunset', 'blossom', 'moonstone'];        // rooms where a list's colour is drawn as it is, with an edge (style.css)
+const EDGE_BELOW = 1.3;             // a list colour this close to a pale room (contrast) gets that edge on the card; any other is drawn clean
 
 // The words on the card. `count`: tasks cleared by this sweep; `date`: when.
 export function cardWords(count, date = new Date()) {
@@ -19,25 +20,38 @@ export function cardWords(count, date = new Date()) {
   };
 }
 
+// A colour from cardColours, optionally see-through.
+const rgbaOf = ([r, g, b], alpha = 1) => `rgba(${r}, ${g}, ${b}, ${alpha})`;
+
 // The room's colours as the app paints them, read from an element that wears the swept list's colour (class "hue"),
 // each as [red, green, blue]: the picture is sRGB, and plain numbers draw the same in every browser's canvas.
-const CARD_COLOURS = { bg: '--bg', ink: '--ink', muted: '--muted', line: '--list-line', tile: '--tile', tile2: '--tile2', onTile: '--on-tile' };
+// `edge` is the hairline round the app's cards, the one thing that tells the dark rooms apart (Neon's lit outline,
+// Black Gold's gold); a see-through colour is taken as it shows over the room.
+const CARD_COLOURS = { bg: '--bg', ink: '--ink', muted: '--muted', line: '--list-line', tile: '--tile', tile2: '--tile2', onTile: '--on-tile', edge: '--edge' };
 export function cardColours(probe, theme) {
   const colours = { pale: PALE_ROOMS.includes(theme) };
   const swatch = document.createElement('canvas').getContext('2d', { willReadFrequently: true });
+  let under = '#000';
   for (const [name, variable] of Object.entries(CARD_COLOURS)) {
     probe.style.color = `var(${variable})`;
+    swatch.fillStyle = under;
+    swatch.fillRect(0, 0, 1, 1);
     swatch.fillStyle = '#000';
     swatch.fillStyle = getComputedStyle(probe).color;
     swatch.fillRect(0, 0, 1, 1);
     colours[name] = [...swatch.getImageData(0, 0, 1, 1).data.slice(0, 3)];
+    if (name === 'bg') under = rgbaOf(colours.bg);
   }
   probe.style.color = '';
   return colours;
 }
 
-// A colour from cardColours, optionally see-through.
-const rgbaOf = ([r, g, b], alpha = 1) => `rgba(${r}, ${g}, ${b}, ${alpha})`;
+// WCAG contrast between two colours from cardColours.
+const luminanceOf = rgb => rgb.map(v => { v /= 255; return v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4; }).reduce((sum, v, i) => sum + v * [0.2126, 0.7152, 0.0722][i], 0);
+export function contrastOf(a, b) {
+  const [light, dark] = [luminanceOf(a), luminanceOf(b)].sort((x, y) => y - x);
+  return (light + 0.05) / (dark + 0.05);
+}
 
 // The fonts the card is drawn in, loaded first; if they cannot be (offline in the preview, say), the card is drawn in
 // the fallbacks rather than waiting.
@@ -74,12 +88,19 @@ export function drawCard(ctx, words, colours) {
   ctx.fillStyle = glow;
   ctx.fillRect(0, 0, W, H);
 
+  // the card's own hairline, in the room's edge colour, as round the app's cards
+  ctx.strokeStyle = rgbaOf(colours.edge); ctx.lineWidth = 3;
+  ctx.beginPath();
+  if (ctx.roundRect) ctx.roundRect(36, 36, W - 72, H - 72, 72); else ctx.rect(36, 36, W - 72, H - 72);
+  ctx.stroke();
+
   // the noise turned down: a wave, a ripple, a still line
   const left = mid - 312;
+  const edged = colours.pale && contrastOf(colours.line, colours.bg) < EDGE_BELOW;
   ctx.lineCap = 'round'; ctx.lineJoin = 'round';
   for (const [y, height, alpha] of [[372, 66, 0.3], [480, 26, 0.6], [588, 0, 1]]) {
     ctx.globalAlpha = alpha;
-    if (colours.pale) {             // a pale room: a fine edge in ink under the colour, so a pale list's line still shows (as in the app)
+    if (edged) {                    // a pale list in a pale room: a fine edge in ink under the colour, so its line still shows (as in the app)
       ctx.strokeStyle = rgbaOf(colours.ink, 0.2); ctx.lineWidth = 26;
       waveRow(ctx, left, y + 1.5, 624, height);
     }

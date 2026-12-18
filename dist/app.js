@@ -6335,7 +6335,14 @@ $('replay-welcome').addEventListener('click', () => {
 function replayHere(list) {
   const ids = { ...welcomeIds() }, ops = [];
   const missing = WELCOME.filter(([kind]) => !list.tasks.some(t => t.id === ids[kind]));
-  for (const [kind, onTouch, onMouse] of missing.reverse()) { ids[kind] = crypto.randomUUID(); ops.push({ type: 'add_item', listId: list.id, id: ids[kind], text: touchFirst.matches ? onTouch : onMouse, top: true }); }
+  for (const [kind, onTouch, onMouse] of missing.reverse()) {
+    // One swept or deleted comes back from Recently deleted as it was, so one already swept is never counted again
+    // (a sweep counts each task once); only one gone from there too is written anew.
+    const elsewhere = state.lists.some(l => l.tasks.some(t => t.id === ids[kind]));       // (moved to another list: it stays there)
+    const binned = elsewhere ? null : trashOf(state).find(entry => entry.kind === 'task' && entry.listId === list.id && entry.task.id === ids[kind]);
+    if (binned) { ops.push({ type: 'restore_trash', trashId: binned.id }); if (binned.task.done) ops.push({ type: 'update_item', listId: list.id, itemId: ids[kind], done: false }); continue; }
+    ids[kind] = crypto.randomUUID(); ops.push({ type: 'add_item', listId: list.id, id: ids[kind], text: touchFirst.matches ? onTouch : onMouse, top: true });
+  }
   for (const task of list.tasks) if (task.done && hintKind(task.id)) ops.push({ type: 'update_item', listId: list.id, itemId: task.id, done: false });
   if (state.lists[0] !== list) ops.push({ type: 'move_list', listId: list.id, beforeId: state.lists[0].id });
   if (!ops.length) return;

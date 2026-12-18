@@ -7538,6 +7538,37 @@ const bvMarks = async page => {
     assert.ok(last, 'the last card scrolls whole into view');
     assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), 'no sideways scroll');
   });
+  // ---- [z-seams] where the round's features meet ----
+  // Replay the welcome after Start here was swept clean: its five come back from Recently deleted as they were, so
+  // sweeping them again tidies them away without counting them twice (each task counts once), and no card claims it.
+  await run('[z-seams] Replay the welcome brings the swept teaching tasks back, and sweeping them again counts nothing', { ...devices['iPhone 13'], firstRun: true }, async page => {
+    const sweepAll = async () => {
+      for (let i = 0; i < 5; i++) { await page.tap('#open .row:nth-child(1) .check'); await page.waitForTimeout(450); }
+      await page.tap('#clear-done'); await page.waitForTimeout(1500);
+    };
+    const ids = (await welcomePrefs(page)).ids;
+    await sweepAll();
+    assert.deepEqual(await tallies(page), [5, 1], 'the first clean sweep counts');
+    await page.tap('#sweep-card'); await page.waitForTimeout(600);
+    await page.tap('#unlock-later'); await page.waitForTimeout(2500);
+    await goHome(page);
+    await page.tap('#open-settings'); await page.waitForTimeout(500);
+    await page.locator('#replay-welcome').scrollIntoViewIfNeeded(); await page.tap('#replay-welcome'); await page.waitForTimeout(900);
+    assert.deepEqual(await openTexts(page), START_HERE, 'all five open again, in order');
+    const list = (await stored(page)).lists.find(l => l.id === ids.list);
+    assert.deepEqual(list.tasks.map(t => [t.id, t.done, t.swept === true]), ['right', 'add', 'drag', 'left', 'sweep'].map(kind => [ids[kind], false, true]), 'the same tasks, back from Recently deleted, still marked as counted');
+    assert.equal((await stored(page)).trash.length, 0, 'and no longer in Recently deleted');
+    await sweepAll();
+    assert.deepEqual(await tallies(page), [5, 1], 'sweeping them again counts nothing');
+    assert.equal(await page.isVisible('#moment'), false, 'and no card says it did');
+    assert.equal((await stored(page)).trash.length, 5, 'they are in Recently deleted once each');
+    // Undo of a replay puts Start here back as it was: swept clean
+    await goHome(page);
+    await page.tap('#open-settings'); await page.waitForTimeout(500);
+    await page.locator('#replay-welcome').scrollIntoViewIfNeeded(); await page.tap('#replay-welcome'); await page.waitForTimeout(900);
+    await page.tap('#toast-undo'); await page.waitForTimeout(600);
+    assert.deepEqual([(await stored(page)).lists.find(l => l.id === ids.list).tasks.length, (await stored(page)).trash.length], [0, 5]);
+  });
   if (!process.env.ONLY || /account|sync/i.test(process.env.ONLY)) await accountFlows();
   running.server.close(); previewServer.close();
   for (const r of results) console.log(r.join('  '));

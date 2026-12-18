@@ -2127,9 +2127,9 @@ const surfaces = async page => {
 const goHome = async page => { if (await page.isVisible('#back')) { await page.click('#back'); await page.waitForTimeout(400); } };
 const shortcuts = async page => {
   const manifest = await page.evaluate(async () => (await fetch(document.querySelector('link[rel=manifest]').href)).json());
-  assert.deepEqual(manifest.shortcuts.map(s => [s.name, s.url]), [['Add to Brain dump', './?shortcut=add'], ['Open pinned list', './?shortcut=pinned']]);
+  assert.deepEqual(manifest.shortcuts.map(s => [s.name, s.url]), [['Add a task', './?shortcut=add'], ['Open pinned list', './?shortcut=pinned']]);
   for (const s of manifest.shortcuts) for (const icon of s.icons) assert.equal(await page.evaluate(async src => (await fetch(src)).status, icon.src), 200);
-  // "Add to Brain dump": lands in that list with the add sheet up, wherever the app was left
+  // "Add a task": lands in Brain dump with the add sheet up, wherever the app was left (a first-run device has no Brain dump, so the name promises none)
   await page.tap('#back'); await page.waitForTimeout(350);
   await page.tap('#lists .tile-row:nth-child(3) .tile-open'); await page.waitForTimeout(450);
   await page.goto(base + '/?shortcut=add'); await page.waitForSelector('#open .row'); await page.waitForTimeout(600);
@@ -6762,7 +6762,7 @@ const bvMarks = async page => {
   await run('While typing, the way back (Reduce Motion)', { ...devices['Pixel 7'], reducedMotion: 'reduce' }, wayBackWhileTyping);
   await run('Surfaces: solid and frosted glass keep contrast at every level (phone)', { ...devices['iPhone 13'], fixture: earned(existingData()) }, surfaces);
   await run('Surfaces: solid and frosted glass keep contrast at every level (desktop)', { ...desktop, fixture: earned(existingData()) }, surfaces);
-  await run('Home-screen shortcuts: add to Brain dump, open pinned list', devices['Pixel 7'], shortcuts);
+  await run('Home-screen shortcuts: add a task (Brain dump), open pinned list', devices['Pixel 7'], shortcuts);
   await run('Top bar: actions top right, nothing over the rows (phone)', devices['iPhone 13'], topBar);
   await run('Top bar (desktop)', desktop, topBar);
   await run('Task card styles: seven looks, every theme and surface keeps contrast', { ...devices['iPhone 13'], viewport: { width: 390, height: 700 }, fixture: earned(sample()) }, cardStyles);

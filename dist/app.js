@@ -4370,7 +4370,7 @@ function showCleanSweep(list, won) {
   const share = reached || won.star ? 1 : now.share;
   sayNews($('sweep-next'), won.news.length ? unlockedWords(won.news) : won.star ? STAR_WORDS : toNext(won.total), won.star);
   $('sweep-count').textContent = won.finish ? 'What you added is still on the list' : won.sweeps === 1 ? 'Your first clean sweep' : `${fmt(won.sweeps)} clean sweeps`;
-  sweepCard.querySelector('.moment-title').textContent = won.finish ? 'Start here, done' : 'Clean sweep';
+  sweepCard.querySelector('.moment-title').textContent = won.finish ? 'You’ve got it' : 'Clean sweep';
   sweepCard.toggleAttribute('data-star', won.star);
   sweepCard.classList.remove('landed');
   tint($('sweep-plus'), list.color);

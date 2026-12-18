@@ -5686,7 +5686,7 @@ const startHereOwnTask = async page => {
   let said = await heard(page);
   assert.deepEqual([said.moments[0], said.finales], ['cleansweep', ['confetti']], 'the end of Start here is celebrated as a clean sweep is');
   assert.deepEqual(await page.$eval('#sweep-card', card => [card.querySelector('.moment-title').textContent, card.querySelector('#sweep-count').textContent]),
-    ['Start here, done', 'What you added is still on the list']);
+    ['You’ve got it', 'What you added is still on the list']);
   assert.deepEqual(await tallies(page), [5, 0], 'the tally counts only a real clean sweep');
   await page.tap('#sweep-card'); await page.waitForTimeout(600);
   assert.deepEqual([await page.isVisible('#unlock-card'), await page.textContent('#unlock-title')], [true, 'Fireworks']);

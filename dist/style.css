@@ -93,8 +93,8 @@
   --frost: blur(calc(12px + var(--glass) * 16px)) saturate(1.5);
   --glow-strength: 0.5;             /* a little more light in the room, so the glass has something to hold */
 }
-:root[data-theme="light"] {
-  --room-hue: initial; --glow-1: initial; --glow-2: initial; --drift-1: initial; --drift-2: initial; --drift-3: initial;
+:root[data-theme="light"] {        /* Light: porcelain with violet ink, its own room whatever the list (a warm list once turned it khaki); the list's colour is in its light */
+  --room-hue: 290; --accent-h: 290; --glow-1: initial; --glow-2: initial; --drift-1: initial; --drift-2: initial; --drift-3: initial;
   --bg-lc: 0.962 0.012;
   --glow-lc: 0.88 0.07;
   --surface-lc: 0.992 0.004;
@@ -199,8 +199,8 @@
   --lift: inset 0 1px 0 var(--shine), 0 22px 44px -12px oklch(0 0 0 / 0.9), 0 0 0 1px oklch(0.86 0.115 88 / 0.3);
   --scrim: oklch(0 0 0 / 0.72); --pa-floor: 0.9;      /* black stays black: no sepia from the lists behind a sheet */
 }
-:root[data-theme="sunset"] {          /* Sunset Lacquer: warm dusk, bright and glossy */
-  --room-hue: initial; --glow-1: initial; --glow-2: initial; --drift-1: initial; --drift-2: initial; --drift-3: initial;
+:root[data-theme="sunset"] {          /* Sunset Lacquer: warm dusk, bright and glossy, with lacquer-red marks; its own room whatever the list */
+  --room-hue: 45; --accent-h: 25; --glow-1: initial; --glow-2: initial; --drift-1: initial; --drift-2: initial; --drift-3: initial;
   --bg-lc: 0.94 0.035; --glow-lc: 0.84 0.1; --surface-lc: 0.992 0.006; --surface-hi-lc: 1 0; --surface-lo-lc: 0.975 0.012;
   --sunk-lc: 0.92 0.028; --line-lc: 0.8 0.05; --ink-lc: 0.2 0.04; --muted-lc: 0.4 0.045;
   --accent-lc: 0.45 0.19; --on-accent-lc: 0.99 0.008;
@@ -306,7 +306,7 @@
 :root[data-theme="sunset"], :root[data-theme="sunset"] .hue, :root[data-theme="sunset"] :where(#list) {
   --room:
     radial-gradient(110% 50% at 10% -6%, oklch(var(--glow-lc) var(--h) / var(--glow-strength)), transparent 60%),
-    linear-gradient(172deg, oklch(0.955 0.045 75), oklch(0.91 0.065 35) 48%, oklch(0.87 0.075 345));
+    linear-gradient(172deg, oklch(0.955 0.045 78), oklch(0.915 0.068 48) 48%, oklch(0.875 0.08 22));      /* gold to apricot to coral: a dusk, never Blossom's pink */
 }
 /* Deep Sea: every card is lit from above, as things are under water, and a list's header floats on the
    water with a line of cyan light where it meets it. */

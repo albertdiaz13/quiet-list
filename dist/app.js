@@ -1,4 +1,4 @@
-import { COLORS, STORAGE_KEY, TRASH_DAYS, STEP_MAX, applyOp, validate, sample, trashOf, clearedOf, sweptOf, cleanSweepsOf, stepsOf, proposalsOf, proposalFits, okIcon, dueOf, daysOf, localDay, streakOf, parseWhen, nextDue } from './model.js';
+import { COLORS, STORAGE_KEY, TRASH_DAYS, STEP_MAX, applyOp, validate, sample, trashOf, clearedOf, sweptOf, cleanSweepsOf, stepsOf, proposalsOf, proposalFits, okIcon, dueOf, daysOf, localDay, streakOf, rhythmOf, parseWhen, nextDue } from './model.js';
 import { createLocalStore, safeStorage } from './store.js';
 import { createAccountSync, api } from './sync.js';
 import { createAccountTools } from './account.js';
@@ -773,16 +773,17 @@ function paintMark(node, list, glyph) {
 function renderPulse() {
   const today = localDay(), doneToday = daysOf(state)[today] ?? 0, streak = streakOf(state, today);
   const pulse = $('pulse'), first = !pulse.children.length;
-  const chip = (cls, iconName) => {
+  const chip = (cls, iconName, tag = 'span') => {
     let node = pulse.querySelector('.pulse-chip.' + cls);
-    if (!node) { node = el('span', 'pulse-chip ' + cls); node.append(icon(iconName), el('span', 'chip-words')); if (!first) node.classList.add('fresh'); }
+    if (!node) { node = el(tag, 'pulse-chip ' + cls); node.append(icon(iconName), el('span', 'chip-words')); if (!first) node.classList.add('fresh'); }
     return node;
   };
   const done = chip('done', 'i-check');
   writeCount(done.lastElementChild, `${doneToday} done today`, { roll: homeOnShow() });
   const chips = [done];
   if (streak > 0) {
-    const flame = chip('streak', 'i-flame');
+    const flame = chip('streak', 'i-flame', 'button');                // it opens Rewards, where the week is
+    flame.type = 'button'; flame.setAttribute('aria-label', `Rewards: ${streak}-day streak`);
     writeCount(flame.lastElementChild, `${streak}-day streak`, { roll: homeOnShow() });
     flame.dataset.hot = streak >= 7 ? '2' : streak >= 3 ? '1' : '0';
     chips.push(flame);
@@ -1312,7 +1313,7 @@ function toggleStar(taskId) {
   if (on && card && !calm.matches) { if (card.classList.contains('starring')) { card.classList.remove('starring'); void card.offsetWidth; } card.classList.add('starring'); card.addEventListener('animationend', () => card.classList.remove('starring'), { once: true }); }
 }
 const STREAK_MARKS = [3, 7, 14, 30, 50, 100];
-const STREAK_WORDS = ['Three days running. It is becoming a habit.', 'A whole week. Look at you go.', 'Two weeks without a gap.',
+const STREAK_WORDS = ['Three days running. It is becoming a habit.', 'A whole week. Look at you go.', 'Two weeks. Steady as you go.',
   'A month of showing up.', 'Fifty days. Quietly unstoppable.', 'One hundred days. Legendary.'];
 // A run of quick ticks sends a wave of light down the rest of the list: a soft band that fades in and out on
 // each card in turn. Opacity only, so no card is repainted, and it leaves no class or style behind.
@@ -4557,7 +4558,7 @@ function openRewards() {
   $('rewards-body').scrollTop = 0;
 }
 function renderRewards() {
-  const total = sweptOf(state), to = progressTo(total), stars = starsAt(total), streak = streakOf(state), sweeps = cleanSweepsOf(state);
+  const total = sweptOf(state), to = progressTo(total), stars = starsAt(total), sweeps = cleanSweepsOf(state);
   fitTotal($('rw-total'), total); $('rw-total').textContent = fmt(total);
   setShare($('rw-arc'), to.share);
   $('rw-next').textContent = to.next.kind === 'star' ? 'Next: a gold star' : `Next: ${to.next.name}`;
@@ -4565,7 +4566,7 @@ function renderRewards() {
   $('rw-stars').hidden = !stars;
   $('rw-stars').replaceChildren(icon('i-star'), el('span', '', plural(stars, 'gold star')));
   $('rw-sweeps').textContent = `${fmt(sweeps)} clean ${sweeps === 1 ? 'sweep' : 'sweeps'}`;
-  $('rw-streak').textContent = streak ? `${streak}-day streak` : 'No streak yet';
+  renderWeek();
   $('rw-path').replaceChildren(...PATH.map(rung => {
     const li = el('li', 'rung'); li.dataset.kind = rung.kind; li.dataset.id = rung.id;
     const main = el('button', 'rung-main'); main.type = 'button';
@@ -4576,6 +4577,19 @@ function renderRewards() {
     return li;
   }));
   paintPath();
+}
+// The streak as a rhythm: the last seven days as dots, today last (filled: something finished; hollow: a quiet day,
+// absorbed; faint: nothing, or today not yet), how many of them, the best streak once this one is not it, and,
+// while a quiet day is on show, what it means. (Only the streak going now has quiet days.)
+function renderWeek() {
+  const { streak, best, week, active } = rhythmOf(state), quiet = streak > 0 && week.some(d => d.state === 'quiet');
+  $('rw-streak').textContent = streak ? `${streak}-day streak` : 'No streak yet';
+  [...$('rw-week').querySelector('.rw-dots').children].forEach((dot, i) => { dot.dataset.state = week[i].state; });
+  $('rw-week-count').textContent = active ? `${active} of 7 days` : '';             // (an empty week is only its dots: nothing to count yet)
+  $('rw-week').setAttribute('aria-label', `${active} of the last 7 days${quiet ? ', and a quiet day, which keeps the streak going' : ''}`);
+  $('rw-best').hidden = best <= streak;
+  $('rw-best').textContent = `Best: ${plural(best, 'day')}`;
+  $('rw-quiet').hidden = !quiet;
 }
 // A line of short phrases joined by dots that, on a narrow phone, wraps between phrases and never inside one.
 // Each phrase keeps together with the dot after it: a line that wraps breaks only between phrases, and never starts
@@ -4670,7 +4684,7 @@ $('rw-path').addEventListener('click', event => {
 });
 $('trying-stop').addEventListener('click', () => stopTrying());
 $('open-rewards').addEventListener('click', openRewards);
-$('pulse').addEventListener('click', event => { if (event.target.closest('#tally-chip')) openRewards(); });
+$('pulse').addEventListener('click', event => { if (event.target.closest('#tally-chip, .pulse-chip.streak')) openRewards(); });
 rewardsDialog.addEventListener('close', () => { stopTrying(); clearTimeout(tryTimer); stopFinale($('rewards-canvas')); });
 
 // In Settings, a theme or sound pack not yet earned wears a padlock and its total. Choosing one explains why not,

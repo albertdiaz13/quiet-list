@@ -135,6 +135,7 @@ export function validate(data) {
   if ('proposals' in data) { data.proposals = cleanProposals(data.proposals); if (!data.proposals.length) delete data.proposals; }
   if ('stats' in data) data.stats = cleanStats(data);
   if ('tally' in data) data.tally = cleanTally(data);
+  if ('streak' in data) { if (isPlain(data.streak)) data.streak = cleanStreak(data); else delete data.streak; }
   data.version = SCHEMA_VERSION;
   return data;
 }
@@ -301,11 +302,56 @@ export function parseWhen(input, now = new Date()) {
 }
 
 // ---- the streak: how many tasks were finished on each recent day (the owner's local dates) ----
-export const DAYS_KEPT = 21;
-function cleanDays(days) {
-  if (!days || typeof days !== 'object' || Array.isArray(days)) return {};
-  const keys = Object.keys(days).filter(k => DATE.test(k) && Number.isInteger(days[k]) && days[k] > 0 && days[k] <= 100000).sort().slice(-DAYS_KEPT);
-  return Object.fromEntries(keys.map(k => [k, days[k]]));
+// Two places hold the days. `stats.days` keeps the newest 21 days with a finished task, as every version has (and
+// as earlier versions, still open in a tab or cached on a phone, rebuild it whenever they write it). `streak`,
+// beside `stats` where those versions leave it alone, keeps the long record (up to DAYS_KEPT days, so the 30, 50
+// and 100-day marks can be reached), the best streak once its days are let go, and `carry`: how far the streak
+// going now had come by the last of its days let go, so a streak longer than the record goes on counting.
+// Reading takes `stats.days` as the truth from its oldest day on, and the record for the days before it.
+export const DAYS_KEPT = 400;
+const DAYS_SHORT = 21;
+const isPlain = v => !!v && typeof v === 'object' && !Array.isArray(v);
+const dayKeys = days => (isPlain(days) ? Object.entries(days).filter(([k, n]) => DATE.test(k) && Number.isInteger(n) && n > 0 && n <= 100000).map(([k]) => k).sort() : []);
+function cleanDays(days, kept = DAYS_KEPT, keys = dayKeys(days)) {
+  return dayMap(keys.slice(-kept), k => days[k]);
+}
+// The days named by `keys`, in their order (built by assignment: much quicker than fromEntries for a year of days).
+function dayMap(keys, count) {
+  const out = {};
+  for (const k of keys) out[k] = count(k);
+  return out;
+}
+// Every day known (`days`, and `keys` newest last), up to DAYS_KEPT. A tick, the Lists screen and Rewards all ask,
+// so it is worked out once per change of the stored days and kept: a write always makes new day objects (none is
+// changed in place), and count_done hands over what it wrote.
+let known = { recent: undefined, record: undefined, keys: [], days: {} };
+function allDays(doc) {
+  const recentIn = doc.stats?.days, recordIn = isPlain(doc.streak) ? doc.streak.days : undefined;
+  if (recentIn === known.recent && recordIn === known.record) return known;
+  const recent = dayKeys(recentIn), from = recent[0], older = dayKeys(recordIn).filter(k => !from || k < from);
+  const keys = [...older, ...recent].slice(-DAYS_KEPT);
+  known = { recent: recentIn, record: recordIn, keys, days: dayMap(keys, k => (from && k >= from ? recentIn[k] : recordIn[k])) };
+  return known;
+}
+const okBest = n => (Number.isInteger(n) && n > 0 ? Math.min(n, 100000) : 0);
+const okCarry = c => (isPlain(c) && typeof c.day === 'string' && DATE.test(c.day) && okBest(c.run) === c.run
+  && (c.quiet === undefined || (typeof c.quiet === 'string' && DATE.test(c.quiet) && c.quiet < c.day)) ? c : null);
+// The one place the record is written: its days (all of `days`, up to DAYS_KEPT). As days are let go, the best
+// streak is kept so it outlives them (only one that has ended: the one going now is still counted from its days,
+// and an Undo can still take a day off it), and so is how far the one going now had come. Fields this version
+// does not know are kept.
+function cleanStreak(doc, days = isPlain(doc.streak) ? doc.streak.days : null, keys = dayKeys(days), count = k => days[k]) {
+  const out = { ...(isPlain(doc.streak) ? doc.streak : {}) }, gone = keys.length - DAYS_KEPT;
+  let best = okBest(out.best), carry = okCarry(out.carry);
+  if (gone > 0) {
+    best = Math.max(best, walk(keys, dayNumber(keys.at(-1)), carry).closed);
+    const cut = walk(keys.slice(0, gone), dayNumber(keys[gone - 1]), carry);
+    carry = cut.run ? { day: dayAt(cut.last), run: cut.run, ...(cut.lastQuiet > -Infinity ? { quiet: dayAt(cut.lastQuiet) } : {}) } : null;
+  }
+  if (keys.length) out.days = dayMap(keys.slice(-DAYS_KEPT), count); else delete out.days;
+  if (best) out.best = best; else delete out.best;
+  if (carry) out.carry = carry; else delete out.carry;
+  return out;
 }
 // ---- the tallies: done tasks swept away, and clean sweeps (a sweep that leaves nothing open) ----
 // They live in `tally` ({ swept, sweeps, lists }), beside `stats` rather than in it: earlier versions rebuild
@@ -327,26 +373,71 @@ function cleanTally(doc, change = {}) {
   const was = isTally(doc.tally) ? doc.tally : {};
   return { swept: tally(change.swept ?? was.swept), sweeps: tally(change.sweeps ?? was.sweeps), lists: listsOf(doc) };
 }
-// The one place stats are written (the streak's days, and the old count of lists cleared, as they always were).
+// The one place stats are written (the streak's newest days, and the old count of lists cleared, as they always
+// were). Fields this version does not know are kept as they are.
 function cleanStats(doc, change = {}) {
-  const stats = { ...doc.stats, ...change };
-  const out = { cleared: tally(stats.cleared) };
-  const days = cleanDays(stats.days);
-  if (Object.keys(days).length) out.days = days;
+  const stats = { ...(isPlain(doc.stats) ? doc.stats : {}), ...change };
+  const out = { ...stats, cleared: tally(stats.cleared) };
+  const days = cleanDays(stats.days, DAYS_SHORT);
+  if (Object.keys(days).length) out.days = days; else delete out.days;
   return out;
 }
-export const daysOf = state => cleanDays(state.stats?.days);
+// Every day known, newest last, up to DAYS_KEPT (shared, so read only).
+export const daysOf = state => allDays(state).days;
 const dayKey = date => `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`;
 export const localDay = (when = new Date()) => dayKey(when);
-// Consecutive days with at least one finished task, ending today (or yesterday, so the streak is not lost before you start).
-export function streakOf(state, today = localDay()) {
-  const days = daysOf(state);
-  const cursor = new Date(today + 'T12:00:00');
-  if (!days[today]) cursor.setDate(cursor.getDate() - 1);
-  let n = 0;
-  while (days[dayKey(cursor)]) { n += 1; cursor.setDate(cursor.getDate() - 1); }
-  return n;
+
+// A forgiving streak, worked out from the days alone and today (the device's local day). One missed day in any
+// seven is a quiet day: it neither adds to the streak nor breaks it. A second one within the same seven days is a
+// break, and so are two missed in a row. Today never counts against it: it is not over yet. The streak counts the
+// days with a finished task; `best` is the longest there has been (or `floor`, the best kept from days let go).
+// `carry` is how far the streak had come by the last of its days let go ({ day, run, quiet }, the record's).
+// `week` is the last seven days, today last: 'done', 'quiet' (only the streak going now has quiet days), 'none',
+// or 'today' while nothing is finished yet.
+const DAY_MS = 86_400_000;
+const dayNumber = key => Date.UTC(+key.slice(0, 4), +key.slice(5, 7) - 1, +key.slice(8, 10)) / DAY_MS;
+const dayAt = n => new Date(n * DAY_MS).toISOString().slice(0, 10);
+export const streakIn = (days, today, floor = 0, carry = null) => rhythmIn(dayKeys(days), today, floor, carry);
+function rhythmIn(keys, today, floor, carry) {
+  const now = dayNumber(today), done = new Set(keys);
+  const from = okCarry(carry) && (!keys.length || carry.day < keys[0]) ? carry : null;      // (one that fits before the days)
+  const { run, top, quiet } = walk(keys, now, from);
+  const week = Array.from({ length: 7 }, (_, i) => {
+    const n = now - 6 + i, day = dayAt(n);
+    return { day, state: done.has(day) ? 'done' : quiet.has(n) ? 'quiet' : n === now ? 'today' : 'none' };
+  });
+  return { streak: run, best: Math.max(top, okBest(floor)), week, active: week.filter(d => d.state === 'done').length };
 }
+// One pass over the days up to today, from a carry if there is one: the streak going now (`run`) and its quiet
+// days, the longest (`top`), the longest that has ended (`closed`), and where it stopped (`last`, `lastQuiet`).
+function walk(keys, now, carry = null) {
+  const quiet = new Set();
+  let run = carry?.run ?? 0, top = run, closed = 0, last = carry ? dayNumber(carry.day) : -Infinity;
+  let lastQuiet = carry?.quiet ? dayNumber(carry.quiet) : -Infinity;
+  const missed = gap => {
+    if (gap === 1 && run > 0 && last + 1 - lastQuiet >= 7) { lastQuiet = last + 1; quiet.add(lastQuiet); }
+    else if (gap > 0) { closed = Math.max(closed, run); run = 0; lastQuiet = -Infinity; quiet.clear(); }
+  };
+  for (const key of keys) {
+    const day = dayNumber(key);
+    if (day > now) break;                                  // ahead of this device's today (another time zone)
+    if (day <= last) continue;                             // already in the carry
+    missed(day - last - 1);
+    run += 1; top = Math.max(top, run); last = day;
+  }
+  missed(now - last - 1);                                  // the days since, today aside
+  return { run, top, closed, quiet, last, lastQuiet };
+}
+// The streak as the app shows it, worked out once per change of the days or of today.
+let rhythm = {};
+export function rhythmOf(state, today = localDay()) {
+  const { keys } = allDays(state), record = isPlain(state.streak) ? state.streak : {};
+  if (rhythm.keys !== keys || rhythm.today !== today || rhythm.best !== record.best || rhythm.carry !== record.carry) {
+    rhythm = { keys, today, best: record.best, carry: record.carry, value: rhythmIn(keys, today, record.best, record.carry) };
+  }
+  return rhythm.value;
+}
+export const streakOf = (state, today = localDay()) => rhythmOf(state, today).streak;
 
 // ---- suggestions from a connected assistant ----
 // An assistant can only propose. Nothing changes until the owner approves a proposal in the app.
@@ -625,12 +716,17 @@ export function applyOp(state, op, now = Date.now()) {
       task.rev += 1;
       return state;
     }
-    // One more (or, after an undo, one fewer) task finished on a given local day. Kept for DAYS_KEPT days.
+    // One more (or, after an undo, one fewer) task finished on a given local day. Kept for DAYS_KEPT days: the
+    // newest in `stats.days` (where every version looks), all of them in the record.
     case 'count_done': {
       if (typeof op.day !== 'string' || !DATE.test(op.day)) throw Error('Invalid change.');
-      const days = daysOf(state);
-      days[op.day] = Math.max(0, (days[op.day] ?? 0) + (op.undo === true ? -1 : 1));
-      state.stats = cleanStats(state, { days });
+      const { keys, days } = allDays(state), n = Math.max(0, (days[op.day] ?? 0) + (op.undo === true ? -1 : 1));
+      // (another tick on a day already counted leaves the days themselves, and so the streak, as they were)
+      const next = n && days[op.day] ? keys : keys.filter(k => k !== op.day).concat(n ? [op.day] : []).sort();
+      const count = k => (k === op.day ? n : days[k]);
+      state.stats = cleanStats(state, { days: dayMap(next.slice(-DAYS_SHORT), count) });
+      state.streak = cleanStreak(state, null, next, count);
+      known = { recent: state.stats.days, record: state.streak.days, keys: next.length > DAYS_KEPT ? next.slice(-DAYS_KEPT) : next, days: state.streak.days ?? {} };
       return state;
     }
     case 'unlink_list': state.lists = state.lists.filter(l => !(l.id === op.listId && l.link)); return state;
@@ -752,6 +848,7 @@ export function applyOp(state, op, now = Date.now()) {
       if ('trash' in doc) state.trash = doc.trash;
       if ('stats' in doc) state.stats = doc.stats;
       if ('tally' in doc) state.tally = doc.tally;
+      if ('streak' in doc) state.streak = doc.streak;
       delete state.proposals;
       return state;
     }

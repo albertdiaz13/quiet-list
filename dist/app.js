@@ -3460,7 +3460,7 @@ $('cards-choice').replaceChildren(...CARD_STYLES.map(([id, name]) => {
   return label;
 }));
 $('cards-choice').addEventListener('change', event => {
-  prefs.cards = event.target.value; savePrefs(); applyTheme(); sound.play('tick');
+  prefs.cards = event.target.value; savePrefs(); restyleAtOnce(() => { applyTheme(); paintLook(); }); sound.play('tick');
   settingsStatus(`Task cards: ${CARD_STYLES.find(([id]) => id === prefs.cards)[1]}.`);
 });
 function syncSurfaceControls() {
@@ -3471,7 +3471,7 @@ function syncSurfaceControls() {
   $('glass-row').classList.toggle('off', !glass);
   $('glass-value').textContent = `${glassLevel()}%`;
 }
-$('surface-choice').addEventListener('change', event => { prefs.surface = event.target.value; savePrefs(); applyTheme(); syncSurfaceControls(); sound.play('tick'); });
+$('surface-choice').addEventListener('change', event => { prefs.surface = event.target.value; savePrefs(); restyleAtOnce(() => { applyTheme(); syncSurfaceControls(); paintLook(); }); sound.play('tick'); });
 $('glass-level').addEventListener('input', event => { prefs.glass = Number(event.target.value); applyTheme(); syncSurfaceControls(); });
 $('glass-level').addEventListener('change', savePrefs);
 $('size-choice').addEventListener('change', event => { prefs.size = event.target.value; savePrefs(); applyTheme(); syncViewport(); sound.play('tick'); });
@@ -3538,9 +3538,11 @@ $('look-choice').addEventListener('change', event => {
   endLookPreview();
   Object.assign(prefs, { theme: look.theme, cards: look.cards, surface: look.surface });
   savePrefs();
-  swapLook(() => { applyTheme(); paintChrome(); });
-  $('theme-' + look.theme).checked = true; $('cards-' + look.cards).checked = true; syncSurfaceControls();
-  paintLook();
+  swapLook(() => {
+    applyTheme(); paintChrome();
+    $('theme-' + look.theme).checked = true; $('cards-' + look.cards).checked = true; syncSurfaceControls();
+    paintLook();
+  });
   sound.play('theme');
   settingsStatus(`Look: ${look.name}.`);
 });
@@ -3632,12 +3634,18 @@ for (const button of [$('fine-tune'), $('advanced-toggle')]) button.addEventList
 // for that frame. (A captured transition was tried here: while it runs, taps are lost, so it is not used.) With
 // Reduce Motion, or without a top layer, it is a clean cut: the same hold, no veil (Reduce Motion's short colour
 // fades would otherwise replay the change element by element, light text on a sheet already turned light).
-function swapLook(apply) {
-  const root = document.documentElement, was = getComputedStyle(root).backgroundColor;
+// A change of look (a theme, cards, a surface) is styled in one go: nothing on the page or in Settings runs a colour
+// transition of its own to catch up with it a moment later.
+function restyleAtOnce(apply) {
+  const root = document.documentElement;
   root.classList.add('relooking');
   apply();
   getComputedStyle(root).color;                      // the new look is styled now, while nothing transitions
   root.classList.remove('relooking');
+}
+function swapLook(apply) {
+  const was = getComputedStyle(document.documentElement).backgroundColor;
+  restyleAtOnce(apply);
   if (calm.matches || !HTMLElement.prototype.showPopover) return;
   const veil = el('div', 'look-veil');
   veil.popover = 'manual'; veil.setAttribute('aria-hidden', 'true'); veil.style.background = was;

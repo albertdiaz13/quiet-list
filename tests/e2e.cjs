@@ -7564,11 +7564,11 @@ const bvMarks = async page => {
     assert.ok(await zmDockSettles(page, async () => { await page.tap('#lists .tile-row:nth-child(3) .tile-open'); await page.waitForTimeout(30); }), 'opened from its tile: the same');
     assert.equal(await page.textContent('#title'), 'Someday');
   });
-  await run('[z-motion] A theme chosen under Fine-tune lands in one piece: the Look it leaves loses its ring under the veil, not after it', { ...devices['iPhone 13'], fixture: bvLooks() }, async page => {
+  await run('[z-motion] A theme, a Look, a surface or cards chosen under Fine-tune land in one piece: no ring or colour catches up after', { ...devices['iPhone 13'], fixture: bvLooks() }, async page => {
     await page.goto(base + '/#overview'); await page.waitForSelector('#lists .tile-row'); await page.waitForTimeout(400);
     await page.tap('#open-settings'); await page.waitForTimeout(700); await fineTune(page);
     const swap = async to => {
-      const card = page.locator(`#theme-choice input[value="${to}"]`);
+      const card = page.locator(to.startsWith('#') ? to : `#theme-choice input[value="${to}"]`);
       await card.scrollIntoViewIfNeeded(); await page.waitForTimeout(250);
       await card.tap({ force: true });
       const after = await page.evaluate(() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(() => done({
@@ -7583,6 +7583,10 @@ const bvMarks = async page => {
       await page.emulateMedia({ reducedMotion: calmly ? 'reduce' : 'no-preference' });
       for (const [to, look] of [['light', ''], ['gilt', ''], ['jewel', 'jewel']]) {
         assert.deepEqual(await swap(to), { colours: [], look, theme: to }, `${calmly ? 'Reduce Motion, ' : ''}to ${to}: no colour catches up after the change`);
+      }
+      // (Daylight is light, paper cards, solid; glass or list cards leave it, and Jewel box comes back)
+      for (const [to, look, theme] of [['#look-daylight', 'daylight', 'light'], ['#surface-glass', '', 'light'], ['#surface-solid', 'daylight', 'light'], ['#cards-list', '', 'light'], ['#look-jewel', 'jewel', 'jewel']]) {
+        assert.deepEqual(await swap(to), { colours: [], look, theme }, `${calmly ? 'Reduce Motion, ' : ''}${to}: no ring or colour catches up after the change`);
       }
     }
   });

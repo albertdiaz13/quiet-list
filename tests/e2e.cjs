@@ -4741,8 +4741,9 @@ const grandfathered = async page => {
   await page.click('#sounds-classic', { force: true }); await page.click('#sounds-hush', { force: true }); await page.waitForTimeout(150);
   assert.equal((await uiPrefs(page)).sounds, 'hush');
   await page.evaluate(() => document.getElementById('settings-dialog').close());
-  // a finale that had been chosen but never earned the old way was not in use, and is not kept; Balloons is gone, and falls back to Confetti
-  for (const [finale, cleared, kept] of [['supernova', 3, 'confetti'], ['balloons', 50, 'confetti'], ['fireworks', 3, 'fireworks']]) {
+  // a finale that had been chosen but never earned the old way was not in use, and is not kept; Balloons is gone, and falls back to Confetti.
+  // The live version's Gem shower and Aurora wave (earned at 10 and 25 lists) stay as the finales that took their places.
+  for (const [finale, cleared, kept] of [['supernova', 3, 'confetti'], ['balloons', 50, 'confetti'], ['fireworks', 3, 'fireworks'], ['gems', 12, 'petals'], ['aurora', 30, 'stars'], ['aurora', 24, 'confetti']]) {
     await page.evaluate(([finale, cleared]) => {
       localStorage.setItem('quiet-list-ui', JSON.stringify({ finale }));
       const doc = JSON.parse(localStorage.getItem('quiet-list-v1')); doc.stats = { cleared }; localStorage.setItem('quiet-list-v1', JSON.stringify(doc));
@@ -7706,6 +7707,147 @@ const bvMarks = async page => {
   await run('[z-asks] Pull up to sweep after everyday ticks on a live list: a daily task, a step, a step added, a new task left empty (iPhone 13 size)', { ...devices['iPhone 13'], fixture: zAsksLiveList() }, zAsksPullAfterTicks);
   await run('[z-asks] Pull up to sweep after everyday ticks on a live list (Pixel 7 size)', { ...devices['Pixel 7'], fixture: zAsksLiveList() }, zAsksPullAfterTicks);
 
+  // ---- [z-seams] where the round's features meet ----
+  // Replay the welcome after Start here was swept clean: its five come back from Recently deleted as they were, so
+  // sweeping them again tidies them away without counting them twice (each task counts once), and no card claims it.
+  await run('[z-seams] Replay the welcome brings the swept teaching tasks back, and sweeping them again counts nothing', { ...devices['iPhone 13'], firstRun: true }, async page => {
+    const sweepAll = async () => {
+      for (let i = 0; i < 5; i++) { await page.tap('#open .row:nth-child(1) .check'); await page.waitForTimeout(450); }
+      await page.tap('#clear-done'); await page.waitForTimeout(1500);
+    };
+    const ids = (await welcomePrefs(page)).ids;
+    await sweepAll();
+    assert.deepEqual(await tallies(page), [5, 1], 'the first clean sweep counts');
+    await page.tap('#sweep-card'); await page.waitForTimeout(600);
+    await page.tap('#unlock-later'); await page.waitForTimeout(2500);
+    await goHome(page);
+    await page.tap('#open-settings'); await page.waitForTimeout(500);
+    await page.locator('#replay-welcome').scrollIntoViewIfNeeded(); await page.tap('#replay-welcome'); await page.waitForTimeout(900);
+    assert.deepEqual(await openTexts(page), START_HERE, 'all five open again, in order');
+    const list = (await stored(page)).lists.find(l => l.id === ids.list);
+    assert.deepEqual(list.tasks.map(t => [t.id, t.done, t.swept === true]), ['right', 'add', 'drag', 'left', 'sweep'].map(kind => [ids[kind], false, true]), 'the same tasks, back from Recently deleted, still marked as counted');
+    assert.equal((await stored(page)).trash.length, 0, 'and no longer in Recently deleted');
+    await sweepAll();
+    assert.deepEqual(await tallies(page), [5, 1], 'sweeping them again counts nothing');
+    assert.equal(await page.isVisible('#moment'), false, 'and no card says it did');
+    assert.equal((await stored(page)).trash.length, 5, 'they are in Recently deleted once each');
+    // Undo of a replay puts Start here back as it was: swept clean
+    await goHome(page);
+    await page.tap('#open-settings'); await page.waitForTimeout(500);
+    await page.locator('#replay-welcome').scrollIntoViewIfNeeded(); await page.tap('#replay-welcome'); await page.waitForTimeout(900);
+    await page.tap('#toast-undo'); await page.waitForTimeout(600);
+    assert.deepEqual([(await stored(page)).lists.find(l => l.id === ids.list).tasks.length, (await stored(page)).trash.length], [0, 5]);
+  });
+  // The same with Start here deleted after its sweep: Replay brings the list back from Recently deleted with its five,
+  // still counted; and once Recently deleted is emptied, the new five it plants are counted already too.
+  await run('[z-seams] Replay the welcome after Start here was deleted counts nothing again, from Recently deleted or after it is emptied', { ...devices['iPhone 13'], firstRun: true }, async page => {
+    const sweepAll = async () => {
+      for (let i = 0; i < 5; i++) { await page.tap('#open .row:nth-child(1) .check'); await page.waitForTimeout(450); }
+      await page.tap('#clear-done'); await page.waitForTimeout(1500);
+      if (await page.isVisible('#sweep-card')) { await page.tap('#sweep-card'); await page.waitForTimeout(600); }
+      if (await page.isVisible('#unlock-later')) { await page.tap('#unlock-later'); await page.waitForTimeout(2500); }
+    };
+    const settings = async () => { await goHome(page); await page.tap('#open-settings'); await page.waitForTimeout(500); };
+    const replay = async () => { await settings(); await page.locator('#replay-welcome').scrollIntoViewIfNeeded(); await page.tap('#replay-welcome'); await page.waitForTimeout(1200); };
+    const deleteStartHere = async () => {
+      await page.click('#list-more'); await page.waitForTimeout(400);
+      await page.click('#list-delete'); await page.waitForTimeout(300);
+      await page.click('#list-confirm-yes'); await page.waitForTimeout(900);
+    };
+    const ids = (await welcomePrefs(page)).ids;
+    await sweepAll();
+    assert.deepEqual(await tallies(page), [5, 1], 'the first clean sweep counts');
+    await goHome(page);
+    await page.click('#home-add'); await page.waitForTimeout(500);
+    await page.fill('#list-name', 'Sample spare'); await page.click('#list-save'); await page.waitForTimeout(900);
+    await goHome(page);
+    await page.click(`#lists .tile-row[data-id="${ids.list}"] .tile-open`); await page.waitForTimeout(900);
+    await deleteStartHere();
+    assert.equal((await stored(page)).lists.some(l => l.id === ids.list), false, 'Start here is deleted');
+    await replay();
+    assert.equal(await page.textContent('#title'), 'Start here');
+    assert.deepEqual(await openTexts(page), START_HERE, 'all five open again, in order');
+    const back = (await stored(page)).lists.find(l => l.id === ids.list);
+    assert.deepEqual(back.tasks.map(t => [t.id, t.swept === true]), ['right', 'add', 'drag', 'left', 'sweep'].map(kind => [ids[kind], true]), 'the same list and tasks, back from Recently deleted, still counted');
+    assert.equal((await stored(page)).lists[0].id, ids.list, 'at the top');
+    await sweepAll();
+    assert.deepEqual(await tallies(page), [5, 1], 'sweeping them again counts nothing');
+    // gone from Recently deleted as well: the five planted anew are counted already
+    await deleteStartHere();
+    await settings();
+    await page.locator('#open-trash').scrollIntoViewIfNeeded(); await page.tap('#open-trash'); await page.waitForTimeout(600);
+    await page.tap('#trash-empty'); await page.waitForTimeout(300); await page.tap('#trash-confirm-yes'); await page.waitForTimeout(400);
+    assert.equal((await stored(page)).trash?.length ?? 0, 0, 'Recently deleted is empty');
+    await page.evaluate(() => document.getElementById('trash-dialog').close()); await page.waitForTimeout(400);
+    await page.evaluate(() => document.getElementById('settings-dialog').close()); await page.waitForTimeout(400);
+    await replay();
+    assert.deepEqual(await openTexts(page), START_HERE);
+    assert.ok((await stored(page)).lists[0].tasks.every(t => t.swept === true), 'the new five are marked as counted');
+    await sweepAll();
+    assert.deepEqual(await tallies(page), [5, 1], 'and sweeping them counts nothing either');
+    assert.equal(await page.isVisible('#moment'), false, 'and no card says it did');
+  });
+  // A list brought in from another app can hold thousands: its counts are written as Rewards writes its numbers.
+  const zBig = (second = false) => {
+    const now = new Date(), today = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
+    const task = (k, done) => ({ id: `b0000000-0000-4000-8000-${String(k).padStart(12, '0')}`, text: `Sample imported task ${k}`, done, rev: 1 });
+    const small = { id: 'c0000000-0000-4000-8000-000000000002', name: 'Sample small list', color: 'sky', rev: 1, tasks: [{ id: 'b0000000-0000-4000-8000-100000000001', text: 'Sample small task', done: false, rev: 1 }] };
+    return { version: 2, lists: [{ id: 'c0000000-0000-4000-8000-000000000001', name: 'Sample big list', color: 'sage', rev: 1, tasks: Array.from({ length: 3235 }, (_, k) => task(k, k >= 1234)) }, ...(second ? [small] : [])],
+      stats: { cleared: 0, days: { [today]: 1500 } }, tally: { swept: 2345, sweeps: 3, lists: 0 } };
+  };
+  await run('[z-seams] Counts over a thousand are written with separators everywhere, as Rewards writes them', { ...devices['iPhone 13'], fixture: zBig() }, async page => {
+    assert.match(await page.textContent('#count'), /^1,234 open/);
+    assert.equal((await page.textContent('#done-toggle')).trim(), '2,001 done');
+    await goHome(page);
+    assert.deepEqual(await page.$$eval('.pulse-chip .chip-words', n => n.map(x => x.textContent)), ['1,500 done today', '1-day streak', '2,345 cleared']);
+    await page.waitForTimeout(400);
+    assert.deepEqual(await page.$$eval('#lists .tile-row .tile-count', n => n.map(x => x.textContent)), ['1,234 open']);
+  });
+  // A phone set to Arabic (or Persian, Bengali, Marathi) writes numbers in its own digits. The app is in English, so its
+  // counts keep 0-9: "5 open" never reads as "٥ open" (a zero, to most eyes) beside a Latin "1-day streak", and the
+  // numbers still roll. The delete confirmation uses the same separators as the rest.
+  await run('[z-seams] On a phone set to another language, counts keep the app\'s own digits and still roll', { ...devices['iPhone 13'], locale: 'ar-EG', fixture: zBig(true) }, async page => {
+    assert.equal(await page.evaluate(() => (5).toLocaleString()), '٥', 'the phone really writes its own digits');
+    assert.equal((await page.textContent('#count')).trim(), '1,234 open · 2,001 done');
+    assert.equal((await page.textContent('#done-toggle')).trim(), '2,001 done');
+    assert.ok(await page.$$eval('#count .num, #done-toggle .num', n => n.length) >= 4, 'each number has its box, so it can roll');
+    await goHome(page);
+    assert.deepEqual(await page.$$eval('.pulse-chip .chip-words', n => n.map(x => x.textContent)), ['1,500 done today', '1-day streak', '2,345 cleared']);
+    await page.waitForTimeout(400);
+    assert.deepEqual(await page.$$eval('#lists .tile-row .tile-count', n => n.map(x => x.textContent)), ['1,234 open', '1 open']);
+    await page.focus('#lists .tile-row'); await page.keyboard.press('Delete'); await page.waitForTimeout(600);
+    assert.match(await page.textContent('#confirm-text'), /the 3,235 tasks in it \(1,234 open, 2,001 done\)/);
+  });
+  // Signed out, Bring your lists has no account to fit, so a browser can hold more than an account may. Copying its
+  // lists into a new account sends only the lists that fit and names the rest, which stay in the browser; nothing is
+  // refused by the server out of sight, and no list appears and then vanishes.
+  const zHeavy = () => {
+    const words = 'sample errand with a longer description so that each task weighs about a line of text in the file';
+    const list = (n, letter) => ({ id: `c0000000-0000-4000-8000-00000000000${n}`, name: `Sample big ${letter}`, color: 'sage', rev: 1,
+      tasks: Array.from({ length: 2000 }, (_, k) => ({ id: `b0000000-0000-4000-800${n}-${String(k).padStart(12, '0')}`, text: `${words} ${k}`, done: false, rev: 1 })) });
+    return { version: 2, lists: [list(1, 'A'), list(2, 'B'), list(3, 'C')] };
+  };
+  await run('[z-seams] Copying a browser\'s lists into an account copies the ones that fit and names the rest', { ...devices['iPhone 13'], fixture: zHeavy() }, async page => {
+    const local = await page.evaluate(() => localStorage.getItem('quiet-list-v1'));
+    assert.ok(local.length > 900_000, `the browser holds more than an account may (${local.length})`);
+    await page.evaluate(() => document.getElementById('open-settings').click()); await page.waitForTimeout(450);
+    await page.evaluate(() => document.getElementById('account').scrollIntoView({ block: 'start' }));
+    await page.click('#signup-toggle');
+    await page.fill('#login-name', 'sample-heavy'); await page.fill('#login-password', 'lantern harbour quartz 41'); await page.fill('#login-setup', SETUP);
+    await page.click('#login-submit');
+    await page.waitForSelector('#account-dialog[open] #acct-code:not([hidden])'); await page.waitForTimeout(450);
+    await page.tap('#acct-submit'); await page.waitForTimeout(350);
+    await page.waitForSelector('#migrate:not([hidden])');
+    await page.click('#migrate-yes');
+    assert.equal((await page.textContent('#settings-status')).replace(/[\u2068\u2069]/g, ''), 'Copied 2 of 3 lists. “Sample big C” did not fit in your account. It is still in this browser and returns when you sign out.');
+    await closeSettings(page);
+    await waitFor(async () => /Synced to your account/.test(await page.textContent('#sync-line')), 'synced');
+    const server = await page.evaluate(async () => (await (await fetch('/api/state', { headers: { 'x-quiet-user': 'sample-heavy' } })).json()).doc.lists.map(l => [l.name, l.tasks.length]));
+    assert.deepEqual(server.slice(1), [['Sample big A', 2000], ['Sample big B', 2000]], 'the account holds the two that fit');
+    await page.waitForTimeout(1500);
+    assert.deepEqual((await titles(page)).slice(1), ['Sample big A', 'Sample big B'], 'and they stay on screen');
+    assert.equal(await page.evaluate(() => localStorage.getItem('quiet-list-v1')), local, 'the browser\'s own lists are untouched');
+  });
   if (!process.env.ONLY || /account|sync/i.test(process.env.ONLY)) await accountFlows();
   running.server.close(); previewServer.close();
   for (const r of results) console.log(r.join('  '));

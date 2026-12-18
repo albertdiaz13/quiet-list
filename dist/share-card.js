@@ -13,7 +13,7 @@ const EDGE_BELOW = 1.3;             // a list colour this close to a pale room (
 export function cardWords(count, date = new Date()) {
   return {
     title: 'All quiet.',
-    count: count.toLocaleString(),
+    count: count.toLocaleString('en-US'),          // the app's own digits, whatever the phone's language
     cleared: count === 1 ? 'task cleared' : 'tasks cleared',
     day: date.toLocaleDateString(undefined, { weekday: 'long' }),
     mark: 'Quiet List',

@@ -7607,6 +7607,12 @@ const bvMarks = async page => {
       await zlGo(page, '#overview', '#lists .tile-row'); await page.tap('#open-settings'); await page.waitForSelector('#settings-dialog[open]'); await page.waitForTimeout(500);
       const chip = await zlOklch(page, await page.evaluate(() => getComputedStyle(document.querySelector('.pack-card')).backgroundColor));
       assert.ok(chip.c >= 0.1 && (chip.h < 40 || chip.h > 340), `${theme}: a chip's well is a breath of the room's red, not the warm ink (taupe) (${JSON.stringify(chip)})`);
+      if (theme === 'sunset') {      // the room above a sheet (and a finale preview's stage) dims to dusk, not to khaki-brown
+        const scrim = await zlOklch(page, await page.evaluate(() => getComputedStyle(document.documentElement).getPropertyValue('--scrim')));
+        const dim = await zlOklch(page, await bvPixel(page, 6, 30));
+        assert.ok(scrim.h > 250 && scrim.h < 335 && scrim.c >= 0.08, `sunset: the scrim is dusk indigo (${JSON.stringify(scrim)})`);
+        assert.ok(!(dim.c >= 0.025 && dim.h > 40 && dim.h < 120), `sunset: the room under the scrim is not khaki (${JSON.stringify(dim)})`);
+      }
     }
     // card styles: a finished card goes pale on the light styles and deep on the dark ones, never drained of colour
     await zlTheme(page, { theme: 'jewel' }); await zlGo(page, '#list-' + listId, '#open .row');

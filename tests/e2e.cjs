@@ -5659,7 +5659,8 @@ const bmCardFlow = watched(async page => {
   assert.deepEqual([...new Set(climbing.map(f => f.next))], ['4 to Deep Sea'], 'while it climbs, the old words');
   assert.deepEqual([...new Set(frames.filter(f => /unlocked/.test(f.next)).map(f => f.total))], ['232'], 'the news only once the count has landed');
   const handing = bmHandOver(frames, 0.85);
-  assert.ok(handing.some(f => f.sweep > 0.05 && f.unlock > 0.05), 'both on screen at once for a moment: one becomes the other');
+  const both = handing.filter(f => f.sweep > 0.1 && f.unlock > 0.1).length;
+  assert.ok(both >= 4, `both on screen at once for a moment, long enough to be seen: one becomes the other, not a cut (${both} frames)`);
   assert.ok(handing.some(f => f.moved !== 'none'), 'the unlock card rises into place');
 });
 const bmCardCalm = watched(async page => {

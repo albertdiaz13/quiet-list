@@ -4323,6 +4323,7 @@ function flyPlus(text, list, from, to) {
 // While it is up, nothing behind it can be reached (applyView), and Back closes it. `clean`: a clean sweep's card,
 // over a room turned down further (an unlock card that follows it keeps that room).
 let handing = 0;                     // the card handing over to the next is put away when its exit is over
+const HAND = 280, HAND_CALM = 200;   // ms one card takes to hand over to the next (style.css: --t-hand)
 function openMoment(card, { clean = false } = {}) {
   const turning = momentUp();                                                       // one card follows the other: the dimming stays as it is
   const from = turning ? [sweepCard, unlockCard].find(other => other !== card && !other.hidden) : null;
@@ -4330,7 +4331,7 @@ function openMoment(card, { clean = false } = {}) {
   for (const other of [sweepCard, unlockCard]) { other.classList.remove('handing'); other.hidden = other !== card && other !== from; }
   if (from) {                                // it settles back and blurs away while the next one rises in over it (stylesheet)
     from.classList.add('handing');
-    handing = setTimeout(() => { from.hidden = true; from.classList.remove('handing'); }, calm.matches ? 130 : MOTION.quick + 40);
+    handing = setTimeout(() => { from.hidden = true; from.classList.remove('handing'); }, (calm.matches ? HAND_CALM : HAND) + 40);
   }
   momentEl.dataset.face = card === unlockCard ? 'unlock' : 'sweep';
   card.classList.toggle('turning', turning);

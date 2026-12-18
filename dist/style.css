@@ -1865,10 +1865,14 @@ dialog.sheet.leaving { z-index: 60; pointer-events: none; }
    first settles back and blurs away as the next rises in over it with the same small weight, so the change is seen
    and the room never shows between them. */
 #moment > .moment-card { grid-area: 1 / 1; }
-#moment > .moment-card.handing { pointer-events: none; animation: card-hand var(--t-quick) var(--ease-out) forwards; }
+/* The handover has its own pace: long enough to be seen as one card becoming the other (not a cut), on an even curve
+   that both share, so their opacities add up to a whole card in every frame. (app.js: HAND) */
+#moment { --t-hand: 280ms; --ease-hand: cubic-bezier(0.4, 0, 0.2, 1); }
+#moment > .moment-card.handing { pointer-events: none; animation: card-hand var(--t-hand) var(--ease-hand) forwards; }
 @keyframes card-hand { to { opacity: 0; transform: translateY(-14px) scale(0.94); filter: blur(4px); } }
 @keyframes card-gone { to { opacity: 0; } }
-.moment-card.turning { animation: card-fade var(--t-quick) var(--ease-out) backwards, card-rise var(--t-pop) var(--spring-pop) backwards; }   /* on the same curve as the one leaving: between them, never an empty frame */
+.moment-card.turning { animation: card-fade var(--t-hand) var(--ease-hand) backwards, card-rise var(--t-pop) var(--spring-pop) backwards; }   /* on the same curve as the one leaving: between them, never an empty frame */
+#unlock-card.turning[data-count="1"] .rw-swatch { animation-delay: 0s; }        /* a card handed over to arrives whole: its swatch comes with it */
 #moment.leaving { pointer-events: none; }
 #moment.leaving .moment-scrim {
   background-color: transparent; -webkit-backdrop-filter: saturate(1); backdrop-filter: saturate(1);
@@ -2033,8 +2037,9 @@ dialog.sheet.leaving { z-index: 60; pointer-events: none; }
   #trying-bar, .plus-fly { display: none !important; }
   #tally[data-off], .trying[data-off], #moment.leaving .moment-card { transform: none; }
   @starting-style { #moment { opacity: 0; } }          /* a card and its dimming fade in where they stand (and out: .leaving) */
-  #moment > .moment-card.handing { animation: card-gone 0.12s ease-out forwards !important; }      /* one card follows the other: a crossfade */
-  #moment > .moment-card.turning { animation: card-fade 0.14s ease-out !important; }
+  #moment { --t-hand: 200ms; }
+  #moment > .moment-card.handing { animation: card-gone var(--t-hand) var(--ease-hand) forwards !important; }      /* one card follows the other: a crossfade */
+  #moment > .moment-card.turning { animation: card-fade var(--t-hand) var(--ease-hand) !important; }
   #toast[data-off] { transform: translate(-50%, 0); }
   #release-hint[data-off], #banner[data-off] { transform: translateX(-50%); }
 }

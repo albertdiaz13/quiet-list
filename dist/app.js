@@ -2146,14 +2146,14 @@ function landOnList(target, direction, ghost, { atOnce = false } = {}) {
   announce(target.name);
 }
 // Finishes a switch: both panes glide the rest of the way, then the real list takes over.
-function settleNav(target, direction, ghost) {
+function settleNav(target, direction, ghost, width = null) {
   navBusy = true;
   navRun++;
   if (navLeft && navLeft !== ghost) { navLeft.remove(); navLeft = null; }
   gesture = 'nav';
   sound.play('nav', { index: state.lists.indexOf(target), direction });
   if (calm.matches || !ghost) { landOnList(target, direction, ghost); return; }
-  const width = listPane.offsetWidth;
+  width ??= listPane.offsetWidth;
   for (const pane of [listPane, ghost]) { pane.classList.remove('nav-drag'); pane.classList.add('nav-settle'); }
   void listPane.offsetWidth;
   listPane.style.transform = `translateX(${-direction * width}px) scale(${1 - DEPTH})`;
@@ -2188,14 +2188,17 @@ function slideToList(target, direction) {
     announce(target.name);
     return;
   }
-  const ghost = ghostPane(target);
-  ghost.style.transform = `translateX(${direction * listPane.offsetWidth}px) scale(${1 - DEPTH})`;
+  // Both panes are put where the glide starts and laid out there once; the stand-in's light is set to the real one's
+  // clock after that, when asking for it restyles nothing. (Asked first, and laid out again after, it cost the tap
+  // three passes over the page.)
+  const width = listPane.offsetWidth, ghost = ghostPane(target);
+  ghost.style.transform = `translateX(${direction * width}px) scale(${1 - DEPTH})`;
   setDepth(ghost, 1, direction);
   app.append(ghost);
-  matchClocks(ghost);
   listPane.classList.add('nav-drag');
   void ghost.offsetWidth;
-  settleNav(target, direction, ghost);
+  matchClocks(ghost);
+  settleNav(target, direction, ghost, width);
 }
 
 // (Watched on the app frame: while the open list is displaced by a drag or a glide back, a touch beside it

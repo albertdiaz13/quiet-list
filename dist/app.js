@@ -3,6 +3,7 @@ import { createLocalStore, safeStorage } from './store.js';
 import { createAccountSync, api } from './sync.js';
 import { createAccountTools } from './account.js';
 import { createSound, SOUND_PACKS } from './sound.js';
+import { createHaptics } from './haptics.js';
 import { REWARD_LADDER, REWARD_KINDS, isUnlocked, rungOf, progressTo, earnedBetween, starsAt } from './rewards.js';
 import { MOTION, afterMotion, riseIn, shownTransform, shownY, speedometer, rubberBand, rollText, writeCount, growClip } from './motion.js';
 
@@ -54,6 +55,8 @@ try { prefs = JSON.parse(storage.getItem(UI_KEY)) || {}; } catch { prefs = {}; }
 if (typeof prefs !== 'object' || Array.isArray(prefs)) prefs = {};       // a damaged value (a bare word or number) must not stop the app starting: it writes to prefs as it starts
 // Per-device preferences: sound is on unless Quiet mode switched it off (stored as `sound: false`), in the chosen pack; dark is the default look.
 const sound = createSound({ enabled: prefs.sound !== false, pack: prefs.sounds });
+// Haptics are on unless switched off here (stored as `haptics: false`); Quiet mode leaves them alone.
+const haptics = createHaptics({ enabled: prefs.haptics !== false });
 const phoneIsLight = matchMedia('(prefers-color-scheme: light)');
 const THEMES = [['jewel', 'Jewel'], ['noir', 'Velvet Noir'], ['neon', 'Neon Arcade'], ['aurora', 'Aurora'], ['deepsea', 'Deep Sea'], ['blossom', 'Blossom'], ['moonstone', 'Moonstone'], ['gilt', 'Black Gold'], ['sunset', 'Sunset Lacquer'], ['light', 'Light'], ['auto', 'Match phone']];
 const SIZES = ['s', 'm', 'l', 'xl'];
@@ -140,9 +143,8 @@ function icon(name) {
   svg.append(use);
   return svg;
 }
-function buzz(ms) { try { navigator.vibrate?.(ms); } catch { /* not supported, e.g. iOS */ } }
 // "No": something was asked for that cannot be done. One low double note, and (where a phone can) a double knock.
-function refuse() { sound.play('nope'); buzz([8, 40, 8]); }
+function refuse() { sound.play('nope'); haptics.play('warn'); }
 function announce(message) {
   const live = $('live');
   live.textContent = '';
@@ -310,7 +312,7 @@ function undo() {
   activeId = state.lists.some(l => l.id === wanted) ? wanted : state.lists[0].id;
   editingId = null;
   hideToast({ quick: true });
-  sound.play('undo'); buzz(8);
+  sound.play('undo');
   if (!saved) showToast('Could not save in this browser. Download a backup before closing.');
   takeBackRewards();
   render({ from: -32 });                       // what comes back comes back from the side it left by
@@ -622,7 +624,7 @@ function commitDraft({ keepFocus = true } = {}) {
   draft = null;
   if (text.trim()) {
     const id = crypto.randomUUID();
-    if (act({ type: 'add_item', listId: current().id, id, text, ...(beforeId ? { beforeId } : {}) })) { enteringId = id; sound.play('add'); buzz(8); }
+    if (act({ type: 'add_item', listId: current().id, id, text, ...(beforeId ? { beforeId } : {}) })) { enteringId = id; sound.play('add'); }
   }
   render({ focus: keepFocus && text.trim() ? 't:' + enteringId : null });
 }
@@ -1234,14 +1236,14 @@ async function setDone(taskId, done, li, { speed = 0, listId = null, staged = fa
   if (!quiet) sound.play(allDone && !staged ? 'clear' : done ? 'done' : 'undone', { step: run - 1 });
   let wait = 0;
   if (done) {
-    if (!quiet) buzz(12);
+    if (!quiet) haptics.play('success');
     if (!staged) showRun();
     if (li) { sparks(li); wait = sendOff(li, 'done', { speed }); }
     if (run >= 2 && !staged) setTimeout(comboWave, wait + 120);
     const streak = streakOf(state);
     // (a streak reached by the tap that finished a list is shown, but the all-done cue has already answered the tap)
     if (streak > streakBefore && STREAK_MARKS.includes(streak)) setTimeout(() => { if (!allDone || staged) sound.play('streak'); showBanner(`${streak}-day streak`, STREAK_WORDS[STREAK_MARKS.indexOf(streak)]); }, 500);
-  } else buzz(6);
+  }
   // "N done" and the header's count answer once the task has gone into them; a reopened task travels up on top.
   // A tapped tick is on its own for a beat (the copy covers the row meanwhile), so the redraw waits for the frame
   // that shows the tick: that frame then carries only the tick, and the redraw keeps time with the copy.
@@ -1263,7 +1265,7 @@ function rollRepeat(list, task, li, staged) {
   if (!act([{ type: 'set_due', listId: list.id, itemId: task.id, due: next }, { type: 'count_done', day: localDay() }], { toast: `Done. Back ${dueLabel(next)}`, undo: true })) { render(); return; }
   announce(`Done: ${task.text}. It comes back ${dueLabel(next)}.`);
   const t = performance.now(); run = t - lastDoneAt < RUN_WINDOW ? run + 1 : 1; lastDoneAt = t;
-  sound.play('done', { step: run - 1 }); buzz(12);
+  sound.play('done', { step: run - 1 }); haptics.play('success');
   if (!staged) showRun();
   if (li) sparks(li);
   const streak = streakOf(state);
@@ -1288,7 +1290,7 @@ function toggleStar(taskId) {
   const ops = [{ type: 'update_item', listId: list.id, itemId: taskId, star: on }];
   if (on && first && first.id !== taskId) ops.push({ type: 'move_item', listId: list.id, itemId: taskId, beforeId: first.id });
   if (!act(ops, { toast: on ? 'Starred and pinned to the top' : 'Star removed', undo: true })) return;
-  sound.play(on ? 'star' : 'tick'); buzz(on ? 12 : 6);
+  sound.play(on ? 'star' : 'tick');
   editingId = null;
   render({ focus: 't:' + taskId });
   const card = openEl.querySelector(`.row[data-id="${CSS.escape(taskId)}"] .card`);
@@ -1356,7 +1358,7 @@ async function removeTask(taskId, li, { speed = 0, armed = false } = {}) {
   const list = current();
   if (!act({ type: 'delete_item', listId: list.id, itemId: taskId }, { toast: 'Deleted', undo: true })) return;
   sound.play('delete');
-  if (!armed) buzz(10);
+  if (!armed) haptics.play('warn');                 // (a swipe that armed it has been felt already)
   if (editingId === taskId) editingId = null;
   sendOff(li, 'delete', { speed });
   rollDelay = calm.matches ? 0 : 140;
@@ -1455,7 +1457,7 @@ function startDrag(li, pointer, { scrollBox, onDrop }) {
   let y = y0, to = from, frame = 0;
   gesture = 'drag';
   li.classList.add('dragging'); ol.classList.add('sorting'); document.body.classList.add('is-dragging');
-  buzz(8); sound.play('lift');
+  haptics.play('tick'); sound.play('lift');
   const lift = calm.matches ? null : li.animate([{ scale: 1 }, { scale: 1.03 }], { duration: MOTION.quick, easing: MOTION.pop, fill: 'forwards' });
 
   const update = () => {
@@ -1471,7 +1473,7 @@ function startDrag(li, pointer, { scrollBox, onDrop }) {
       if (i > from && center > middle) { shift = -span; target = Math.max(target, i); }
       node.style.transform = shift ? `translateY(${shift}px)` : '';
     });
-    if (target !== to) buzz(6);                 // a new slot: felt, not heard
+    if (target !== to) haptics.play('tick');                 // a new slot: felt, not heard
     to = target;
   };
   // Near the top or bottom edge the list scrolls under the held card, faster the deeper in. It runs only while there.
@@ -1497,7 +1499,7 @@ function startDrag(li, pointer, { scrollBox, onDrop }) {
     document.body.classList.remove('is-dragging');
     gesture = null;
     suppressClick(li);
-    sound.play('drop'); buzz(10);
+    sound.play('drop'); haptics.play('tick');
     if (event.type === 'pointerup' && to !== from) {
       ol.classList.remove('sorting');
       const rest = items.filter(node => node !== li);
@@ -1607,11 +1609,11 @@ function watchItems(container, { scrollBox, itemSelector, onDrop, swipe, onSteps
       }
       card.style.transform = `translateX(${Math.sign(dx) * (magnetic ? place(reach) : reach)}px)`;
       const inSweep = tiered && level === 1, now = tiered ? level === 2 : level === 1;
-      if (inSweep !== (li.dataset.zone === 'sweep')) { if (inSweep) { li.dataset.zone = 'sweep'; buzz(6); sound.play('arm'); } else delete li.dataset.zone; }
-      if (now !== armed) { armed = now; li.toggleAttribute('data-armed', armed); if (armed) { buzz(6); sound.play('arm'); } }
+      if (inSweep !== (li.dataset.zone === 'sweep')) { if (inSweep) { li.dataset.zone = 'sweep'; haptics.play('tick'); sound.play('arm'); } else delete li.dataset.zone; }
+      if (now !== armed) { armed = now; li.toggleAttribute('data-armed', armed); if (armed) { haptics.play(dx < 0 ? 'arm' : 'tick'); sound.play('arm'); } }
       if (canStep) {
         const inZone = dx <= -STEPS_AT && !armed;
-        if (inZone !== (li.dataset.zone === 'steps')) { if (inZone) { li.dataset.zone = 'steps'; buzz(6); } else delete li.dataset.zone; }
+        if (inZone !== (li.dataset.zone === 'steps')) { if (inZone) { li.dataset.zone = 'steps'; haptics.play('tick'); } else delete li.dataset.zone; }
       }
     };
     const settle = () => {
@@ -1737,7 +1739,7 @@ function watchPull({ box, moved, hint, label, idle, ready, allowed, onRelease, f
       hint.classList.toggle('deep', deep);
       label.textContent = deep ? far.ready : armed ? ready : idle;
       hint.querySelector('use')?.setAttribute('href', deep ? '#' + far.icon : '#i-plus');
-      if (armed || deep) { buzz(deep ? 12 : 6); sound.play(deep ? 'lift' : 'arm'); }
+      if (armed || deep) { haptics.play('tick'); sound.play(deep ? 'lift' : 'arm'); }
       if (deep) announce(far.ready + '.');
     }
   }, { passive: false });
@@ -1778,7 +1780,7 @@ function watchSpread({ box, container, itemSelector, label, allowed, onInsert })
     slot?.remove();
     setTimeout(() => { container.classList.remove('spreading'); if (gesture === 'spread') gesture = null; }, 140);
     if (active) suppressClick(box);
-    if (commit) { buzz(10); onInsert(items[index]?.dataset.id ?? null); }
+    if (commit) { onInsert(items[index]?.dataset.id ?? null); }
   };
   box.addEventListener('touchstart', event => {
     if (event.touches.length !== 2) { if (spread) stop(false); return; }
@@ -1816,7 +1818,7 @@ function watchSpread({ box, container, itemSelector, label, allowed, onInsert })
     spread.items.forEach((li, i) => { li.style.transform = `translateY(${i < spread.index ? -open / 2 : open / 2}px)`; });
     Object.assign(spread.slot.style, { top: `${spread.edge - open / 2 + 4}px`, height: `${Math.max(0, open - 8)}px`, opacity: String(Math.min(1, open / 40)) });
     const armed = open >= 54;
-    if (armed !== spread.armed) { spread.armed = armed; spread.slot.classList.toggle('armed', armed); if (armed) { buzz(6); sound.play('arm'); } }
+    if (armed !== spread.armed) { spread.armed = armed; spread.slot.classList.toggle('armed', armed); if (armed) { haptics.play('tick'); sound.play('arm'); } }
   }, { passive: false });
   box.addEventListener('touchend', () => stop(!!spread?.active && spread.armed));
   box.addEventListener('touchcancel', () => stop(false));
@@ -1939,7 +1941,7 @@ function settleNav(target, direction, ghost) {
   if (navLeft && navLeft !== ghost) { navLeft.remove(); navLeft = null; }
   gesture = 'nav';
   sound.play('nav', { index: state.lists.indexOf(target), direction });
-  buzz(6);
+  haptics.play('tick');
   if (calm.matches || !ghost) { landOnList(target, direction, ghost); return; }
   const width = listPane.offsetWidth;
   for (const pane of [listPane, ghost]) { pane.classList.remove('nav-drag'); pane.classList.add('nav-settle'); }
@@ -2182,7 +2184,7 @@ $('capture').addEventListener('submit', event => {
   syncCapture();
   render({ before });
   thought.focus({ preventScroll: true });
-  buzz(8); sound.play('add');
+  sound.play('add');
   ring($('capture'));
   announce('Added: ' + task.text);
 });
@@ -2360,7 +2362,7 @@ function sweepOf(list) {
   return { count: done.length, clean: counts && done.length === list.tasks.length };
 }
 // The sound and the tap of a sweep: a longer brush for more tasks, and for a clean sweep its own chord and pattern.
-const sweepCue = (count, clean) => { sound.play(clean ? 'cleansweep' : 'sweep', { count }); buzz(clean ? [14, 70, 14, 70, 34] : 22); };
+const sweepCue = (count, clean) => { sound.play(clean ? 'cleansweep' : 'sweep', { count }); haptics.play(clean ? 'cleansweep' : 'sweep'); };
 // Where the "+N" of a sweep sets out from: the swiped list's card, the pill a pull let go of, or else the "N done"
 // line it used to be, if that is in sight below the list's header (it never sets out over the header, which the
 // list scrolls under). Measured before the redraw.
@@ -2494,7 +2496,7 @@ function pushArm(now = null) {
   if (stage === pushEl.dataset.stage) return;
   push.since = now ?? performance.now();
   pushStage(stage);
-  if (stage === 'armed') { buzz(10); sound.play('arm'); announce(`Release to sweep ${plural(sweepable(), 'done task')}.`); }
+  if (stage === 'armed') { haptics.play('tick'); sound.play('arm'); announce(`Release to sweep ${plural(sweepable(), 'done task')}.`); }
   push.frame ||= requestAnimationFrame(paintPush);
 }
 function paintPush() {
@@ -2613,7 +2615,7 @@ listsEl.addEventListener('click', event => {
   if (open && event.detail === 2 && event.target.closest('.tile-name')) { startRename(open.closest('.tile-row').dataset.id, 'tile'); return; }
   if (open) {
     const row = open.closest('.tile-row');
-    sound.play('open'); buzz(6);
+    sound.play('open');
     clearSearch();
     openList(row.dataset.id, { focus: !wide.matches, from: listsEl.contains(row) ? row : listsEl.querySelector(`.tile-row[data-id="${CSS.escape(row.dataset.id)}"]`) });
   }
@@ -2902,7 +2904,7 @@ function deleteListNow(listId) {
   const index = state.lists.indexOf(list);
   const tile = homeOnShow() ? listsEl.querySelector(`.tile-row[data-id="${CSS.escape(listId)}"]`) : null;
   if (!act({ type: 'delete_list', listId }, { toast: `Deleted “${list.name}”`, undo: true })) return false;
-  sound.play('delete'); buzz(10);
+  sound.play('delete'); haptics.play('warn');
   leaveAsCopy(tile);
   if (activeId === listId) {
     activeId = state.lists[Math.min(index, state.lists.length - 1)].id;
@@ -2942,7 +2944,7 @@ $('quick-form').addEventListener('submit', event => {
     input.value = '';
     writeCount($('quick-status'), `Added ${plural(quickCount, 'thought')}. Keep going, or tap Done.`, { roll: true });
     ring(input);
-    sound.play('add'); buzz(8);
+    sound.play('add');
     render({ flip: false, focus: 'none' });
   } catch (error) { $('quick-status').textContent = error.message; refuse(); }
   input.focus();
@@ -3049,7 +3051,7 @@ function startRename(listId, where) {
   input.setAttribute('aria-label', `Rename list: ${list.name}`);
   renaming = { listId, input, where };
   placeRename();
-  buzz(12); sound.play('lift');
+  haptics.play('tick'); sound.play('lift');
   input.focus({ preventScroll: true });
   input.select();
   announce('Renaming. Type a new name, then press Done.');
@@ -3091,7 +3093,7 @@ function endRename(save) {
   if (save && list && name && name !== list.name) changed = !!act({ type: 'update_list', listId, name }, { toast: `Renamed to “${name}”`, undo: true });
   render({ flip: false });
   if (changed) {
-    sound.play('step'); buzz(8);
+    sound.play('step');
     const landed = where === 'title' ? $('title') : listsEl.querySelector(`.tile-row[data-id="${CSS.escape(listId)}"] .tile-name`);
     landed?.classList.add('renamed');
     setTimeout(() => landed?.classList.remove('renamed'), 700);
@@ -3144,14 +3146,14 @@ $('list-form').addEventListener('submit', event => {
       const id = crypto.randomUUID();
       act({ type: 'add_list', id, name, color, ...(icon ? { icon } : {}), ...(newListBefore ? { beforeId: newListBefore } : {}) }, { throws: true });
       listDialog.close();
-      sound.play('add'); buzz(8);
+      sound.play('add');
       openList(id, { focus: true });
       focusCapture();
     } else {
       const was = JSON.stringify([current().name, current().color, current().icon ?? '']);
       act({ type: 'update_list', listId: activeId, name, color, ...((current().icon ?? '') !== icon ? { icon } : {}) }, { throws: true });
       listDialog.close();
-      if (JSON.stringify([current().name, current().color, current().icon ?? '']) !== was) { sound.play('step'); buzz(8); }
+      if (JSON.stringify([current().name, current().color, current().icon ?? '']) !== was) sound.play('step');
       render({ flip: false });
     }
   } catch (error) {
@@ -3179,6 +3181,8 @@ const settingsStatus = message => { $('settings-status').textContent = message; 
 $('open-settings').addEventListener('click', () => {
   $('settings-confirm').hidden = true;
   $('sound-toggle').setAttribute('aria-checked', String(!sound.enabled));       // the switch is Quiet mode: on means no sounds
+  $('haptics-row').hidden = !haptics.available;                                 // only where the phone can give them
+  $('haptics-toggle').setAttribute('aria-checked', String(haptics.enabled));
   $('sounds-' + sound.pack).checked = true;
   $('theme-' + themeChoice()).checked = true;
   $('cards-' + cardChoice()).checked = true;
@@ -3205,8 +3209,17 @@ $('sound-toggle').addEventListener('click', () => {
   savePrefs();
   $('sound-toggle').setAttribute('aria-checked', String(quiet));
   settingsStatus(quiet ? 'Quiet mode is on. Sound effects are off.' : 'Quiet mode is off. Sound effects are back.');
-  buzz(6);                                      // (Quiet mode silences sound, not the small knocks a phone can give)
   if (!quiet) sound.play('done');               // a taste of what just came back
+});
+// Haptics: a switch of their own, so Quiet mode can silence sound and keep touch (or the other way round).
+$('haptics-toggle').addEventListener('click', () => {
+  const on = !haptics.enabled;
+  haptics.setEnabled(on);
+  prefs.haptics = on;
+  savePrefs();
+  $('haptics-toggle').setAttribute('aria-checked', String(on));
+  sound.play('toggle', { on });
+  haptics.play('success');                      // a taste of what just came back (switched off, it is already silent)
 });
 // Sound packs: the one place the list is built. A pack not yet earned is shown as locked (paintLocks, under rewards).
 $('sounds-choice').replaceChildren(...SOUND_PACKS.map(([id, name]) => {
@@ -3686,7 +3699,7 @@ function openMove(taskId) {
       const row = content.querySelector(`.row[data-id="${CSS.escape(taskId)}"]`);
       if (!act({ type: 'transfer_item', listId: from.id, itemId: taskId, toListId: list.id }, { toast: `Moved to “${list.name}”`, undo: true, toastDelay: 140 })) return;
       editingId = null;
-      sound.play('move'); buzz(8);
+      sound.play('move');
       // it leaves toward the side its new list is on, as paging there would travel; the toast waits for the sheet to clear
       const toward = state.lists.indexOf(list) > state.lists.indexOf(from) ? 1 : -1;
       if (from.tasks.length < before) sendOff(row, 'move', { toward });
@@ -3775,7 +3788,7 @@ function saveDue(date) {
   const { listId, taskId } = dueFor;
   dueDialog.close();
   if (!act({ type: 'set_due', listId, itemId: taskId, due }, { toast: due ? `Due ${dueLabel(due)}${due.repeat ? ', ' + REPEAT_WORDS[due.repeat] : ''}` : 'Date removed', undo: true })) return;
-  sound.play(due ? 'due' : 'tick'); buzz(8);
+  sound.play(due ? 'due' : 'tick');
   render({ flip: false, focus: due ? 'dd:' + taskId : 't:' + taskId });
   const chip = openEl.querySelector(`.row[data-id="${CSS.escape(taskId)}"] .due-chip`);
   if (chip && !calm.matches) chip.animate([{ transform: 'scale(0.4)', opacity: 0 }, { transform: 'scale(1.12)', opacity: 1, offset: 0.6 }, { transform: 'none' }], { duration: 420, easing: 'ease-out' });
@@ -3802,7 +3815,7 @@ $('due-time').addEventListener('input', () => {
 $('due-remind').addEventListener('click', () => {
   remindTouched = true;
   const next = $('due-remind').getAttribute('aria-checked') !== 'true';
-  $('due-remind').setAttribute('aria-checked', String(next)); sound.play('toggle', { on: next }); buzz(6); syncDueRemind();
+  $('due-remind').setAttribute('aria-checked', String(next)); sound.play('toggle', { on: next }); syncDueRemind();
 });
 
 // Everything due today or overdue, across lists, soonest first. Tapping one opens it in its list.
@@ -3966,7 +3979,7 @@ function renderTrash() {
     restore.setAttribute('aria-label', `Restore: ${isList ? entry.list.name : entry.task.text}`);
     restore.addEventListener('click', () => {
       if (!act({ type: 'restore_trash', trashId: entry.id })) return;
-      sound.play('undo'); buzz(8);
+      sound.play('undo');
       announce('Restored.');
       render();
       renderTrash();
@@ -4406,7 +4419,7 @@ function showUnlock(rungs) {
   openMoment(unlockCard);
   unlockCard.scrollTop = 0;
   unlockCard.toggleAttribute('data-scrolls', unlockCard.scrollHeight > unlockCard.clientHeight + 1);
-  sound.play('unlock'); buzz([12, 60, 24]);
+  sound.play('unlock'); haptics.play('unlock');
   announce(one ? `Unlocked: ${one.name}. ${UNLOCK_WORDS[one.kind]}` : `${rungs.length} rewards unlocked: ${rungs.map(rung => rung.name).join(', ')}.`);
   document.dispatchEvent(new CustomEvent('quiet:moment', { detail: { kind: 'unlock', ids: rungs.map(rung => rung.id) } }));
   // a look, or a listen, at what was just earned: a new finale plays from its own mark on the card
@@ -4793,7 +4806,7 @@ function tickStep(box) {
   const { list, taskId, stepId } = stepPlace(box);
   const step = stepsOf(list.tasks.find(t => t.id === taskId) ?? {}).find(s => s.id === stepId);
   if (!step || !act({ type: 'update_step', listId: list.id, itemId: taskId, stepId, done: box.checked })) { render({ flip: false }); return; }
-  sound.play(box.checked ? 'step' : 'tick'); if (box.checked) buzz(8);       // a step is small, so un-ticking it is a tick: 'undone' belongs to a whole task
+  sound.play(box.checked ? 'step' : 'tick'); if (box.checked) haptics.play('success');       // a step is small, so un-ticking it is a tick: 'undone' belongs to a whole task
   announce((box.checked ? 'Step done: ' : 'Step reopened: ') + step.text);
   const chipWas = box.closest('.row')?.querySelector('.steps-chip > span:last-child')?.textContent;
   render({ flip: false, focus: 'sc:' + stepId });
@@ -4820,7 +4833,7 @@ function stepKey(event, taskId) {
   if (event.key === 'Enter') {
     event.preventDefault();
     if (isNew && !input.value.trim()) { toggleSteps(taskId, { open: false }); return; }
-    if (commitStepText(input) && isNew) { sound.play('add'); buzz(6); }
+    if (commitStepText(input) && isNew) sound.play('add');
     const task = current().tasks.find(t => t.id === taskId);
     render({ flip: false, focus: task && stepsOf(task).length < STEP_MAX ? 'sn:' + taskId : 'k:' + taskId });
   } else if (event.key === 'Escape') {
@@ -4927,7 +4940,7 @@ $('paste-form').addEventListener('submit', event => {
   try { act(ops, { toast: `Added ${plural(lines.length, 'thought')}`, undo: true, throws: true }); }
   catch (error) { $('paste-error').textContent = error.message; render(); return; }
   pasteDialog.close();
-  sound.play('add'); buzz(8);
+  sound.play('add');
   if (scroller.scrollTop) scroller.scrollTop = 0;
   render({ delay: calm.matches ? 0 : 120 });          // (they arrive one after another as the sheet clears; the rest make room)
 });
@@ -4947,7 +4960,7 @@ function armRise(armed) {
   listPane.classList.toggle('release-armed', armed);
   if (armed) showSoft(releaseHint); else hideSoft(releaseHint, { quick: true });
   pushArm();                                   // a pull-up in progress steps aside while this is on offer, and comes back if it is withdrawn
-  if (armed) { buzz(8); sound.play('arm'); announce('Release to view all lists.'); }
+  if (armed) { haptics.play('tick'); sound.play('arm'); announce('Release to view all lists.'); }
 }
 function dropRise() { if (rise) { armRise(false); rise = null; } }
 listPane.addEventListener('touchstart', event => {
@@ -5117,7 +5130,7 @@ function endFocus() {
   if (stage.open) stage.close();
 }
 function celebrateFocus(total) {
-  sound.play('focus'); buzz(30);
+  sound.play('focus'); haptics.play('success');
   runFinale('focus', hueOf(current()), $('focus-canvas'));
   announce(`${FOCUS_TITLES.done[total - 1]} Every task you picked is finished.`);
   $('focus-again').focus({ preventScroll: true });
@@ -5314,7 +5327,7 @@ $('pin-toggle').addEventListener('click', () => {
   savePrefs();
   if (!account) store.save(state);         // as above: the pinned list must still be there, under the same id, next time
   $('pin-toggle').setAttribute('aria-checked', String(on));
-  sound.play('toggle', { on }); buzz(6);
+  sound.play('toggle', { on });
 });
 
 /* ---------- joining a list someone shared (an invitation link ends in #join-…) ---------- */

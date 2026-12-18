@@ -88,15 +88,22 @@ try {
   check('the status bar is styled from the theme colour', await app.asked('StatusBar', 'setStyle', o => o.style === 'DARK'));
   await app.page.locator('#open .row .check').first().tap();
   await app.page.waitForTimeout(400);
-  check('finishing a task gives a light tap (the app\'s own buzz, answered natively)', await app.asked('Haptics', 'impact', o => o.style === 'LIGHT'));
+  check('finishing a task asks the phone for its success haptic (the app asks QuietNative by name)', await app.asked('Haptics', 'notification', o => o.type === 'SUCCESS'));
+  await app.page.tap('#open-settings'); await app.page.waitForTimeout(500);
+  check('Settings offers the Haptics switch in the shell, though the web view cannot vibrate', await app.page.isVisible('#haptics-toggle'));
+  await app.page.tap('#haptics-toggle'); await app.page.evaluate(() => { window.asked = []; });
+  await app.page.evaluate(() => document.getElementById('settings-close-x').click()); await app.page.waitForTimeout(400);
+  await app.page.locator('#open .row:not(.done) .check').first().tap(); await app.page.waitForTimeout(400);
+  check('switched off, a finished task asks the phone for nothing', !(await app.asked('Haptics', 'notification')) && !(await app.asked('Haptics', 'impact')));
   await app.page.evaluate(async () => {
     const native = window.QuietNative;
-    native.haptic('success'); native.haptic('sweep');
+    native.haptic('success'); native.haptic('sweep'); native.haptic('arm'); native.haptic('warn');
     await native.badge(3); await native.badge(0);
     await native.share({ title: 'Quiet List', url: 'https://lists.check.test/' });
     await native.reminders.sync([{ id: 'task-1', title: 'Home', body: 'Call the dentist', at: Date.now() + 60_000 }, { id: 'task-2', title: 'Home', body: 'Already past', at: Date.now() - 1 }]);
   });
-  check('haptic("success") and haptic("sweep")', await app.asked('Haptics', 'notification', o => o.type === 'SUCCESS') && await app.asked('Haptics', 'impact', o => o.style === 'MEDIUM'));
+  check('haptic("success"), "sweep", "arm" and "warn"', await app.asked('Haptics', 'notification', o => o.type === 'SUCCESS') && await app.asked('Haptics', 'impact', o => o.style === 'MEDIUM')
+    && await app.asked('Haptics', 'notification', o => o.type === 'WARNING'));
   check('badge(3) sets the number, badge(0) clears it', await app.asked('Badge', 'set', o => o.count === 3) && await app.asked('Badge', 'clear'));
   check('share opens the share sheet', await app.asked('Share', 'share', o => o.url === 'https://lists.check.test/'));
   check('reminders.sync replaces what was pending with what is still to come', await app.asked('LocalNotifications', 'cancel', o => o.notifications[0].id === 7)

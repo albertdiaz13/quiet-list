@@ -85,8 +85,9 @@ These are the parts most likely to need fixing, in the order to try them.
 
 1. **It opens, with no white flash, and the top bar clears the Dynamic Island.**
 2. **Airplane Mode.** Close the app, switch the network off, open it: lists are there and everything works.
-3. **Haptics.** Finish a task, reorder one, sweep a list: each gives a tap. (The app calls `navigator.vibrate`;
-   the bridge turns that into the Taptic Engine.)
+3. **Haptics.** Finish a task, reorder one, sweep a list: each gives a tap. (The app asks
+   `QuietNative.haptic(name)`; the bridge turns each name into the Taptic Engine's own feedback.) Settings →
+   Haptics turns them off and on again.
 4. **Sign in.** Settings → Account → Sign in with a test account. Then close the app fully and open it again:
    still signed in? Change a list on the web: does it arrive within half a minute? Change one here: does the
    web get it? Leave it open and idle for two minutes: does it still say it is in sync?
@@ -112,7 +113,6 @@ the review notes keep these lines out of their boxes, in tables of what to add.
 
 | What | Where in the app | What to do |
 | --- | --- | --- |
-| Named haptics | `buzz()` in `dist/app.js` | `window.QuietNative?.haptic(name)` does not exist in the app yet (checked in every working copy). Call it with `tick`, `sweep`, `success`, `warning`; keep `navigator.vibrate` for Android. Works today without it, through the vibrate stand-in. |
 | Reminders | `reminderBlock()`, `pushReady()`, `ensureReminders()` | Inside the shell these say "add Quiet List to your Home Screen", which is wrong there and reads as a wrapped website. When `window.QuietNative?.reminders` exists: ask with `reminders.allow()`, and after every change call `reminders.sync([{ id, title, body, at }])` with each open task that has a time and "Remind me". No account is needed for these. |
 | Badge | `updateBadge()` | Works as it is, but iPhone shows it only after notifications are allowed, which today only the reminders change above will ask for. |
 | Invitation links (**must be done, or sharing hidden, before submitting**) | `shareLink` in the list's Share sheet: ``url: `${location.origin}${location.pathname}#join-…` `` | Inside the shell the page's address is `capacitor://localhost`, so the link handed to "Copy" is dead for the person who receives it. Build it from `window.QuietNative.server` when that is set (`https://YOUR-DOMAIN/#join-…`). Then decide how an invitation opened on an iPhone reaches the app: a joining link opens Safari, never the app, unless the shell claims the domain (Associated Domains in Xcode, `applinks:YOUR-DOMAIN`, plus an `apple-app-site-association` file the server sends at `/.well-known/`), or the app offers a "Paste an invitation link" entry that starts the same join screen. Joining in Safari and then signing in to the app with the same account works today. |
@@ -142,7 +142,8 @@ website." Wrapped web apps are rejected under it and also approved under it; wha
 
 - **It runs with no network.** Bundled files, not a web address. This shell does that.
 - **It feels like the phone.** Haptics on every gesture, the system share sheet, a badge, real notifications.
-  The shell has all four behind `window.QuietNative`; three of them need the app changes above.
+  The shell has all four behind `window.QuietNative`. The app asks for haptics by name already; the share sheet
+  and reminders still need the app changes above.
 - **No signs of a browser.** No address bar, no "install this web app" or "add to Home Screen" words, nothing
   that opens Safari unexpectedly, correct spacing around the Dynamic Island and home indicator.
 - **Nothing half-finished.** More than four in ten rejections are for incompleteness: a crash, a placeholder,
@@ -164,7 +165,8 @@ inside the app, no forced sign-in, a privacy policy link in the app.
   agreed with that. The desktop check below runs on `http`, so this part is reasoned, not run.
 - `node tools/check-ios-bridge.mjs` copies `dist/` as Capacitor would, runs `add-bridge.mjs` over the copy,
   opens it in Chromium with a stand-in for the native layer, and confirms: the app starts with the bridge on
-  the page; finishing a task asks for a light haptic tap; the badge, share sheet, reminders and status bar
+  the page; finishing a task asks for the success haptic, Settings shows the Haptics switch, and switched off
+  nothing is asked; the badge, share sheet, reminders and status bar
   calls are the ones the plugins expect; `/api/…` is sent to the server address; the lists are copied out
   when the app leaves the screen and brought back if the web view's storage is found empty.
 

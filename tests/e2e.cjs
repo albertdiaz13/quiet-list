@@ -2913,7 +2913,7 @@ const pullUpSweep = calmMode => async page => {
   now = await pill();
   assert.equal(now.words, 'Release to sweep 6 done');
   assert.ok(now.box.bottom <= vh && now.box.top > vh * 0.6 && now.box.left >= 8 && now.box.right <= 382, 'the pill sits at the bottom edge, fully on screen');
-  assert.deepEqual(await buzzes(), [10], 'one tick of the phone at the moment it arms');
+  assert.deepEqual(await buzzes(), [6], 'one tick of the phone at the moment it arms (a sweep is not a deletion: a tick, not the firmer arm)');
   await cues(page);
   await page.evaluate(() => {                                              // (where the "+6" sets out from)
     window.__flew = [];
@@ -2980,7 +2980,7 @@ const pullUpSweep = calmMode => async page => {
   await f.to({ x, y: low - 150 }, 12); await settle();
   assert.deepEqual(await stages(), ['armed']);
   if (!calmMode) { const up = await lifted(); assert.ok(up > 60 && up < 144, `and firmer the further it goes (${up}px for 144px)`); }
-  assert.deepEqual(await buzzes(), [10]);
+  assert.deepEqual(await buzzes(), [6]);
   assert.deepEqual((await cues(page)).filter(c => /^(tick|arm)/.test(c)), ['arm'], 'and one soft tick: the arming cue');
   await f.to({ x, y: low - 240 }, 8);
   assert.deepEqual(await stages(), [], 'pulling further changes nothing');
@@ -3383,7 +3383,7 @@ const listSwipeStops = async page => {
   s = await state(1);
   assert.deepEqual([s.zone, s.armed, s.mark, s.words], ['', true, 'delete', 'Delete list']);
   assert.ok(s.x <= -(far + 26), `the card jumps on to the far stop (${s.x})`);
-  assert.deepEqual(await buzzes(), [6]);
+  assert.deepEqual(await buzzes(), [10], 'the delete stop arms: the firmer knock');
   // and back to the first stop
   await f.to({ x: t.x - far + 40, y: t.y }, 8); await page.waitForTimeout(450);
   s = await state(1);
@@ -5210,7 +5210,7 @@ const motionCues = async page => {
   await page.evaluate(() => { window.__buzz.length = 0; });
   await page.tap('#move-dialog .target-btn'); await page.waitForTimeout(600);
   assert.deepEqual(await cueNames(page), ['move'], 'moving a task: one cue');
-  assert.deepEqual(await page.evaluate(() => window.__buzz), [8]);
+  assert.deepEqual(await page.evaluate(() => window.__buzz), [], 'a tap on a button: the screen answers it, the phone does not');
   // star: its own voice
   await page.tap('#open .row:nth-child(2) .text'); await page.waitForTimeout(300);
   await page.tap('#open .row:nth-child(2) .tool-star'); await page.waitForTimeout(500);

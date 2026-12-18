@@ -334,12 +334,15 @@ test('a cue on a line cuts short the one still sounding there: previews in a row
   sound.play('cleansweep', undefined, { line: 'preview' });
   const second = context.sources.slice(before + first.length);
   assert.equal(second.length, first.length, 'the next one plays whole');
-  for (const source of first) {
-    assert.ok(source.stoppedAt <= Math.max(source.startedAt, cutAt + 0.1) + 1e-9, `the first one stops within a tenth of a second (or never starts) (${source.stoppedAt})`);
-  }
-  // each of its voices fades from where it is rather than stopping dead (no click)
+  const sounding = first.filter(source => source.startedAt < cutAt), coming = first.filter(source => source.startedAt >= cutAt);
+  assert.ok(sounding.length && coming.length, 'the cut falls inside the fanfare');
+  for (const source of sounding) assert.ok(source.stoppedAt <= cutAt + 0.1 + 1e-9, `what is sounding stops within a tenth of a second (${source.stoppedAt})`);
+  // a note still to come is stopped where it would start, so it never sounds: its gain, never faded, would let it
+  // burst in at full level (a click) if it began inside the fade
+  for (const source of coming) assert.equal(source.stoppedAt, source.startedAt, 'a note still to come never starts');
+  // each voice that is sounding fades from where it is rather than stopping dead (no click)
   const gains = context.nodes.filter(n => n.kind === 'gain' && n.gain.plan.some(([kind]) => kind === 'hold'));
-  assert.ok(gains.length >= first.length, 'every voice of the first is faded');
+  assert.equal(gains.length, sounding.length, 'every voice still sounding is faded, and only those');
   for (const gain of gains) {
     const [hold, ramp] = gain.gain.plan.slice(-2);
     assert.deepEqual([hold[0], hold[2], ramp[0], ramp[1]], ['hold', cutAt, 'ramp', 0.0001]);

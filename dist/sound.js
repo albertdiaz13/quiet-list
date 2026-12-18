@@ -342,11 +342,14 @@ export function createSound({ enabled = true, pack = 'classic' } = {}) {
     const now = context.currentTime, gone = now + CUT;
     for (const { source, gain, start } of voices) {
       try {
+        // A note still to come never starts. (Its envelope is left alone: cut before it begins, a gain sits at 1,
+        // and a note due within the fade would burst in at full level with no attack.)
+        if (start >= now) { source.stop(start); continue; }
         const level = gain.gain;
         if (level.cancelAndHoldAtTime) level.cancelAndHoldAtTime(now);
         else { level.cancelScheduledValues(now); level.setValueAtTime(Math.max(level.value, 0.0001), now); }
         level.exponentialRampToValueAtTime(0.0001, gone);
-        source.stop(Math.max(start, gone));          // (a note still to come never starts)
+        source.stop(gone);
       } catch { /* that voice had already ended */ }
     }
   }

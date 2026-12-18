@@ -2176,6 +2176,7 @@ const existingDataFlow = async page => {
   const t = expected.lists[0].tasks[0]; t.done = true; t.rev += 1;
   const today = await page.evaluate(() => { const x = new Date(); return `${x.getFullYear()}-${String(x.getMonth() + 1).padStart(2, '0')}-${String(x.getDate()).padStart(2, '0')}`; });
   expected.stats = { ...expected.stats, days: { [today]: 1 } };            // the one tick also counts toward today's streak
+  expected.streak = { days: { [today]: 1 } };                              // and starts the long record beside it
   const sorted = doc => ({ ...doc, lists: doc.lists.map(l => ({ ...l, tasks: [...l.tasks].sort((a, b) => a.id.localeCompare(b.id)) })) });
   assert.deepEqual(sorted(after), sorted(expected), 'everything else is exactly as it was');
   await layoutChecks(page);
@@ -5500,6 +5501,115 @@ const motionAutoBoot = async page => {
   assert.deepEqual(await root(), { scheme: '', bg: '', booting: false }, 'once the app has drawn, the stylesheet holds both');
 };
 
+/* ---------- [f2] a forgiving streak: quiet days, the week as seven dots, the best kept ---------- */
+// A day `back` days before today, as the device's local date key.
+const f2Day = back => { const d = new Date(); d.setDate(d.getDate() - back); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; };
+const f2Days = backs => Object.fromEntries(backs.map(b => [f2Day(b), 1]));
+const f2Week = page => page.$$eval('#rw-week .rw-dots i', dots => dots.map(d => d.dataset.state).join(' '));
+// The fill of a filled and of a quiet dot against the surface behind them (graphics need 3:1). The surface is the
+// nearest backgrounds up the tree laid over each other, so a solid sheet is exact.
+const f2DotContrast = page => page.evaluate(() => {
+  const lin = v => { v /= 255; return v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4; };
+  const lum = ([r, g, b]) => 0.2126 * lin(r) + 0.7152 * lin(g) + 0.0722 * lin(b);
+  const ratio = (a, b) => { const [hi, lo] = [lum(a), lum(b)].sort((p, q) => q - p); return (hi + 0.05) / (lo + 0.05); };
+  const probe = document.createElement('canvas').getContext('2d', { willReadFrequently: true });
+  const rgb = c => { probe.clearRect(0, 0, 1, 1); probe.fillStyle = c; probe.fillRect(0, 0, 1, 1); return [...probe.getImageData(0, 0, 1, 1).data]; };
+  const over = (fg, bg, alpha = fg[3] / 255) => [0, 1, 2].map(i => fg[i] * alpha + bg[i] * (1 - alpha));
+  const layers = [];
+  for (let n = document.querySelector('#rw-week'); n; n = n.parentElement) {
+    const c = rgb(getComputedStyle(n).backgroundColor);
+    if (c[3]) layers.push(c);
+    if (c[3] === 255) break;
+  }
+  const base = layers.reverse().reduce((bg, c) => over(c, bg), [255, 255, 255]);
+  const done = document.querySelector('#rw-week .rw-dots i[data-state="done"]'), quiet = document.querySelector('#rw-week .rw-dots i[data-state="quiet"]');
+  const ring = quiet && rgb(getComputedStyle(quiet).boxShadow.match(/^(.*?\))\s/)[1]);
+  return {
+    done: ratio(over(rgb(getComputedStyle(done).backgroundColor), base), base),
+    quiet: ring ? ratio(over(ring, base, (ring[3] / 255) * +getComputedStyle(quiet).opacity), base) : null,
+  };
+});
+
+// Eleven days with a finished task, one quiet day among them, nothing yet today; then a task finished.
+const f2QuietDay = watched(async page => {
+  await goHome(page);
+  const chip = page.locator('#pulse .streak');
+  assert.deepEqual([await chip.textContent(), await chip.evaluate(n => n.tagName)], ['11-day streak', 'BUTTON'], 'the quiet day three days ago did not break it');
+  await chip.tap(); await page.waitForTimeout(150);
+  assert.ok(await page.evaluate(() => document.getElementById('rewards-dialog').open), 'the streak chip opens Rewards');
+  await page.waitForTimeout(700);
+  assert.deepEqual(await page.$$eval('#rw-week .rw-dots i', dots => [...new Set(dots.map(d => getComputedStyle(d).animationName))]), ['dot-in'], 'the week fills in, one day after another');
+  assert.deepEqual(await texts(page, 'rw-streak', 'rw-week-count'), ['11-day streak', '5 of 7 days']);
+  assert.equal(await f2Week(page), 'done done done quiet done done today', 'today last, still open; the quiet day a hollow ring');
+  assert.equal(await page.isVisible('#rw-best'), false, 'no best while this one is the best');
+  assert.equal(await page.getAttribute('#rw-week', 'aria-label'), '5 of the last 7 days, and a quiet day, which keeps a streak going');
+  const hero = await page.textContent('.rw-hero');
+  assert.equal(/freeze|risk|lost|broke|miss/i.test(hero), false, `nothing to manage, nothing at risk: ${hero}`);
+  // the dots are drawn in the reward colour, the same as the ring's line (never red)
+  assert.ok(await page.evaluate(() => { const dot = getComputedStyle(document.querySelector('.rw-dots i[data-state="done"]')).backgroundColor; return dot === getComputedStyle(document.getElementById('rw-arc')).stroke; }));
+  const dots = await page.$$eval('#rw-week .rw-dots i', list => list.map(d => d.getBoundingClientRect()).map(r => [r.width, r.height]));
+  assert.ok(dots.every(([w, h]) => w >= 7 && w === h), `seven round dots: ${JSON.stringify(dots)}`);
+  const ink = await f2DotContrast(page);
+  assert.ok(ink.done >= 3 && ink.quiet >= 3, `the dots stand out from the sheet: ${JSON.stringify(ink)}`);
+  await layoutChecks(page);
+  await page.click('#rewards-dialog [data-close]'); await page.waitForTimeout(500);
+  // a task finished today: today's dot fills, and the streak and its count go up by one
+  await page.tap('#lists .tile-row:nth-child(1) .tile-open'); await page.waitForTimeout(600);
+  await page.locator('#open > .row:not(.row-ghost):not(.completing) .check input').first().tap(); await page.waitForTimeout(1200);
+  await goHome(page);
+  assert.equal(await chip.textContent(), '12-day streak');
+  await page.tap('#tally-chip'); await page.waitForTimeout(800);
+  assert.deepEqual([await f2Week(page), await page.textContent('#rw-week-count')], ['done done done quiet done done done', '6 of 7 days']);
+  // kept: the newest days where every version looks, all of them in the record beside them
+  const doc = await stored(page);
+  assert.deepEqual([doc.stats.days[f2Day(0)], doc.streak.days[f2Day(0)], Object.keys(doc.streak.days).length], [1, 1, 12]);
+});
+
+// A real break: 23 days a month ago, kept in the record (stats.days holds only the newest 21), then two days now.
+const f2AfterBreak = async page => {
+  const openIt = async () => {
+    await goHome(page);
+    await page.click('#open-rewards'); await page.waitForTimeout(800);
+  };
+  await openIt();
+  assert.deepEqual(await texts(page, 'rw-streak', 'rw-week-count', 'rw-best'), ['2-day streak', '2 of 7 days', 'Best: 23 days']);
+  assert.equal(await page.isVisible('#rw-best'), true, 'after a real break the best is still there');
+  assert.equal(await f2Week(page), 'none none none none none done done', 'the two days missed in a row are faint, not quiet');
+  // every word and dot inside a 320px phone, at the largest text size too, in a dark, a light and an earned theme
+  const worst = [];
+  for (const [theme, size] of [['jewel', 'm'], ['light', 'xl'], ['blossom', 'xl'], ['aurora', 'm']]) {
+    for (const surface of ['solid', 'glass']) {
+      await page.evaluate(([theme, size, surface]) => localStorage.setItem('quiet-list-ui', JSON.stringify({ theme, size, surface, glass: 100, kept: { theme } })), [theme, size, surface]);
+      await page.reload(); await page.waitForSelector('#app[data-view]'); await page.waitForTimeout(400);
+      await openIt();
+      const boxes = await page.$$eval('#rw-streak, #rw-week .rw-dots, #rw-week-count, #rw-best', list => list.map(n => n.getBoundingClientRect()).map(r => [r.left, r.right, r.top, r.bottom]));
+      assert.ok(boxes.every(([l, r]) => l >= 0 && r <= 320), `${theme}/${size}: inside the screen ${JSON.stringify(boxes)}`);
+      const [, dotsRight, dotsTop, dotsBottom] = boxes[1], [countLeft, , countTop] = boxes[2];
+      assert.ok(countLeft > dotsRight || countTop >= dotsBottom, `${theme}/${size}: the count beside the dots or under them, never over them`);
+      for (const t of await renderedContrast(page, '#rw-streak, #rw-week-count, #rw-best')) worst.push({ where: `${theme}/${size}/${surface} ${t.name}`, ratio: t.worst });
+      if (surface === 'solid') {
+        const ink = await f2DotContrast(page);
+        assert.ok(ink.done >= 3, `${theme}: a filled dot stands out ${ink.done.toFixed(2)}:1`);
+      }
+    }
+  }
+  worst.sort((a, b) => a.ratio - b.ratio);
+  console.log(`   streak words, lowest contrast: ${worst[0].where} ${worst[0].ratio.toFixed(2)} (${worst.length} measured)`);
+  assert.ok(worst.length >= 20, `${worst.length} measured`);
+  assert.deepEqual(worst.filter(w => w.ratio < 4.5).map(w => `${w.where} ${w.ratio.toFixed(2)}`), []);
+};
+
+// Reduce Motion: the same week, drawn still.
+const f2Calm = async page => {
+  await goHome(page);
+  await page.click('#open-rewards'); await page.waitForTimeout(100);
+  assert.ok(await page.$$eval('#rw-week .rw-dots i', dots => dots.every(d => d.getAnimations().length === 0 && getComputedStyle(d).animationName === 'none' && getComputedStyle(d).opacity === '1')), 'every dot in place from the first frame');
+  assert.equal(await f2Week(page), 'none none none none done done done');
+  assert.deepEqual(await texts(page, 'rw-streak', 'rw-week-count'), ['3-day streak', '3 of 7 days']);
+  // a document from before the record: only stats.days, and nothing written just by looking
+  assert.equal((await stored(page)).streak, undefined);
+};
+
 (async () => {
   const { startServer } = await import('../server/node.js');
   ({ sample } = await import('../dist/model.js'));
@@ -5609,6 +5719,11 @@ const motionAutoBoot = async page => {
   await run('Rewards on a 320px phone at the largest text size: pill, cards, rings, path, note and locks fit', { ...devices['iPhone SE'], viewport: { width: 320, height: 568 }, fixture: rewardData({ open: 2, done: 36 }) }, smallLargeText);
   await run('Rewards: a sweep that comes to less elsewhere takes back what was put to use from it', { ...devices['iPhone 13'], fixture: rewardData({ open: 1, done: 5, stats: { swept: 226, sweeps: 3 } }) }, countedForLess);
   await run('Rewards: a card holds the room (desktop)', { ...desktop, fixture: rewardData({ open: 1, done: 5, stats: { swept: 226, sweeps: 3 } }) }, cardHoldsTheRoom);
+  // [f2] a forgiving streak
+  await run('[f2] Streak: a quiet day keeps it; the week in Rewards, opened from the streak chip; today fills its dot', { ...devices['iPhone 13'], fixture: rewardData({ stats: { swept: 137, sweeps: 12, days: f2Days([1, 2, 4, 5, 6, 7, 8, 9, 10, 11, 12]) } }) }, f2QuietDay);
+  await run('[f2] Streak after a real break: the best kept from the record, on a 320px phone; words and dots in contrast', { ...devices['iPhone SE'], viewport: { width: 320, height: 568 },
+    fixture: (() => { const days = f2Days([0, 1, ...Array.from({ length: 23 }, (_, i) => 30 + i)]), keys = Object.keys(days).sort(); return { ...rewardData({ stats: { swept: 137, sweeps: 12, days: Object.fromEntries(keys.slice(-21).map(k => [k, 1])) } }), streak: { days } }; })() }, f2AfterBreak);
+  await run('[f2] Streak with Reduce Motion: the week drawn still (desktop)', { ...calmDesktop, fixture: rewardData({ stats: { swept: 137, sweeps: 12, days: f2Days([0, 1, 2]) } }) }, f2Calm);
   // round 8: motion and sound
   await run('Motion: sheets settle once, turn round either way, one cue each', devices['iPhone 13'], motionSheets);
   await run('Motion: tile into header and back, nothing clipped, nothing left, tiles never blink', devices['iPhone 13'], motionNavigation);

@@ -1955,8 +1955,8 @@ dialog.sheet.leaving { z-index: 60; pointer-events: none; }
 .rw-streak-row svg { margin-top: 1px; }
 .rw-streak-words { display: grid; gap: 5px; min-width: 0; }
 .rw-week { display: flex; flex-wrap: wrap; align-items: center; column-gap: 10px; row-gap: 4px; font-size: 0.8125rem; font-variant-numeric: tabular-nums; }
-.rw-dots { display: flex; gap: 5px; }
-.rw-dots i { width: 8px; height: 8px; border-radius: 50%; background: oklch(var(--ink-lc) var(--h) / 0.2); }
+.rw-dots { display: flex; gap: 0.3125rem; }
+.rw-dots i { width: 0.5rem; height: 0.5rem; border-radius: 50%; background: oklch(var(--ink-lc) var(--h) / 0.2); }
 .rw-dots i[data-state="done"] { background: var(--rw); }
 .rw-dots i[data-state="quiet"] { background: none; box-shadow: inset 0 0 0 1.5px var(--rw); opacity: 0.8; }
 .rw-best { font-size: 0.8125rem; }

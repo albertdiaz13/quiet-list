@@ -1455,7 +1455,15 @@ dialog.stage::backdrop { background: var(--bg); animation: scrim-in var(--t-quic
   --jewel: linear-gradient(160deg, var(--tile), var(--tile2)); --danger: oklch(0.55 0.2 25); --fill-lc: initial;
   background: var(--card-bg); color: var(--ink); border-color: var(--card-rim); box-shadow: var(--card-glow);
 }
-:root:not([data-cards="list"]) :is(#list, .pane.ghost) .row[data-done] .card { background: var(--card-bg); box-shadow: none; filter: saturate(0.45); }
+/* A finished card goes quiet by clearing toward its own pale end (or, on the dark styles, its deep end), never by being
+   drained of colour: a drained orange or cream is khaki. The wash of a chosen thing on the warm pale styles is satin
+   for the same reason (a red wash over orange is brown). */
+:root:not([data-cards="list"]) :is(#list, .pane.ghost) .card { --done-veil: oklch(1 0 0 / 0.5); }
+:root:is([data-cards="ocean"], [data-cards="neon"]) :is(#list, .pane.ghost) .card { --done-veil: oklch(0.15 0.04 265 / 0.45); }
+:root:is([data-cards="sunset"], [data-cards="paper"]) :is(#list, .pane.ghost) .card { --fill-lc: 0.985 0.015; }
+:root:not([data-cards="list"]) :is(#list, .pane.ghost) .row[data-done] .card {
+  background: linear-gradient(var(--done-veil), var(--done-veil)), var(--card-bg); box-shadow: none; border-color: color-mix(in oklch, var(--card-rim) 45%, transparent);
+}
 :root[data-cards="ocean"] :is(#list, .pane.ghost) .card { -webkit-backdrop-filter: blur(8px); backdrop-filter: blur(8px); }
 :root[data-cards="neon"] #list .row.completing .card { animation: neon-flash 0.5s ease-out; }
 @keyframes neon-flash { 30% { box-shadow: 0 0 0 2px oklch(0.85 0.17 195), 0 0 30px oklch(0.8 0.2 195 / 0.9); } }

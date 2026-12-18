@@ -223,13 +223,22 @@ function dueState(due, now = new Date()) {
   return 'later';
 }
 const addDays = (day, n) => { const [y, m, d] = day.split('-').map(Number); return localDay(new Date(y, m - 1, d + n)); };
+// Dates are worded by formatters made once and kept: each toLocaleDateString call makes a new one (about 60µs, and
+// a few milliseconds for the first of a session, which once fell on the tap that opens the date sheet).
+const dateFormats = new Map();
+function wordDate(date, options) {
+  const key = JSON.stringify(options);
+  let format = dateFormats.get(key);
+  if (!format) dateFormats.set(key, format = new Intl.DateTimeFormat(undefined, options));
+  return format.format(date);
+}
 function dueLabel(due, now = new Date()) {
   const today = localDay(now);
   const [y, m, d] = due.date.split('-').map(Number), date = new Date(y, m - 1, d);
   let day = due.date === today ? 'Today' : due.date === addDays(today, 1) ? 'Tomorrow' : due.date === addDays(today, -1) ? 'Yesterday'
-    : due.date > today && due.date <= addDays(today, 6) ? date.toLocaleDateString(undefined, { weekday: 'short' })
-    : date.toLocaleDateString(undefined, { day: 'numeric', month: 'short', ...(y !== now.getFullYear() ? { year: 'numeric' } : {}) });
-  if (due.time) day += ' ' + new Date(dueAt(due)).toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' });
+    : due.date > today && due.date <= addDays(today, 6) ? wordDate(date, { weekday: 'short' })
+    : wordDate(date, { day: 'numeric', month: 'short', ...(y !== now.getFullYear() ? { year: 'numeric' } : {}) });
+  if (due.time) day += ' ' + wordDate(new Date(dueAt(due)), { hour: 'numeric', minute: '2-digit' });
   return day;
 }
 function dueSummary(now = new Date()) {
@@ -4126,7 +4135,9 @@ function quickDay(kind, now = new Date()) {
   if (kind === 'weekend') return addDays(today, weekday === 6 ? 0 : weekday === 0 ? 0 : 6 - weekday);
   return addDays(today, ((8 - weekday) % 7) || 7);                   // next Monday
 }
-const dayName = day => { const [y, m, d] = day.split('-').map(Number); return new Date(y, m - 1, d).toLocaleDateString(undefined, { weekday: 'short', day: 'numeric', month: 'short' }); };
+const DAY_NAME = { weekday: 'short', day: 'numeric', month: 'short' };
+const dayName = day => { const [y, m, d] = day.split('-').map(Number); return wordDate(new Date(y, m - 1, d), DAY_NAME); };
+whenIdle(() => dayName(localDay(new Date())));       // (its formatter is made while nothing is going on, not on the tap)
 function syncDueRemind() {
   const hasTime = !!$('due-time').value;
   const on = $('due-remind').getAttribute('aria-checked') === 'true';

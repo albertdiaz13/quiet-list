@@ -7600,6 +7600,36 @@ const bvMarks = async page => {
     await page.focus('#lists .tile-row'); await page.keyboard.press('Delete'); await page.waitForTimeout(600);
     assert.match(await page.textContent('#confirm-text'), /the 3,235 tasks in it \(1,234 open, 2,001 done\)/);
   });
+  // Signed out, Bring your lists has no account to fit, so a browser can hold more than an account may. Copying its
+  // lists into a new account sends only the lists that fit and names the rest, which stay in the browser; nothing is
+  // refused by the server out of sight, and no list appears and then vanishes.
+  const zHeavy = () => {
+    const words = 'sample errand with a longer description so that each task weighs about a line of text in the file';
+    const list = (n, letter) => ({ id: `c0000000-0000-4000-8000-00000000000${n}`, name: `Sample big ${letter}`, color: 'sage', rev: 1,
+      tasks: Array.from({ length: 2000 }, (_, k) => ({ id: `b0000000-0000-4000-800${n}-${String(k).padStart(12, '0')}`, text: `${words} ${k}`, done: false, rev: 1 })) });
+    return { version: 2, lists: [list(1, 'A'), list(2, 'B'), list(3, 'C')] };
+  };
+  await run('[z-seams] Copying a browser\'s lists into an account copies the ones that fit and names the rest', { ...devices['iPhone 13'], fixture: zHeavy() }, async page => {
+    const local = await page.evaluate(() => localStorage.getItem('quiet-list-v1'));
+    assert.ok(local.length > 900_000, `the browser holds more than an account may (${local.length})`);
+    await page.evaluate(() => document.getElementById('open-settings').click()); await page.waitForTimeout(450);
+    await page.evaluate(() => document.getElementById('account').scrollIntoView({ block: 'start' }));
+    await page.click('#signup-toggle');
+    await page.fill('#login-name', 'sample-heavy'); await page.fill('#login-password', 'lantern harbour quartz 41'); await page.fill('#login-setup', SETUP);
+    await page.click('#login-submit');
+    await page.waitForSelector('#account-dialog[open] #acct-code:not([hidden])'); await page.waitForTimeout(450);
+    await page.tap('#acct-submit'); await page.waitForTimeout(350);
+    await page.waitForSelector('#migrate:not([hidden])');
+    await page.click('#migrate-yes');
+    assert.equal((await page.textContent('#settings-status')).replace(/[\u2068\u2069]/g, ''), 'Copied 2 of 3 lists. “Sample big C” did not fit in your account. It is still in this browser and returns when you sign out.');
+    await closeSettings(page);
+    await waitFor(async () => /Synced to your account/.test(await page.textContent('#sync-line')), 'synced');
+    const server = await page.evaluate(async () => (await (await fetch('/api/state', { headers: { 'x-quiet-user': 'sample-heavy' } })).json()).doc.lists.map(l => [l.name, l.tasks.length]));
+    assert.deepEqual(server.slice(1), [['Sample big A', 2000], ['Sample big B', 2000]], 'the account holds the two that fit');
+    await page.waitForTimeout(1500);
+    assert.deepEqual((await titles(page)).slice(1), ['Sample big A', 'Sample big B'], 'and they stay on screen');
+    assert.equal(await page.evaluate(() => localStorage.getItem('quiet-list-v1')), local, 'the browser\'s own lists are untouched');
+  });
   if (!process.env.ONLY || /account|sync/i.test(process.env.ONLY)) await accountFlows();
   running.server.close(); previewServer.close();
   for (const r of results) console.log(r.join('  '));

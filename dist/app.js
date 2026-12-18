@@ -3851,12 +3851,33 @@ function rememberMoveAsked() {
 }
 $('migrate-open').addEventListener('click', offerLocalMove);
 $('migrate-no').addEventListener('click', rememberMoveAsked);
+// The browser's lists that fit in the account, in order. The server refuses a copy that would take the account past
+// what it may hold (or past its number of lists), and would drop the whole copy without a word here, so only the
+// lists that fit are sent and the rest are named. Bring your lists has no such budget signed out, so a browser can
+// hold more than an account. A list copied before (the same id) adds nothing and always fits.
+function listsThatFit(lists) {
+  const trial = structuredClone(state), fit = [], left = [];
+  let size = JSON.stringify(trial).length;
+  for (const list of lists) {
+    const had = trial.lists.length;
+    try { applyOp(trial, { type: 'import_lists', lists: [list] }); } catch { left.push(list); continue; }
+    const grew = trial.lists.length > had ? JSON.stringify(trial.lists.at(-1)).length + 1 : 0;
+    if (size + grew > ACCOUNT_BYTES_MAX - 4096) { trial.lists.length = had; left.push(list); continue; }
+    size += grew; fit.push(list);
+  }
+  return { fit, left };
+}
 $('migrate-yes').addEventListener('click', () => {
   const local = store.load();
   if (local.problem) { settingsStatus('The lists in this browser could not be read, so nothing was copied.'); return; }
-  const copied = act({ type: 'import_lists', lists: local.state.lists });
+  const { fit, left } = listsThatFit(local.state.lists);
+  const copied = fit.length > 0 && act({ type: 'import_lists', lists: fit });
   rememberMoveAsked();
-  if (copied) { render(); settingsStatus('Copied. The originals are still in this browser and return when you sign out.'); }
+  if (copied) render();
+  const still = left.length === 1 ? 'It is still in this browser and returns when you sign out.' : 'They are still in this browser and return when you sign out.';
+  settingsStatus(!left.length ? (copied ? 'Copied. The originals are still in this browser and return when you sign out.' : '')
+    : !copied ? `Your account has no room for ${left.length === 1 ? 'that list' : 'these lists'}, so nothing was copied. ${still}`
+    : `Copied ${fmt(fit.length)} of ${plural(fit.length + left.length, 'list')}. ${left.length === 1 ? quoted(left[0].name) : plural(left.length, 'list')} did not fit in your account. ${still}`);
 });
 
 // Account care (password, recovery code, sign out everywhere, delete) lives in account.js; this is what it may ask of the app.

@@ -2,7 +2,8 @@
 // Every fixture is invented.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { parseCsv, readDay, readImport, planImport, nameFromFile, matchFor } from '../dist/importers.js';
+import { readFileSync } from 'node:fs';
+import { parseCsv, readDay, readImport, planImport, nameFromFile, matchFor, stripMark, columnDayFirst, localDayFirst, ACCOUNT_BYTES_MAX } from '../dist/importers.js';
 import { applyOp, validate, sample, sweptOf, LIMITS } from '../dist/model.js';
 import { startServer } from '../server/node.js';
 
@@ -83,7 +84,44 @@ test('Todoist CSV: tasks, sub-tasks as steps, sections and comments skipped, dat
     { text: 'Descale the kettle', done: false, due: { date: '2026-12-28' }, steps: [{ text: 'Buy descaler', done: false }] },
     { text: 'Wipe the hob, then the oven door', done: false },
     { text: 'Call the plumber', done: false, due: { date: '2026-12-21' } }] }]);
-  assert.deepEqual(found.left, { notes: 2, repeats: 1 });
+  assert.deepEqual(found.left, { notes: 2, repeats: 1, dates: 0, labels: 0, sections: 1, deadlines: 0 });
+});
+
+test('Todoist CSV: labels come off the task and are counted, as are sections, deadlines and dates in another language', () => {
+  const csv = [
+    'TYPE,CONTENT,DESCRIPTION,PRIORITY,INDENT,AUTHOR,RESPONSIBLE,DATE,DATE_LANG,TIMEZONE,DURATION,DURATION_UNIT,DEADLINE,DEADLINE_LANG',
+    'section,Kitchen,,,,,,,,,,,,',
+    'task,Descale the kettle @home @weekend,,4,1,Kim (2),,28. Dez 2026,de,Europe/Berlin,,,,',
+    'section,Garden,,,,,,,,,,,,',
+    'task,Rake the leaves,,4,1,Kim (2),,jeden Samstag,de,Europe/Berlin,,,2027-01-10,de',
+    'task,Email kim@example.org about the hedge,,4,1,Kim (2),,,de,Europe/Berlin,,,,',
+  ].join('\n');
+  const found = readImport(csv, { name: 'Haus', now: NOW });
+  assert.deepEqual(found.lists[0].tasks.map(t => t.text), ['Descale the kettle', 'Rake the leaves', 'Email kim@example.org about the hedge']);
+  assert.deepEqual(found.left, { notes: 0, repeats: 0, dates: 2, labels: 1, sections: 2, deadlines: 1 });
+});
+
+test('slash dates are read one way per file: day first if any date says so, else month first, else the device decides', () => {
+  const uk = '"Subject","Due Date"\n"Renew car tax","05/01/2027"\n"Book dentist","20/01/2027"\n"Pay council tax","01/02/2027"';
+  assert.deepEqual(readImport(uk, { now: NOW }).lists[0].tasks.map(t => t.due.date), ['2027-01-05', '2027-01-20', '2027-02-01']);
+  const us = 'title,due\nA,05/01/2027\nB,01/20/2027\nC,01/02/2027';
+  assert.deepEqual(readImport(us, { now: NOW, dayFirst: true }).lists[0].tasks.map(t => t.due.date), ['2027-05-01', '2027-01-20', '2027-01-02']);
+  const unsure = 'title,due\nA,05/01/2027\nB,01-02-2027';
+  assert.deepEqual(readImport(unsure, { now: NOW, dayFirst: true }).lists[0].tasks.map(t => t.due.date), ['2027-01-05', '2027-02-01']);
+  assert.deepEqual(readImport(unsure, { now: NOW, dayFirst: false }).lists[0].tasks.map(t => t.due.date), ['2027-05-01', '2027-01-02']);
+  assert.equal(columnDayFirst(['', 'soon', '3.4.2027'], 'device'), 'device');
+  assert.equal(localDayFirst('en-US'), false);
+  assert.equal(localDayFirst('en-GB'), true);
+  assert.equal(localDayFirst('de-DE'), true);
+  // a due date that cannot be read is counted, never guessed
+  assert.deepEqual(readImport('title,due\nA,next blue moon\nB,', { now: NOW }).left, { notes: 0, repeats: 0, dates: 1 });
+});
+
+test('dash bullets as Word, mail and phones write them; Smart paste strips the same marks', () => {
+  const found = readImport('Shopping:\n– Lemons\n— Basil\n• Rice\n– Bread', { now: NOW });
+  assert.deepEqual(found.lists.map(l => [l.name, l.tasks.map(t => t.text)]), [['Shopping', ['Lemons', 'Basil', 'Rice', 'Bread']]]);
+  assert.deepEqual(readImport('Shopping\n– Lemons\n– Basil', { now: NOW }).lists.map(l => [l.name, l.tasks.length]), [['Shopping', 2]]);
+  assert.deepEqual(['- [ ] a', '1. [x] b', '  – c', '☐ d', '* e', '2) f', '-5 degrees outside'].map(stripMark), ['a', 'b', 'c', 'd', 'e', 'f', '-5 degrees outside']);
 });
 
 test('a CSV with a header row: list column groups, done and status columns, notes counted', () => {
@@ -171,6 +209,33 @@ test('a plan never goes past the list limit, and says how many lists did not fit
   assert.equal(state.lists.length, LIMITS.lists);
 });
 
+test('past the list limit, the lists left out are not counted as cut tasks; turning merge on recolours nothing else', () => {
+  const state = sample();
+  while (state.lists.length < LIMITS.lists - 2) applyOp(state, { type: 'add_list', name: `Mine ${state.lists.length}`, color: 'sky' });
+  const plan = planImport(state, [{ name: 'A', tasks: [{ text: 'a', done: false }] }, { name: 'B', tasks: [{ text: 'b', done: false }] }, { name: 'C', tasks: [{ text: 'c', done: false }] }], { newId });
+  assert.deepEqual([plan.added.length, plan.skipped, plan.cut, plan.why], [2, 1, 0, null]);
+  const lists = [{ name: 'Groceries', tasks: [{ text: 'Rice', done: false }] }, { name: 'Weekend', tasks: [{ text: 'Hike', done: false }] }, { name: 'Errands', tasks: [{ text: 'Post', done: false }] }];
+  const colours = merge => planImport(doc(), lists, { merge, newId }).added.filter(a => !a.merged).map(a => [a.name, a.color]);
+  assert.deepEqual(colours(true), colours(false).slice(1));
+});
+
+test('signed in: a plan stops at what the account has room for, and says that is why', () => {
+  const state = sample();
+  const lists = [{ name: 'Work', tasks: Array.from({ length: 3000 }, (_, i) => ({ text: `Work task ${i} `.padEnd(120, '.'), done: false })) }];
+  const room = 200_000;
+  const plan = planImport(state, lists, { room, newId: () => crypto.randomUUID() });
+  assert.equal(plan.why, 'account');
+  assert.ok(plan.cut > 0 && plan.added[0].tasks > 0);
+  const before = JSON.stringify(state).length;
+  for (const op of plan.ops) applyOp(state, op);
+  const grew = JSON.stringify(state).length - before;
+  assert.ok(grew <= room, `grew by ${grew}`);
+  assert.ok(grew > room * 0.97, `left room unused: grew by ${grew}`);
+  assert.equal(planImport(sample(), lists, { room: 0, newId }).added.length, 0);
+  // the limit the plan works to is the server's own
+  assert.match(readFileSync(new URL('../server/app.js', import.meta.url), 'utf8'), new RegExp(`MAX_DOC_BYTES = ${ACCOUNT_BYTES_MAX.toLocaleString('en').replace(/,/g, '_')};`));
+});
+
 test('a very large import is cut to what one batch can carry, and says how much was left out', () => {
   const lists = Array.from({ length: 6 }, (_, i) => ({ name: `Big ${i}`, tasks: Array.from({ length: 900 }, (_, j) => ({ text: `Task ${j} `.padEnd(300, 'x'), done: false })) }));
   const plan = planImport(sample(), lists, { newId: () => crypto.randomUUID() });
@@ -178,6 +243,7 @@ test('a very large import is cut to what one batch can carry, and says how much 
   assert.ok(size < 1_000_000, `batch is ${size} characters`);
   assert.ok(plan.cut > 0);
   assert.equal(plan.added.reduce((n, a) => n + a.tasks, 0) + plan.cut, 6 * 900);
+  assert.equal(plan.why, 'size');
   assert.ok(plan.added.every(a => a.tasks > 0));
 });
 

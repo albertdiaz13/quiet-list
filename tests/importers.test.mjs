@@ -4,6 +4,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { parseCsv, readDay, readImport, planImport, nameFromFile, matchFor } from '../dist/importers.js';
 import { applyOp, validate, sample, sweptOf, LIMITS } from '../dist/model.js';
+import { startServer } from '../server/node.js';
 
 const NOW = new Date(2026, 11, 17, 10, 0);          // Thursday 17 December 2026, local time
 let n = 0;
@@ -178,4 +179,25 @@ test('a very large import is cut to what one batch can carry, and says how much 
   assert.ok(plan.cut > 0);
   assert.equal(plan.added.reduce((n, a) => n + a.tasks, 0) + plan.cut, 6 * 900);
   assert.ok(plan.added.every(a => a.tasks > 0));
+});
+
+test('signed in: the batch goes through the server as it is, and another device sees the lists', async () => {
+  const running = await startServer({ port: 0, setupCode: 'import-test-setup', passwordIterations: 1000 });
+  try {
+    const call = async (cookie, method, path, body) => {
+      const res = await fetch(running.url + path, { method, headers: { 'content-type': 'application/json', 'x-quiet': '1', ...(cookie ? { cookie } : {}) }, body: body && JSON.stringify(body) });
+      return { cookie: res.headers.getSetCookie()[0]?.split(';')[0] ?? cookie, body: await res.json() };
+    };
+    const phone = await call('', 'POST', '/api/signup', { username: 'movingin', password: 'correct horse battery', setupCode: 'import-test-setup' });
+    const doc = (await call(phone.cookie, 'GET', '/api/state')).body.doc;
+    const own = doc.lists[0];
+    const found = readImport(`# ${own.name}\n- Lemons\n- [x] Rice\n# Admin\n- Renew passport\n  - Photos`, { now: NOW });
+    const { ops } = planImport(doc, found.lists, { merge: true });
+    const sent = await call(phone.cookie, 'POST', '/api/ops', { ops: ops.map(change => ({ opId: crypto.randomUUID(), op: change })) });
+    assert.deepEqual(sent.body.results.map(r => r.ok), [true, true]);
+    const tablet = await call('', 'POST', '/api/login', { username: 'movingin', password: 'correct horse battery' });
+    const seen = (await call(tablet.cookie, 'GET', '/api/state')).body.doc;
+    assert.deepEqual(seen.lists.map(l => [l.name, l.tasks.map(t => `${t.done ? 'x' : ' '} ${t.text}${t.steps ? ' +' + t.steps.length : ''}`)]), [
+      [own.name, ['  Lemons', 'x Rice']], ['Admin', ['  Renew passport +1']]]);
+  } finally { running.server.close(); running.db.close(); }
 });

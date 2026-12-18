@@ -666,16 +666,21 @@ function insertBelow(taskId) {
   startDraft(open[at + 1]?.id ?? null);
 }
 function cancelDraft() { if (!draft) return; draft = null; render({ flip: true }); }
+// The composer becomes the task it holds: it closes up into the new row as the rows below glide back (the row is
+// never shown arriving from nothing where the composer just stood).
 function commitDraft({ keepFocus = true } = {}) {
   if (!draft) return;
-  const text = content.querySelector('.draft-text')?.value ?? '';
+  const field = content.querySelector('.draft-text'), text = field?.value ?? '';
   const { beforeId } = draft;
   draft = null;
+  let id = null, hand = () => {};
   if (text.trim()) {
-    const id = crypto.randomUUID();
-    if (act({ type: 'add_item', listId: current().id, id, text, ...(beforeId ? { beforeId } : {}) })) { enteringId = id; sound.play('add'); }
+    const fresh = crypto.randomUUID(), closing = shrinkingRow(field.closest('.row'));
+    if (act({ type: 'add_item', listId: current().id, id: fresh, text, ...(beforeId ? { beforeId } : {}) })) { id = enteringId = fresh; hand = closing; sound.play('add'); }
   }
-  render({ focus: keepFocus && text.trim() ? 't:' + enteringId : null });
+  render({ focus: keepFocus && id ? 't:' + id : null });
+  const row = id && rowOf(id);
+  if (row) { row.classList.remove('entering'); hand(row); }    // (marked entering only so the redraw leaves its arrival to this)
 }
 
 // How much of a list is done, 0 to 100: the bar on its header.
@@ -1305,9 +1310,9 @@ addEventListener('pointerdown', () => { usingKeyboard = false; }, true);
 // The window runs from the last tap that counted, never from an echo, so only every other tap of a fast rhythm is
 // ever lost, never a run of them. When the touch lands on the same kind of control (the next task's circle, slid up
 // under the finger) it may well be the next beat of a rhythm, ticking tasks off one by one on one spot: there the
-// window is only as long as a double tap (lift to land, Android's own double-tap timeout), so a steady rhythm a
-// little slower than that all counts.
-const DOUBLE_TAP = { ms: 400, again: 300, px: 30 };
+// window is only as long as a thumb's double tap (lift to land; a habit's second tap comes down well inside it), so
+// a quick run of about three taps a second all counts.
+const DOUBLE_TAP = { ms: 400, again: 250, px: 30 };
 let lastTap = null;              // { key, x, y, at } the last touch that lifted as a tap and counted
 let touchDown = null;            // { id, key, x, y, echo } the touch on the glass now
 let swallowTap = false;          // the touch now lifting is an echo
@@ -2882,15 +2887,21 @@ function openSheet(dialog, { cue = 'sheet' } = {}) {
   restRoom();
   dialog.dataset.openedAt = String(performance.now());
   sheetArrive(dialog, from);
-  if (cue && !nested) cueSoft(cue);            // a sheet opened from inside a sheet is silent: the first one already spoke
+  dialog.nested = nested;
+  if (cue && !nested) cueSoft(cue);            // a sheet opened from inside a sheet is silent: the first one already spoke (and it leaves silently)
 }
 // A closing sheet is closed at once (focus, the keyboard and whatever comes next never wait for it) and is then
 // shown leaving: the same sheet, no copy, sliding off the way it came. `speed` (px/ms) is the finger's, if one threw it.
 function leaveSheet(dialog, { speed = 0 } = {}) {
-  if (!dialog.quietClose) cueSoft('dismiss');
+  if (!dialog.quietClose && !dialog.nested) cueSoft('dismiss');
   dialog.quietClose = false;
   if (!dialog.open) return null;
   const down = sheetY(dialog), height = dialog.offsetHeight, dim = Number(dialog.style.getPropertyValue('--dim') || 1);
+  // a sheet closing over another one still open (Bring your lists over Settings) drops out of the top layer under
+  // it, and would slide off unseen while the one under it lost its dimming at once: it and its dimming are lifted
+  // back up there for the length of the exit
+  const under = [...document.querySelectorAll('dialog:modal')].filter(d => d !== dialog);
+  const lift = !!HTMLElement.prototype.showPopover && under.length > 0 && under.every(d => !(Number(d.dataset.openedAt) > Number(dialog.dataset.openedAt)));
   dialog.sheetMove?.cancel();
   return () => {                                // run once the sheet has really closed
     dialog.classList.remove('dragging');
@@ -2900,6 +2911,10 @@ function leaveSheet(dialog, { speed = 0 } = {}) {
     dialog.inert = true;
     const scrim = el('div', 'sheet-scrim');
     dialog.before(scrim);
+    if (lift) {
+      scrim.popover = dialog.popover = 'manual';
+      try { scrim.showPopover(); dialog.showPopover(); } catch { scrim.removeAttribute('popover'); dialog.removeAttribute('popover'); }
+    }
     const exit = calm.matches ? [{ opacity: 1 }, { opacity: 0 }]
       : wide.matches ? [{ transform: 'none', opacity: 1 }, { transform: 'translateY(-10px) scale(0.97)', opacity: 0 }]
       : [{ transform: `translateY(${down}px)` }, { transform: `translateY(${Math.ceil(height * 1.04)}px)` }];     // (in px: a change of height may still end on the way out)
@@ -2911,7 +2926,7 @@ function leaveSheet(dialog, { speed = 0 } = {}) {
     dialog.leave = () => {
       if (over) return;
       over = true; dialog.leave = null;
-      dialog.classList.remove('leaving'); dialog.inert = false;
+      dialog.classList.remove('leaving'); dialog.inert = false; dialog.removeAttribute('popover');
       move.cancel(); scrim.remove();
     };
     afterMotion(move, () => dialog.leave?.());
@@ -3463,7 +3478,7 @@ $('cards-choice').replaceChildren(...CARD_STYLES.map(([id, name]) => {
   return label;
 }));
 $('cards-choice').addEventListener('change', event => {
-  prefs.cards = event.target.value; savePrefs(); applyTheme(); sound.play('tick');
+  prefs.cards = event.target.value; savePrefs(); restyleAtOnce(() => { applyTheme(); paintLook(); }); sound.play('tick');
   settingsStatus(`Task cards: ${CARD_STYLES.find(([id]) => id === prefs.cards)[1]}.`);
 });
 function syncSurfaceControls() {
@@ -3474,7 +3489,7 @@ function syncSurfaceControls() {
   $('glass-row').classList.toggle('off', !glass);
   $('glass-value').textContent = `${glassLevel()}%`;
 }
-$('surface-choice').addEventListener('change', event => { prefs.surface = event.target.value; savePrefs(); applyTheme(); syncSurfaceControls(); sound.play('tick'); });
+$('surface-choice').addEventListener('change', event => { prefs.surface = event.target.value; savePrefs(); restyleAtOnce(() => { applyTheme(); syncSurfaceControls(); paintLook(); }); sound.play('tick'); });
 $('glass-level').addEventListener('input', event => { prefs.glass = Number(event.target.value); applyTheme(); syncSurfaceControls(); });
 $('glass-level').addEventListener('change', savePrefs);
 $('size-choice').addEventListener('change', event => { prefs.size = event.target.value; savePrefs(); applyTheme(); syncViewport(); sound.play('tick'); });
@@ -3482,7 +3497,8 @@ $('theme-choice').addEventListener('change', event => {
   if (refuseLocked('theme', event.target)) return;
   prefs.theme = event.target.value;
   savePrefs();
-  swapLook(() => { applyTheme(); paintChrome(); });
+  // (the Look it leaves or comes back to takes or loses its ring with the rest, not in a fade after the veil)
+  swapLook(() => { applyTheme(); paintChrome(); paintLook(); });
   sound.play('theme');
 });
 
@@ -3540,9 +3556,11 @@ $('look-choice').addEventListener('change', event => {
   endLookPreview();
   Object.assign(prefs, { theme: look.theme, cards: look.cards, surface: look.surface });
   savePrefs();
-  swapLook(() => { applyTheme(); paintChrome(); });
-  $('theme-' + look.theme).checked = true; $('cards-' + look.cards).checked = true; syncSurfaceControls();
-  paintLook();
+  swapLook(() => {
+    applyTheme(); paintChrome();
+    $('theme-' + look.theme).checked = true; $('cards-' + look.cards).checked = true; syncSurfaceControls();
+    paintLook();
+  });
   sound.play('theme');
   settingsStatus(`Look: ${look.name}.`);
 });
@@ -3634,12 +3652,18 @@ for (const button of [$('fine-tune'), $('advanced-toggle')]) button.addEventList
 // for that frame. (A captured transition was tried here: while it runs, taps are lost, so it is not used.) With
 // Reduce Motion, or without a top layer, it is a clean cut: the same hold, no veil (Reduce Motion's short colour
 // fades would otherwise replay the change element by element, light text on a sheet already turned light).
-function swapLook(apply) {
-  const root = document.documentElement, was = getComputedStyle(root).backgroundColor;
+// A change of look (a theme, cards, a surface) is styled in one go: nothing on the page or in Settings runs a colour
+// transition of its own to catch up with it a moment later.
+function restyleAtOnce(apply) {
+  const root = document.documentElement;
   root.classList.add('relooking');
   apply();
   getComputedStyle(root).color;                      // the new look is styled now, while nothing transitions
   root.classList.remove('relooking');
+}
+function swapLook(apply) {
+  const was = getComputedStyle(document.documentElement).backgroundColor;
+  restyleAtOnce(apply);
   if (calm.matches || !HTMLElement.prototype.showPopover) return;
   const veil = el('div', 'look-veil');
   veil.popover = 'manual'; veil.setAttribute('aria-hidden', 'true'); veil.style.background = was;

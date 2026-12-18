@@ -934,6 +934,9 @@ dialog.sheet::backdrop { background: var(--scrim); --dim: inherit; opacity: var(
 @keyframes scrim-in { from { opacity: 0; } }
 @keyframes fade-in { from { opacity: 0; } }
 .sheet-scrim { position: fixed; inset: 0; z-index: 59; pointer-events: none; background: var(--scrim); }
+/* a sheet leaving from over another still open is lifted into the top layer with its dimming (script: leaveSheet) */
+.sheet-scrim[popover] { width: auto; height: auto; margin: 0; padding: 0; border: 0; overflow: visible; }
+dialog.sheet.leaving::backdrop { background: none; animation: none; }
 .sheet-frame { flex: 1; min-width: 0; min-height: 0; display: flex; flex-direction: column; position: relative; }
 .sheet-grab { flex: none; height: 24px; display: grid; place-items: center; touch-action: none; cursor: grab; }
 .sheet-grab::before { content: ""; width: 42px; height: 5px; border-radius: 3px; background: oklch(var(--ink-lc) var(--h) / 0.3); }
@@ -1432,7 +1435,9 @@ dialog.stage::backdrop { background: var(--bg); animation: scrim-in var(--t-quic
 
 /* Reduce Motion: nothing slides, scales or sweeps. Short fades that confirm a change remain. */
 @media (prefers-reduced-motion: reduce) {
-  *, *::before, *::after { animation: none !important; transition-property: opacity, color, background-color, border-color, box-shadow !important; transition-duration: 0.12s !important; }
+  /* (the page's own elements only: the drawing inside each icon's <use> follows its icon. Given its own fade it kept the
+     old colour a beat after the button wearing it changed, so a list taking the screen showed the last list's ink) */
+  :where(:root), :where(:root) *, :where(:root) *::before, :where(:root) *::after { animation: none !important; transition-property: opacity, color, background-color, border-color, box-shadow !important; transition-duration: 0.12s !important; }
   dialog.stage[open] { animation: fade-in 0.14s ease-out !important; }
   .pane { transition: none !important; }
   .tile::after { display: none; }

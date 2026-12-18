@@ -7986,6 +7986,137 @@ const bvMarks = async page => {
     assert.ok(due.reach >= 44, `a task's date chip is a 44px target, not a 36px one with the task's words above and below (${JSON.stringify(due)})`);
   });
 
+  /* ---------- final pass: motion and sound, moment by moment ---------- */
+  // The header's buttons as drawn the moment after `act`, and again once everything has settled, with every animation
+  // and transition on the page slowed twentyfold (icons drawn through <use> fade where scripts cannot see them).
+  const zmDockSettles = async (page, act) => {
+    const cdp = await page.context().newCDPSession(page);
+    await cdp.send('Animation.enable'); await cdp.send('Animation.setPlaybackRate', { playbackRate: 0.05 });
+    await act();
+    const box = await page.locator('#list-dock').boundingBox();
+    const clip = { x: box.x, y: box.y, width: box.width, height: box.height };
+    const first = await page.screenshot({ clip });
+    await page.waitForTimeout(3200);
+    const settled = await page.screenshot({ clip });
+    await cdp.send('Animation.setPlaybackRate', { playbackRate: 1 }); await cdp.detach();
+    return first.equals(settled);
+  };
+  await run('[z-motion] Reduce Motion: a list taking the screen is one clean cut; its buttons never wear the last list\'s ink (swipe, dot, tile)', { ...devices['iPhone 13'], reducedMotion: 'reduce' }, async page => {
+    await page.tap('#title'); await page.waitForTimeout(300);
+    // (Brain dump's lilac wears dark ink, Someday's teal white ink and Weekend's peach dark again)
+    assert.ok(await zmDockSettles(page, async () => { await page.tap('#pager button:nth-child(3)'); await page.waitForTimeout(30); }), 'paged by a dot: the buttons are drawn in the new list\'s ink at once');
+    assert.equal(await page.textContent('#title'), 'Someday');
+    const head = await center(page, '#title');
+    assert.ok(await zmDockSettles(page, () => finger(page, [{ x: 60, y: head.y + 40 }, { x: 330, y: head.y + 40 }], { steps: 8, rest: 30 })), 'paged by a swipe: the same');
+    assert.equal(await page.textContent('#title'), 'Weekend', 'and it paged');
+    await page.tap('#back'); await page.waitForTimeout(600);
+    assert.ok(await zmDockSettles(page, async () => { await page.tap('#lists .tile-row:nth-child(3) .tile-open'); await page.waitForTimeout(30); }), 'opened from its tile: the same');
+    assert.equal(await page.textContent('#title'), 'Someday');
+  });
+  await run('[z-motion] A theme, a Look, a surface or cards chosen under Fine-tune land in one piece: no ring or colour catches up after', { ...devices['iPhone 13'], fixture: bvLooks() }, async page => {
+    await page.goto(base + '/#overview'); await page.waitForSelector('#lists .tile-row'); await page.waitForTimeout(400);
+    await page.tap('#open-settings'); await page.waitForTimeout(700); await fineTune(page);
+    const swap = async to => {
+      const card = page.locator(to.startsWith('#') ? to : `#theme-choice input[value="${to}"]`);
+      await card.scrollIntoViewIfNeeded(); await page.waitForTimeout(250);
+      await card.tap({ force: true });
+      const after = await page.evaluate(() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(() => done({
+        colours: document.getAnimations().filter(a => a instanceof CSSTransition && !/transform|opacity/.test(a.transitionProperty)).map(a => `${a.transitionProperty} on .${a.effect.target.className}`),
+        look: [...document.querySelectorAll('#look-choice input:checked')].map(i => i.value).join(), theme: document.documentElement.dataset.theme,
+      })))));
+      await page.waitForTimeout(600);
+      return after;
+    };
+    // (Jewel box is on: its theme, its cards and its surface; light leaves it, jewel comes back to it)
+    for (const calmly of [false, true]) {
+      await page.emulateMedia({ reducedMotion: calmly ? 'reduce' : 'no-preference' });
+      for (const [to, look] of [['light', ''], ['gilt', ''], ['jewel', 'jewel']]) {
+        assert.deepEqual(await swap(to), { colours: [], look, theme: to }, `${calmly ? 'Reduce Motion, ' : ''}to ${to}: no colour catches up after the change`);
+      }
+      // (Daylight is light, paper cards, solid; glass or list cards leave it, and Jewel box comes back)
+      for (const [to, look, theme] of [['#look-daylight', 'daylight', 'light'], ['#surface-glass', '', 'light'], ['#surface-solid', 'daylight', 'light'], ['#cards-list', '', 'light'], ['#look-jewel', 'jewel', 'jewel']]) {
+        assert.deepEqual(await swap(to), { colours: [], look, theme }, `${calmly ? 'Reduce Motion, ' : ''}${to}: no ring or colour catches up after the change`);
+      }
+    }
+  });
+  await run('[z-motion] A sheet closed from over Settings slides off in sight, its dimming lifting with it, and leaves as quietly as it came', devices['iPhone 13'], async page => {
+    await page.goto(base + '/#overview'); await page.waitForSelector('#lists .tile-row'); await page.waitForTimeout(400);
+    const leaving = id => page.evaluate(id => {
+      const d = document.getElementById(id), scrim = document.querySelector('.sheet-scrim');
+      return { lifted: d.matches(':popover-open'), top: Math.round(d.getBoundingClientRect().top), dimming: !!scrim?.matches(':popover-open'), settings: document.getElementById('settings-dialog').matches(':modal') };
+    }, id);
+    for (const [opener, id] of [['#bring-open', 'bring-dialog'], ['#open-trash', 'trash-dialog']]) {
+      await page.tap('#open-settings'); await page.waitForTimeout(700);
+      await page.locator(opener).scrollIntoViewIfNeeded(); await page.waitForTimeout(200);
+      await cues(page);
+      await page.locator(opener).tap(); await page.waitForTimeout(800);
+      await page.tap(`#${id} [data-close]`); await page.waitForTimeout(50);
+      const mid = await leaving(id);
+      assert.ok(mid.lifted && mid.dimming && mid.settings, `${id}: on its way out it is drawn over Settings, its dimming with it (${JSON.stringify(mid)})`);
+      assert.ok(mid.top < 600, `${id}: and it is still on its way down (${mid.top})`);
+      await page.waitForTimeout(400);
+      assert.deepEqual(await page.evaluate(() => [document.querySelectorAll('.sheet-scrim, [popover]:not(.look-veil)').length, document.querySelectorAll('dialog.leaving').length]), [0, 0], `${id}: once gone, nothing is left in the top layer`);
+      assert.deepEqual(await cueNames(page), [], `${id}: opened from inside Settings in silence, it leaves in silence`);
+      // a nested sheet closed and opened again part-way through leaving turns round where it is, and works
+      await page.locator(opener).tap(); await page.waitForTimeout(700);
+      await page.tap(`#${id} [data-close]`); await page.waitForTimeout(60);
+      await page.evaluate(opener => document.querySelector(opener).click(), opener); await page.waitForTimeout(600);
+      assert.deepEqual(await page.evaluate(id => { const d = document.getElementById(id); return [d.matches(':modal'), d.matches(':popover-open'), d.hasAttribute('popover'), d.classList.contains('leaving')]; }, id), [true, false, false, false], `${id}: opened again mid-exit, it is an ordinary open sheet`);
+      await page.keyboard.press('Escape'); await page.waitForTimeout(500);
+      await page.keyboard.press('Escape'); await page.waitForTimeout(500);
+      assert.deepEqual(await cueNames(page), ['dismiss'], 'Settings itself still says goodbye');
+      assert.equal(await page.evaluate(() => document.querySelectorAll('dialog[open]').length), 0);
+    }
+  });
+  // From the moment Enter is pressed: how much of the place where the composer stood is covered, frame by frame
+  // (the composer's copy closing up over the new row, and the new row itself).
+  const zmComposed = page => page.evaluate(() => new Promise(done => {
+    const frames = [], t0 = performance.now();
+    const look = () => {
+      const copy = document.querySelector('.row-copy'), row = [...document.querySelectorAll('#open .row:not(.draft)')].find(r => /Sample composed/.test(r.textContent));
+      const seen = row ? Number(getComputedStyle(row).opacity) * Number(getComputedStyle(row.querySelector('.card')).opacity) : 0, over = copy ? Number(getComputedStyle(copy).opacity) : 0;
+      frames.push(Math.round(100 * (1 - (1 - seen) * (1 - over))) / 100);
+      if (performance.now() - t0 < 400) requestAnimationFrame(look); else done(frames);
+    };
+    document.querySelector('.draft-text').dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }));
+    requestAnimationFrame(look);
+  }));
+  const zmThree = { version: 2, lists: [{ id: 'c0000000-0000-4000-8000-0000000000e1', name: 'Sample today', color: 'marigold', rev: 1, tasks: [1, 2, 3].map(n => ({ id: `b0000000-0000-4000-8000-0000000000e${n}`, text: `Sample open task ${n}`, done: false, rev: 1 })) }] };
+  for (const calmly of [false, true]) await run(`[z-motion] A task typed below the list or between two lands where it was typed: the composer closes up into it, never a blank frame${calmly ? ' (Reduce Motion: one cut)' : ''}`, { ...devices['iPhone 13'], fixture: zmThree, ...(calmly ? { reducedMotion: 'reduce' } : {}) }, async page => {
+    await page.tap('#title'); await page.waitForTimeout(300);
+    for (const where of ['below', 'between']) {
+      if (where === 'below') { const last = await center(page, '#open .row:last-child'); await page.touchscreen.tap(200, last.box.y + last.box.height + 40); }
+      else { await page.evaluate(() => document.querySelector('#open .row:nth-child(1) .text').focus()); await page.keyboard.press('+'); }
+      await page.waitForSelector('#open .draft'); await page.waitForTimeout(400);
+      await page.keyboard.type(`Sample composed ${where}`); await cues(page);
+      const frames = await zmComposed(page);
+      assert.ok(frames.every(f => f >= 0.7), `${where}: the place is never left bare (${frames})`);
+      assert.ok(frames[0] >= 0.9, `${where}: the first frame shows the composer or the task, not an empty slot (${frames})`);
+      if (calmly) assert.equal(await page.locator('.row-copy').count(), 0, 'with Reduce Motion the task simply takes the composer\'s place');
+      await page.waitForTimeout(300);
+      assert.deepEqual(await cueNames(page), ['add']);
+      assert.equal(await page.locator('.row-copy').count(), 0, 'the copy is gone once the task has landed');
+      const texts = await page.$$eval('#open .row .t', nodes => nodes.map(n => n.textContent));
+      assert.equal(texts.filter(t => t === `Sample composed ${where}`).length, 1, `${where}: the task is in the list once`);
+      if (where === 'between') assert.equal(texts.indexOf('Sample composed between'), 1, 'between the first two');
+      await page.mouse.click(5, 5); await page.waitForTimeout(300);
+    }
+  });
+
+  await run('[z-motion] A quick run on the top circle, three taps a second, ticks a task for every tap; a thumb\'s double tap still ticks one', { ...devices['iPhone 13'], fixture: { version: 2, lists: [{ id: 'c0000000-0000-4000-8000-0000000000e2', name: 'Sample run', color: 'teal', rev: 1, tasks: [1, 2, 3, 4, 5, 6].map(n => ({ id: `b0000000-0000-4000-8000-0000000000f${n}`, text: `Sample run task ${n}`, done: false, rev: 1 })) }] } }, async page => {
+    await page.tap('#title'); await page.waitForTimeout(300); await cues(page);
+    const { x, y } = await center(page, '#open .row:nth-child(1) .check'), cdp = await page.context().newCDPSession(page);
+    const tap = async rest => { await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x, y }] }); await page.waitForTimeout(40); await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] }); await page.waitForTimeout(rest); };
+    for (let i = 0; i < 4; i++) await tap(265);           // (lift to land 265ms: a beat of a quick run, not a double tap's echo)
+    await page.waitForTimeout(700);
+    assert.deepEqual(await cueNames(page), ['done', 'done', 'done', 'done'], 'every beat of the run is heard');
+    assert.equal(await page.locator('#done .row').count(), 4, 'and ticks its task');
+    await tap(150); await tap(0); await page.waitForTimeout(900);      // a thumb's double tap
+    assert.equal(await page.locator('#done .row').count(), 5, 'a double tap ticks one task');
+    assert.deepEqual(await cueNames(page), ['done']);
+    await cdp.detach();
+  });
+
   if (!process.env.ONLY || /account|sync/i.test(process.env.ONLY)) await accountFlows();
   running.server.close(); previewServer.close();
   for (const r of results) console.log(r.join('  '));

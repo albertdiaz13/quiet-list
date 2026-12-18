@@ -5605,6 +5605,36 @@ const baSlowConnection = async page => {
   assert.match(await page.textContent('#live'), /^Signed out of ba-slow-sample on this device\. Changes made here are kept on this device/, 'and says so to a screen reader');
 };
 
+// Two tabs signed in to one account, offline: a change made in one survives the other's save, and reaches the account.
+const baTwoTabsSignedIn = async page => {
+  await page.evaluate(() => document.getElementById('open-settings').click());
+  await page.waitForSelector('#login-form:not([hidden])');
+  await page.click('#signup-toggle');
+  await page.fill('#login-name', 'ba-tabs-sample'); await page.fill('#login-password', 'quiet maple harbour 41'); await page.fill('#login-setup', SETUP);
+  await page.click('#login-submit');
+  await page.waitForSelector('#account-in:not([hidden])');
+  await saveRecoveryCode(page);
+  if (await page.isVisible('#migrate-no')) await page.click('#migrate-no');
+  await closeSettings(page); await page.waitForTimeout(300);
+  const listId = await page.evaluate(() => JSON.parse(localStorage.getItem('quiet-list-account')).base.lists[0].id);
+  await page.evaluate(id => { location.hash = 'list-' + id; }, listId); await page.waitForTimeout(500);
+  const other = await page.context().newPage();
+  await other.goto(`${base}/#list-${listId}`); await other.waitForSelector('#thought'); await other.waitForTimeout(600);
+  await page.context().setOffline(true);
+  for (const tab of [page, other]) await tab.evaluate(() => window.dispatchEvent(new Event('offline')));
+  await addThought(page, 'Offline in this tab');
+  await addThought(other, 'Offline in the other tab');
+  await page.waitForTimeout(300);
+  const queued = (await page.evaluate(() => JSON.parse(localStorage.getItem('quiet-list-account')).queue.map(entry => entry.op.text))).sort();
+  assert.deepEqual(queued, ['Offline in the other tab', 'Offline in this tab'], 'the stored queue keeps both tabs\' changes');
+  assert.ok((await openTexts(page)).includes('Offline in the other tab'), 'and each tab shows the other\'s');
+  await other.close();                                                      // the tab that saved last is closed while offline
+  await page.context().setOffline(false);
+  await page.evaluate(() => window.dispatchEvent(new Event('online')));
+  const onServer = async () => (await e2e.db.get("SELECT d.json FROM docs d JOIN users u ON u.id = d.user_id WHERE u.username = 'ba-tabs-sample'"))?.json ?? '';
+  await waitFor(async () => (await onServer()).includes('Offline in this tab') && (await onServer()).includes('Offline in the other tab'), 'both changes reach the account');
+};
+
 // The help pages, opened offline on a phone that never opened them online, still show their logo; the manifest
 // offers Android a one-colour icon that is really there.
 const baPagesOffline = async page => {
@@ -5793,6 +5823,7 @@ const baListOptions = async page => {
   // [ba] data, sync, store, accessibility and copy
   await run('[ba] Two signed-out tabs: an Undo, an edit, the pin switch or Focus in one never deletes what the other added', desktop, baTwoTabs);
   await run('[ba] Slow connection: Undo puts back everything it offered; signing out waits for changes on their way', { ...desktop, expected: /Failed to load resource: the server responded with a status of 401/ }, baSlowConnection);
+  await run('[ba] Two tabs signed in and offline: a change made in one is never lost to the other\'s save', { ...desktop, expected: /ERR_INTERNET_DISCONNECTED|Failed to fetch/ }, baTwoTabsSignedIn);
   await run('[ba] Controls and counts say task, in the right number', { ...devices['iPhone 13'], fixture: baWordsDoc }, baTaskWords);
   await run('[ba] iPhone shell: invitation links are built on the real server\'s address', devices['iPhone 13'], baShellLinks);
   await run('[ba] List options on iPhone: no keyboard over the sheet, no pin switch', devices['iPhone 13'], baListOptions);

@@ -89,7 +89,37 @@ export function createAccountSync({ storage, onChange, onStatus, onSignedOut = (
   // answered "busy" or failed (only a request someone makes on purpose goes sooner).
   let failures = 0, pauseUntil = 0;
 
-  const persist = () => { try { storage.setItem(CACHE_KEY, JSON.stringify({ username, version, base, queue })); } catch { /* cache only */ } };
+  // Every tab of this browser signed in to the account shares the stored copy, and each holds its own queue. Before
+  // a tab writes the copy it takes in what the others queued (and a newer server copy one of them received), so the
+  // tab that saves last never drops another's changes. A change it once saw stored that is gone from there now was
+  // sent, or undone, by another tab: it is let go here too.
+  const known = new Set();                 // every change this tab has held: one it has let go of never comes back
+  const stored = new Set();                // the changes this tab has seen in the stored copy
+  const mine = new Map();                  // the changes made in this tab, in order: Undo takes back only its own
+  let made = 0;
+  function adopt() {
+    let cached;
+    try { cached = JSON.parse(storage.getItem(CACHE_KEY)); } catch { return false; }
+    if (!cached || cached.username !== username || !Array.isArray(cached.queue)) return false;
+    const there = new Set(cached.queue.map(entry => entry?.opId));
+    const before = queue.length;
+    queue = queue.filter(entry => there.has(entry.opId) || !stored.has(entry.opId));
+    let changed = queue.length !== before;
+    for (const entry of cached.queue) {
+      if (typeof entry?.opId !== 'string' || known.has(entry.opId)) continue;
+      known.add(entry.opId); queue.push(entry); changed = true;
+    }
+    for (const id of there) stored.add(id);
+    if (cached.base && Number(cached.version) > version) { base = cached.base; version = Number(cached.version); changed = true; }
+    return changed;
+  }
+  const persist = () => {
+    adopt();
+    try { storage.setItem(CACHE_KEY, JSON.stringify({ username, version, base, queue })); } catch { /* cache only */ }
+    for (const { opId } of queue) { stored.add(opId); known.add(opId); }
+  };
+  // Another tab saved the stored copy: what it queued shows here at once, and goes with this tab's own changes.
+  const heard = event => { if (event.key === CACHE_KEY && active() && !signedOut && adopt()) { onChange(); report(); } };
   const report = () => onStatus({ username, pending: queue.length, online, signedOut, sending });
   // Whether the last request got through. The polling rhythm depends on it, so it is told when this flips.
   const reached = ok => { if (online !== ok) { online = ok; poller.refresh(); } };
@@ -167,6 +197,7 @@ export function createAccountSync({ storage, onChange, onStatus, onSignedOut = (
   function listen(on) {
     const change = on ? 'addEventListener' : 'removeEventListener';
     for (const type of ['online', 'focus']) window[change](type, wake);
+    window[change]('storage', heard);
     document[change]('visibilitychange', wake);
     for (const type of ['pointerdown', 'keydown', 'touchstart']) window[change](type, touched, { capture: true, passive: true });
     navigator.serviceWorker?.[change]('message', pushed);
@@ -186,12 +217,13 @@ export function createAccountSync({ storage, onChange, onStatus, onSignedOut = (
         if (!cached?.username || !cached.base) return null;
         ({ username, version, base } = cached);
         queue = Array.isArray(cached.queue) ? cached.queue : [];
+        for (const { opId } of queue) { stored.add(opId); known.add(opId); }
         return username;
       } catch { return null; }
     },
     // Starts syncing as `name`. A cached copy that belongs to someone else is discarded.
     async begin(name) {
-      if (username !== name) { username = name; base = null; version = 0; queue = []; }
+      if (username !== name) { username = name; base = null; version = 0; queue = []; known.clear(); stored.clear(); mine.clear(); }
       signedOut = false; failures = pauseUntil = 0;
       listen(true);
       await pull();
@@ -200,17 +232,20 @@ export function createAccountSync({ storage, onChange, onStatus, onSignedOut = (
     },
     markSignedOut() { signedOut = true; report(); },
     record(ops) {
-      for (const op of ops) queue.push({ opId: crypto.randomUUID(), op });
+      for (const op of ops) {
+        const opId = crypto.randomUUID();
+        queue.push({ opId, op }); known.add(opId); mine.set(opId, ++made);
+      }
       persist(); report();
       clearTimeout(retry);
       retry = setTimeout(flush, 250);
     },
-    // Undo's bookmark: the last change waiting when it was offered. Changes before it may be confirmed (and leave the
-    // queue) while the offer is on screen, so a position would point at the wrong change; an id does not. Once the
-    // bookmark itself has been sent, everything still waiting came after it.
-    mark: () => queue.at(-1)?.opId ?? null,
+    // Undo's bookmark: how many changes this tab had made when it was offered. Changes before it may be confirmed (and
+    // leave the queue) while the offer is on screen, and another tab's may join it, so a position in the queue would
+    // point at the wrong change. Undo takes back only this tab's own changes made after the bookmark.
+    mark: () => made,
     rewind(mark) {
-      queue.length = mark == null ? 0 : queue.findIndex(entry => entry.opId === mark) + 1;
+      queue = queue.filter(entry => !(mine.get(entry.opId) > mark));
       persist(); report();
     },
     // Sends everything waiting, Undo's offer included, and waits for the answers (a request already in flight
@@ -231,6 +266,7 @@ export function createAccountSync({ storage, onChange, onStatus, onSignedOut = (
       listen(false); clearTimeout(retry);
       if (forget) { try { storage.removeItem(CACHE_KEY); } catch { /* nothing to clear */ } }
       username = null; base = null; queue = []; version = 0; signedOut = false; held = false; failures = pauseUntil = 0;
+      known.clear(); stored.clear(); mine.clear();
     },
   };
 }

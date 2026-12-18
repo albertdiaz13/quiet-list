@@ -132,6 +132,11 @@ test('the index follows edits: moved, done, removed and deleted tasks change or 
   assert.deepEqual(await mine(), [[a, t + 50]], 'moved; done and date-only tasks have none');
   await cy.json('POST', '/api/ops', { ops: [op({ type: 'delete_item', listId: list.id, itemId: a })] });
   assert.deepEqual(await mine(), []);
+  // tasks brought in from another app that carry a reminder (a backup's, say) get theirs at once
+  const e = randomUUID();
+  await cy.json('POST', '/api/ops', { ops: [op({ type: 'import_tasks', listId: list.id, tasks: [{ id: e, text: 'Sample e', done: false, due: due(t + 70) }] })] });
+  assert.deepEqual(await mine(), [[e, t + 70]]);
+  await cy.json('POST', '/api/ops', { ops: [op({ type: 'delete_item', listId: list.id, itemId: e })] });
   // a task changed after its row was written is not announced: the server re-reads it before sending
   const d = randomUUID();
   await cy.json('POST', '/api/ops', { ops: [op({ type: 'add_item', listId: list.id, id: d, text: 'Sample d' }), op({ type: 'set_due', listId: list.id, itemId: d, due: due(t + 99) })] });

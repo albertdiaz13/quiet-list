@@ -726,11 +726,19 @@ test('assistant tasks: star pins to the top, move within and across lists, delet
   // clear done: only finished tasks, into Recently deleted
   await ok(t, 'complete_task', { list_id: other.id, task_id: a });
   await ok(t, 'complete_task', { list_id: other.id, task_id: c });
-  assert.equal((await ok(t, 'clear_done_tasks', { list_id: other.id })).cleared, 2);
+  assert.equal((await ok(t, 'clear_done_tasks', { list_id: other.id })).swept, 2);
   assert.deepEqual(await texts(other.id), ['Delta']);
   assert.deepEqual((await ok(t, 'list_recently_deleted')).deleted.map(e => e.text).sort(), ['Alpha', 'Charlie']);
-  assert.equal((await ok(t, 'clear_done_tasks', { list_id: other.id })).cleared, 0);
+  assert.equal((await ok(t, 'clear_done_tasks', { list_id: other.id })).swept, 0);
   assert.deepEqual([(await view(owner)).doc.stats, (await view(owner)).doc.tally], [undefined, undefined], 'nothing is earned and no streak counted through the assistant');
+  // a new task between two others, as the app's spread inserts one
+  const echo = (await ok(t, 'add_task', { list_id: other.id, text: 'Echo', position: 'bottom' })).added.id;
+  await ok(t, 'add_task', { list_id: other.id, text: 'Between', before_task_id: echo });
+  assert.deepEqual(await texts(other.id), ['Delta', 'Between', 'Echo']);
+  assert.match(await refusal(t, 'add_task', { list_id: other.id, text: 'Lost', before_task_id: 'ghost' }), /not a task on this list/);
+  assert.match(await refusal(t, 'add_task', { list_id: other.id, text: 'Lost', before_task_id: echo, position: 'top' }), /leave out position/);
+  assert.match(await refusal(t, 'add_task', { list_id: home.id, text: 'Lost', before_task_id: echo }), /not a task on this list/);
+  assert.deepEqual([await texts(), await texts(other.id)], [['Bravo'], ['Delta', 'Between', 'Echo']], 'refusals added nothing');
 });
 
 test('assistant steps: add up to three, tick, untick, reword and remove', async () => {

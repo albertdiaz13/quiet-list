@@ -50,7 +50,7 @@ const INVITE_DAYS = 7;
 // What the one invited person may do on a list shared with them: work with its tasks, nothing else.
 const MEMBER_OPS = new Set(['add_item', 'update_item', 'delete_item', 'move_item', 'clear_done', 'add_step', 'update_step', 'delete_step', 'set_due']);
 // Changes that can start, move or end a reminder.
-const REMINDER_OPS = new Set(['set_due', 'update_item', 'delete_item', 'delete_list', 'clear_done', 'replace_all', 'transfer_item', 'restore_trash', 'import_lists']);
+const REMINDER_OPS = new Set(['set_due', 'update_item', 'delete_item', 'delete_list', 'clear_done', 'replace_all', 'transfer_item', 'restore_trash', 'import_lists', 'import_tasks']);
 const MAX_DEVICES = 10;
 const REMINDER_LATE_MS = 6 * 3600 * 1000;      // a reminder more than this late (server was down) is dropped, not sent
 // Changes only the server itself may make; refused when they arrive from a browser.
@@ -1049,8 +1049,9 @@ ${wantsWrite ? '<label class="check"><input type="checkbox" name="allow_write" v
       inputSchema: schema({ list_id: listIdField, include_done: { type: 'boolean', description: 'Also return finished tasks. Default false.' } }, ['list_id']), annotations: READ },
     { name: 'list_recently_deleted', scope: 'lists:read', title: 'Show recently deleted', description: `Returns the tasks and lists deleted in the last ${TRASH_DAYS} days, newest first, each with the trash_id that restore_deleted takes. ${AS_DATA}`,
       inputSchema: schema({}), annotations: READ },
-    { name: 'add_task', scope: 'lists:write', title: 'Add a task', description: 'Adds one task to a list. Most tasks are undated: only set a date, time, reminder or repeat when the owner asked for one.',
-      inputSchema: schema({ list_id: listIdField, text, ...dueFields, position: { type: 'string', enum: ['top', 'bottom'], description: 'Default top.' } }, ['list_id', 'text']), annotations: WRITE() },
+    { name: 'add_task', scope: 'lists:write', title: 'Add a task', description: 'Adds one task to a list: at the top (the default), at the bottom, or between two tasks with before_task_id, as the app inserts one. Most tasks are undated: only set a date, time, reminder or repeat when the owner asked for one.',
+      inputSchema: schema({ list_id: listIdField, text, ...dueFields, position: { type: 'string', enum: ['top', 'bottom'], description: 'Default top.' },
+        before_task_id: idField('Place the new task directly before this task on the same list (an id from get_list). Leave out position.') }, ['list_id', 'text']), annotations: WRITE() },
     { name: 'edit_task', scope: 'lists:write', title: 'Edit a task', description: 'Changes one task: its text, and/or its due date, time, reminder and repeat. Anything left out stays as it is; changing only due_date keeps the time, reminder and repeat.',
       inputSchema: schema({ list_id: listIdField, task_id: taskIdField, text, ...dueFields }, ['list_id', 'task_id']), annotations: WRITE({ idempotent: true }) },
     { name: 'complete_task', scope: 'lists:write', title: 'Mark a task done', description: 'Marks one task done, or not done again with done=false. Nothing is deleted. A repeating task (due.repeat) moves to its next date instead of closing.',
@@ -1205,7 +1206,11 @@ ${wantsWrite ? '<label class="check"><input type="checkbox" name="allow_write" v
         case 'add_task': {
           const id = crypto.randomUUID();
           const setDue = dueOp(a.list_id, id, null);            // checked before anything is added
-          let doc = await change({ type: 'add_item', listId: a.list_id, id, text: a.text, top: a.position !== 'bottom' });
+          if (a.before_task_id !== undefined) {
+            if (a.position !== undefined) throw Error('before_task_id places the task: leave out position.');
+            if (!ownList(await own(), a.list_id).tasks.some(t => t.id === a.before_task_id)) throw Error('before_task_id is not a task on this list. Use ids from get_list.');
+          }
+          let doc = await change({ type: 'add_item', listId: a.list_id, id, text: a.text, top: a.position !== 'bottom', ...(a.before_task_id ? { beforeId: a.before_task_id } : {}) });
           if (setDue?.due) doc = await change(setDue);
           return toolResult({ added: taskView(doc, a.list_id, id) });
         }
@@ -1275,7 +1280,7 @@ ${wantsWrite ? '<label class="check"><input type="checkbox" name="allow_write" v
           const list = ownList(await own(), a.list_id);
           const count = list.tasks.filter(t => t.done).length;
           if (count) await changeOwn([{ type: 'clear_done', listId: list.id }], [list.id]);
-          return toolResult({ cleared: count, ...(count ? { note: `Swept into Recently deleted. They can be restored for ${TRASH_DAYS} days. This earns no tasks cleared or rewards.` } : {}) });
+          return toolResult({ swept: count, ...(count ? { note: `Swept into Recently deleted. They can be restored for ${TRASH_DAYS} days. This earns no tasks cleared or rewards.` } : {}) });
         }
         case 'add_step': {
           const { list, task } = await ownTask();

@@ -4538,7 +4538,11 @@ const rewardsSheet = watched(async page => {
     'Deep Sea | Locked. Theme · 230 cleared | locked', 'Arcade | Locked. Sounds · 300 cleared | locked', 'Shooting stars | Locked. Finale · 400 cleared | locked',
     'Blossom | Locked. Theme · 520 cleared | locked', 'Hush | Locked. Sounds · 650 cleared | locked', 'Moonstone | Locked. Theme · 800 cleared | locked',
     'Supernova | Locked. Finale · 1,000 cleared | locked', 'Black Gold | Locked. Theme · 1,500 cleared | locked']);
-  assert.equal(await page.evaluate(() => [...document.querySelectorAll('#rw-path .rung small')].some(s => /^·/.test(s.innerText.split('\n').at(-1).trim()) || /\n\s*·/.test(s.innerText))), false, 'no line of a rung starts with a dot');
+  assert.equal(await page.evaluate(() => [...document.querySelectorAll('#rw-path .rung small .sep')].some(sep => {
+    const r = sep.getBoundingClientRect(), edge = sep.closest('.phrases').getBoundingClientRect().left;
+    return r.right > edge + 1 && r.left < edge + 2;           // a dot drawn at the start of a line (one that starts a line is pulled out of sight)
+  })), false, 'no line of a rung starts with a dot');
+  assert.equal(await page.evaluate(() => [...document.querySelectorAll('#rw-path .rung small .sep')].some(sep => sep.getBoundingClientRect().top !== sep.nextElementSibling.getBoundingClientRect().top)), false, 'no line of a rung ends with a dot');
   assert.equal(await page.locator('#rw-path .rung:is([data-state="locked"], [data-state="next"]) small svg use[href="#i-lock"]').count(), 9, 'locked rungs wear a padlock as well as the word');
   assert.equal(await page.evaluate(() => getComputedStyle(document.querySelector('#rw-path .rung[data-id="poppers"] .rung-bar')).getPropertyValue('--p').trim()), '34', 'the next one shows how far along it is');
   assert.deepEqual(await page.$$eval('#rw-path .preview-btn', list => [list.length, list[0].getAttribute('aria-label'), list.at(-1).getAttribute('aria-label')]), [16, 'Preview Confetti', 'Preview Black Gold, still locked']);

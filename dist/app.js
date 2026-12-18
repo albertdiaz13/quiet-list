@@ -4484,10 +4484,18 @@ function renderRewards() {
   }));
   paintPath();
 }
-// A line of short phrases joined by dots that, on a narrow phone, wraps between phrases and never inside one.
-// Each phrase keeps together with the dot after it: a line that wraps breaks only between phrases, and never starts
-// with a dot.
-const phrases = (...words) => { const line = el('span'); line.append(...words.flatMap((w, i) => [...(i ? [' '] : []), el('span', 'phrase', i < words.length - 1 ? `${w} ·` : w)])); return line; };
+// Short phrases joined by dots that, on a narrow phone, wrap between phrases and never inside one. Each dot keeps
+// together with the phrase after it, and a dot that would start a line is drawn just out of sight (CSS), so no line
+// starts or ends with one. `state` (Tap to use, In use, 33 to go) always has a line of its own: every rung reads the
+// same way and stands the same height.
+function phrases(words, state) {
+  const line = el('span', 'phrases'), inner = el('span');
+  const piece = (w, i) => { const p = el('span', 'piece'); if (i) p.append(el('span', 'sep', '· ')); p.append(el('span', 'phrase', w)); return p; };
+  inner.append(...[...words, ...(state ? [state] : [])].flatMap((w, i) => [...(i ? [' '] : []), piece(w, i)]));
+  if (state) inner.lastChild.classList.add('state');
+  line.append(inner);
+  return line;
+}
 // Each rung's state, written onto the rows already there, so choosing one never rebuilds (or moves) the list:
 // in use, unlocked (tap to use), next (with progress), or locked (and what unlocks it).
 function paintPath() {
@@ -4503,8 +4511,8 @@ function paintPath() {
     main.toggleAttribute('aria-disabled', !open);
     const locked = el('span', 'sr', 'Locked. ');
     const at = rung.at ? [`${fmt(rung.at)} cleared`] : [];     // where on the path it is (the one there from the start has no total)
-    meta.replaceChildren(...(state === 'use' ? [icon('i-check'), phrases(kind, ...at, 'In use')] : state === 'open' ? [phrases(kind, ...at, 'Tap to use')]
-      : state === 'next' ? [icon('i-lock'), locked, phrases(kind, ...at, `${fmt(to.left)} to go`)] : [icon('i-lock'), locked, phrases(kind, ...at)]));
+    meta.replaceChildren(...(state === 'use' ? [icon('i-check'), phrases([kind, ...at], 'In use')] : state === 'open' ? [phrases([kind, ...at], 'Tap to use')]
+      : state === 'next' ? [icon('i-lock'), locked, phrases([kind, ...at], `${fmt(to.left)} to go`)] : [icon('i-lock'), locked, phrases([kind, ...at])]));
     main.querySelector('.rung-bar').style.setProperty('--p', String(state === 'next' ? Math.round(to.share * 100) : 0));
     li.querySelector('.preview-btn').setAttribute('aria-label', `Preview ${rung.name}${open ? '' : ', still locked'}`);
   }

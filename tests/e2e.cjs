@@ -5634,6 +5634,80 @@ const motionAutoBoot = async page => {
   await run('Motion: a sheet that changes height moves by transform and clip, its buttons held still (phone)', devices['Pixel 7'], motionSheetGrows);
   await run('Motion: a card opening for editing has a whole lower edge on every frame', devices['iPhone 13'], motionEditEdge);
   await run('Motion: Match phone opens in the phone\'s look before the stylesheet arrives', { ...devices['iPhone 13'], colorScheme: 'dark', theme: 'auto' }, motionAutoBoot);
+  // [bl] The worst realistic names (the longest list name allowed, unbroken words, one letter, emoji, Hebrew and Arabic) on a 320px phone at the largest text size.
+  const blNames = (() => {
+    let n = 0;
+    const id = (kind, k) => `${kind}0000000-0000-4000-8000-${String(k).padStart(12, '0')}`;
+    const task = text => ({ id: id('b', ++n), text, done: false, rev: 1 });
+    return { version: 2, lists: [
+      { id: id('c', 1), name: 'Sample errands for the weekend before we go away to the coast for the long trip!', color: 'butter', rev: 1,
+        tasks: [task('Sample Pneumonoultramicroscopicsilicovolcanoconiosis reading notes for the seminar on Thursday'), task('J'), task('לקנות חלב, לחם וביצים לשבת'), task('📦🎁🧸 sample party things')] },
+      { id: id('c', 2), name: 'J', color: 'sage', rev: 1, tasks: [task('Sample one-letter list task')] },
+      { id: id('c', 3), name: 'קניות לשבת עם המשפחה הגדולה', color: 'sky', rev: 1, tasks: [task('شراء الحليب والخبز')] },
+      { id: id('c', 4), name: 'Supercalifragilisticexpialidociousplanningsamples', color: 'rose', rev: 1, tasks: [task('Sample task')] },
+    ] };
+  })();
+  const blLines = (page, selector) => page.$$eval(selector, nodes => nodes.filter(n => n.getClientRects().length)
+    .map(n => Math.round(n.getBoundingClientRect().height / parseFloat(getComputedStyle(n).lineHeight))));
+  await run('[bl] Long names, narrow phones and the largest text: header, cards, sheets, toast and tiles keep their shape (320px)', { ...devices['iPhone SE'], viewport: { width: 320, height: 568 }, fixture: blNames }, async page => {
+    const doc = await stored(page), first = doc.lists[0];
+    await page.evaluate(focus => localStorage.setItem('quiet-list-ui', JSON.stringify({ size: 'xl', focus })), { items: first.tasks.slice(0, 3).map(t => ({ listId: first.id, taskId: t.id })), celebrated: false });
+    await page.reload(); await page.waitForSelector('#open .row'); await page.waitForTimeout(450);
+    assert.equal(await page.getAttribute('html', 'data-size'), 'xl');
+    await layoutChecks(page);
+    assert.deepEqual(await blLines(page, '#title'), [2], 'a long list name keeps the header to two lines');
+    assert.deepEqual(await page.evaluate(() => [...document.querySelectorAll('#open .row .text')].filter(t => /[\u0590-\u05ff]/.test(t.textContent)).map(t => {
+      const range = document.createRange(); range.selectNodeContents(t); const r = range.getBoundingClientRect(), box = t.getBoundingClientRect();
+      return box.right - r.right < r.left - box.left;
+    })), [true], 'a Hebrew task reads from the right');
+
+    // Focus: three cards, a long one among them, each check beside its words and inside its card
+    await page.evaluate(() => document.getElementById('focus-open').click()); await page.waitForTimeout(900);
+    assert.deepEqual(await page.evaluate(() => [...document.querySelectorAll('.focus-card')].map(c => {
+      const r = c.getBoundingClientRect(), k = c.querySelector('.check').getBoundingClientRect();
+      return k.left >= r.left - 1 && k.right <= r.right + 1 && k.top >= r.top - 1 && k.bottom <= r.bottom + 1 && r.right <= innerWidth;
+    })), [true, true, true], 'each check sits inside its card');
+    await page.evaluate(() => document.querySelectorAll('dialog[open]').forEach(d => d.close())); await page.waitForTimeout(300);
+
+    // List options: Save keeps Cancel company
+    await page.evaluate(() => document.getElementById('list-more').click()); await page.waitForTimeout(500);
+    const [cancel, save] = [await boxOf(page, '#list-cancel'), await boxOf(page, '#list-save')];
+    assert.ok(Math.abs(cancel.top - save.top) < 1 && save.right <= 320, `Cancel and Save share a row (${Math.round(cancel.top)} / ${Math.round(save.top)})`);
+    await page.evaluate(() => document.getElementById('list-dialog').close()); await page.waitForTimeout(300);
+
+    // Due date: the fields stack, the repeat choices sit in even rows, the buttons pair up
+    await page.click('#open .row:nth-child(1) .text'); await page.waitForTimeout(450);
+    await page.click('.edit-tools .tool-due'); await page.waitForTimeout(600);
+    const [date, time] = [await boxOf(page, '#due-date'), await boxOf(page, '#due-time')];
+    assert.ok(time.top >= date.bottom && date.right <= 320, `the date and time fields stack (${Math.round(date.bottom)} / ${Math.round(time.top)})`);
+    assert.deepEqual(await page.evaluate(() => {
+      const rows = {};
+      for (const b of document.querySelectorAll('#due-repeat button')) { const r = b.getBoundingClientRect(); (rows[Math.round(r.top)] ??= []).push(Math.round(r.width)); if (b.scrollWidth > b.clientWidth || r.height < 44) return 'cramped: ' + b.textContent; }
+      return Object.values(rows).map(widths => new Set(widths).size);
+    }), [1, 1, 1], 'repeat choices in rows of even chips, none cramped');
+    const [dueCancel, dueSave] = [await boxOf(page, '#due-dialog .btn-pair [data-close]'), await boxOf(page, '#due-save')];
+    assert.ok(Math.abs(dueCancel.top - dueSave.top) < 1, 'Cancel and Save share a row');
+    await page.click('#due-dialog .btn-pair [data-close]'); await page.waitForTimeout(400);
+
+    // Move to a list with a long unbroken name: the toast quotes a short form and stays small
+    if (!await page.isVisible('.edit-tools .tool-move')) { await page.click('#open .row:nth-child(1) .text'); await page.waitForTimeout(450); }
+    await page.click('.edit-tools .tool-move'); await page.waitForTimeout(600);
+    await page.evaluate(() => [...document.querySelectorAll('#move-targets button')].find(b => /Supercali/.test(b.textContent)).click()); await page.waitForTimeout(800);
+    const toast = await page.textContent('#toast-text');
+    assert.match(toast, /Moved to “\u2068Supercalifragilistic[a-z]+…\u2069”/, 'the name is shortened and kept apart from the sentence');
+    const toastBox = await boxOf(page, '#toast');
+    const toastLines = await page.evaluate(() => { const range = document.createRange(); range.selectNodeContents(document.getElementById('toast-text')); return new Set([...range.getClientRects()].map(r => Math.round(r.bottom))).size; });
+    assert.ok(toastLines <= 3 && toastBox.bottom <= 568 && toastBox.right <= 320, `the toast keeps to three lines at most, on screen (${toastLines} lines, bottom ${Math.round(toastBox.bottom)})`);
+    await page.waitForTimeout(300);
+    assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), 'no sideways scroll');
+
+    // All lists: the wordmark never wraps, and each tile name keeps to three lines
+    await page.tap('#back'); await page.waitForTimeout(800);
+    assert.ok(await page.evaluate(() => document.querySelector('#home .brand > span').getClientRects().length <= 1), 'the wordmark stays on one line');
+    const tiles = await blLines(page, '.tile-name');
+    assert.ok(tiles.length >= 4 && tiles.every(n => n <= 3), `tile names keep to three lines (${tiles})`);
+    assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), 'no sideways scroll on All lists');
+  });
   if (!process.env.ONLY || /account|sync/i.test(process.env.ONLY)) await accountFlows();
   running.server.close(); previewServer.close();
   for (const r of results) console.log(r.join('  '));

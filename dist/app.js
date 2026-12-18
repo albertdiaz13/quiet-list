@@ -3036,14 +3036,24 @@ function openListDialog(mode, { at = 'end', beforeId = null } = {}) {
   $('list-extras').hidden = mode === 'new';
   if (mode !== 'new') {
     $('pin-toggle').setAttribute('aria-checked', String(prefs.pinnedId === list.id));
+    $('pin-toggle').closest('.setting').hidden = !shortcutsWork();
     if (shareLink?.listId !== list.id) shareLink = null;
     $('share-status').textContent = '';
     renderShare();
   }
   paintListPreview();
   openSheet(listDialog);
-  if (guest) $('list-cancel-x').focus();
+  // A new list needs its name typed. List options on a phone open without the keyboard rising over them; the
+  // name is one tap away (or a hold on the title) when it is the name that needs changing.
+  if (guest || (mode !== 'new' && touchFirst.matches)) $('list-cancel-x').focus({ preventScroll: true });
   else { $('list-name').focus(); if (mode !== 'new') $('list-name').select(); }
+}
+// The pinned list is reached by a long press on the installed app's icon. Android and desktop installs have that
+// menu; iPhone and iPad have none (in the browser, on the Home Screen or in the shell), and the single-file preview
+// installs nothing. Where it cannot work, the switch is not offered.
+function shortcutsWork() {
+  const apple = /iP(hone|ad|od)/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+  return !STANDALONE && !apple && !window.QuietNative;
 }
 $('new-list').addEventListener('click', () => openListDialog('new'));
 // Tapping the empty space under the lists offers a new list at the end.

@@ -5621,6 +5621,20 @@ const baShellLinks = async page => {
   await page.waitForSelector('#share-link:not([hidden])');
   assert.match(await page.textContent('#share-url'), /^https:\/\/lists\.example\.org\/#join-[A-Za-z0-9_-]{20,}$/, 'the link names the real server, not the page\'s own address');
 };
+// List options on a phone: the keyboard does not rise over the sheet, and the pin switch is offered only where a
+// home-screen shortcut can use it (not on iPhone).
+const baListOptions = async page => {
+  const iphone = await page.evaluate(() => /iPhone/.test(navigator.userAgent));
+  await page.tap('#list-more'); await page.waitForTimeout(600);
+  assert.notEqual(await page.evaluate(() => document.activeElement.id), 'list-name', 'no field is focused, so no keyboard opens over the options');
+  assert.equal(await page.isVisible('#pin-toggle'), !iphone, iphone ? 'iPhone has no home-screen shortcuts: no pin switch' : 'Android keeps the pin switch');
+  await page.tap('#list-name'); await page.waitForTimeout(200);
+  assert.equal(await page.evaluate(() => document.activeElement.id), 'list-name', 'the name is one tap away');
+  await page.tap('#list-cancel-x'); await page.waitForTimeout(500);
+  await page.tap('#back'); await page.waitForTimeout(500);
+  await page.tap('#new-list'); await page.waitForTimeout(600);
+  assert.equal(await page.evaluate(() => document.activeElement.id), 'list-name', 'a new list still starts with its name');
+};
 (async () => {
   const { startServer } = await import('../server/node.js');
   ({ sample } = await import('../dist/model.js'));
@@ -5750,6 +5764,8 @@ const baShellLinks = async page => {
   await run('[ba] Slow connection: Undo puts back everything it offered; signing out waits for changes on their way', desktop, baSlowConnection);
   await run('[ba] Controls and counts say task, in the right number', { ...devices['iPhone 13'], fixture: baWordsDoc }, baTaskWords);
   await run('[ba] iPhone shell: invitation links are built on the real server\'s address', devices['iPhone 13'], baShellLinks);
+  await run('[ba] List options on iPhone: no keyboard over the sheet, no pin switch', devices['iPhone 13'], baListOptions);
+  await run('[ba] List options on Android: no keyboard over the sheet, the pin switch kept', devices['Pixel 7'], baListOptions);
   await run('[ba] Help pages show their logo offline; a monochrome icon for Android', { ...devices['iPhone 13'], expected: /ERR_INTERNET_DISCONNECTED|ERR_FAILED/ }, baPagesOffline);
   if (!process.env.ONLY || /account|sync/i.test(process.env.ONLY)) await accountFlows();
   running.server.close(); previewServer.close();

@@ -5179,7 +5179,7 @@ $('bring-form').addEventListener('submit', event => {
   const words = fresh.length === plan.added.length ? `Brought in ${plural(fresh.length, 'list')}, ${plural(tasks, 'task')}` : `Brought in ${plural(tasks, 'task')}`;
   if (!act(plan.ops, { toast: words, undo: true, toastDelay: 140 })) return;
   bringing = null;
-  sound.play('add'); buzz(8);
+  sound.play('add'); haptics.play('success');
   if (!homeOnShow()) showHome({ focus: false });
   render({ flip: false });
   const arrived = new Set(plan.ops.flatMap(op => (op.type === 'import_lists' ? op.lists.map(l => l.id) : [op.listId])));

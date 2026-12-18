@@ -1330,7 +1330,8 @@ const searchMovePickBin = async page => {
   await page.tap('#trash-list li:nth-child(1) button'); await page.waitForTimeout(300);
   await page.tap('#trash-list li:nth-child(1) button'); await page.waitForTimeout(300);
   assert.match(await page.textContent('#trash-note'), /Nothing here/);
-  await page.tap('#trash-dialog [data-close].solid-btn'); await page.tap('#settings-close'); await page.waitForTimeout(300);
+  await page.tap('#trash-dialog [data-close].solid-btn'); await page.waitForTimeout(450);    // (a second tap on the same spot sooner is a double tap)
+  await page.tap('#settings-close'); await page.waitForTimeout(300);
   assert.deepEqual(await tileNames(page), ['Brain dump', 'Weekend', 'Gift ideas', 'Someday'], 'the list is back, with its tasks');
   assert.equal(await page.textContent('#lists .tile-row:nth-child(4) .tile-count'), '3 open');
   await page.tap('#lists .tile-row:nth-child(1) .tile-open'); await page.waitForTimeout(450);
@@ -6359,7 +6360,7 @@ const baTaskWords = async page => {
   await page.click('#focus-open'); await page.waitForTimeout(500);
   for (let n = 0; n < 2; n++) { await page.evaluate(() => document.querySelector('#focus-pick-list input[type=checkbox]:not(:checked)')?.click()); await page.waitForTimeout(120); }
   await page.click('#focus-start'); await page.waitForTimeout(600);
-  assert.match(await page.textContent('#focus-cards'), /Errands · 0\/1 step(?!s)/, 'one step on the Focus stage');
+  assert.match(await page.textContent('#focus-cards'), /Errands\s*· 0\/1 step(?!s)/, 'one step on the Focus stage');
 };
 const baWordsDoc = { version: 2, lists: [{ id: 'ba-l1', name: 'Errands', color: 'sage', rev: 1, tasks: [
   { id: 'ba-t1', text: 'Post the parcel', done: false, rev: 1, steps: [{ id: 'ba-s1', text: 'Find the tape', done: false }] },
@@ -6631,12 +6632,13 @@ const bvWashes = async page => {
 const bvThemeSwap = async page => {
   await bvGo(page, '#overview'); await page.waitForSelector('#lists .tile-row'); await page.waitForTimeout(400);
   await page.tap('#open-settings'); await page.waitForTimeout(700);
+  await fineTune(page);                               // (the themes are one tap deeper, under Look)
   for (const to of ['light', 'gilt', 'jewel']) {
     const card = page.locator(`#theme-choice input[value="${to}"]`);
     await card.scrollIntoViewIfNeeded(); await page.waitForTimeout(250);
     await card.tap({ force: true });
     const after = await page.evaluate(() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(() => done({
-      colours: document.getAnimations().filter(a => a instanceof CSSTransition && !/transform|opacity/.test(a.transitionProperty)).map(a => a.transitionProperty),
+      colours: document.getAnimations().filter(a => a instanceof CSSTransition && !/transform|opacity/.test(a.transitionProperty) && !a.effect?.target?.closest?.('#look-choice')).map(a => a.transitionProperty),   // (the chosen look's ring moving between cards is its own cue)
       veil: document.querySelector('.look-veil')?.getAnimations()[0]?.effect.getKeyframes()[0].opacity,
       theme: document.documentElement.dataset.theme, relooking: document.documentElement.classList.contains('relooking'),
     })))));
@@ -6653,7 +6655,7 @@ const bvThemeSwap = async page => {
     await card.scrollIntoViewIfNeeded(); await page.waitForTimeout(250);
     await card.tap({ force: true });
     const after = await page.evaluate(() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(() => done({
-      colours: document.getAnimations().filter(a => a instanceof CSSTransition && !/transform|opacity/.test(a.transitionProperty)).length,
+      colours: document.getAnimations().filter(a => a instanceof CSSTransition && !/transform|opacity/.test(a.transitionProperty) && !a.effect?.target?.closest?.('#look-choice')).length,
       veils: document.querySelectorAll('.look-veil').length, theme: document.documentElement.dataset.theme,
     })))));
     assert.deepEqual(after, { colours: 0, veils: 0, theme: to }, `Reduce Motion, to ${to}: one clean cut`);

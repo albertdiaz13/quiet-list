@@ -868,6 +868,12 @@ dialog.sheet::backdrop { background: var(--scrim); --dim: inherit; opacity: var(
 .kb-open .sheet-foot { padding-bottom: 12px; }                 /* the keyboard already covers the home indicator */
 .kb-open .sheet-body:last-child { padding-bottom: 22px; }
 .sheet-foot .note { flex: 1; min-width: 0; }
+/* A footer's labels never split over two lines. Its last two buttons travel together: on a narrow phone or with
+   large text they take the row under the other action, never one alone; if even they cannot share a row, each
+   takes a whole row, the main one last. */
+:is(.sheet-foot, .dialog-actions) button { white-space: nowrap; }
+.btn-pair { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; margin-left: auto; }
+.btn-pair > button { flex: 1 0 auto; }
 :where(.sheet, .stage) h2 { font: 700 1.375rem/1.15 var(--font-display); letter-spacing: -0.02em; overflow-wrap: anywhere; }
 :where(.sheet) h3 { font: 700 1.0625rem/1.2 var(--font-display); letter-spacing: -0.01em; margin: 24px 0 10px; }
 :where(.sheet) section:first-child > h3 { margin-top: 6px; }
@@ -1270,10 +1276,10 @@ dialog.stage::backdrop { background: var(--bg); animation: scrim-in var(--t-quic
 .due-quick button small { color: var(--muted); font-size: 0.8125rem; font-weight: 500; }
 .due-quick button[aria-pressed="true"] { border-color: var(--accent); background: oklch(var(--fill-lc, var(--accent-lc)) var(--accent-h, var(--h)) / 0.15); }
 .due-quick button:is(:active, [data-pressed]) { transform: scale(var(--press-m)); transition-duration: var(--t-press); transition-timing-function: var(--ease-out); }
-.due-fields { display: grid; grid-template-columns: minmax(0, 1.3fr) minmax(0, 1fr); gap: 10px; margin-bottom: 8px; }
+.due-fields { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 9.5em), 1fr)); gap: 0 10px; margin-bottom: 8px; }      /* side by side while a whole date fits; one above the other on a narrow phone or with large text */
 .due-fields label { display: grid; gap: 6px; font-weight: 700; font-size: 0.875rem; }
 .due-fields label small { font-weight: 500; color: var(--muted); }
-.due-fields .field { min-width: 0; width: 100%; }
+.due-fields .field { min-width: 0; width: 100%; font-size: 1rem; }      /* (16px or more: a phone does not zoom into it) */
 .switch:disabled { opacity: 0.4; cursor: default; }
 .agenda-group { margin-bottom: 18px; }
 .agenda-group > h3 { display: flex; align-items: center; gap: 8px; margin: 0 0 8px; font-size: 0.875rem; text-transform: uppercase; letter-spacing: 0.06em; color: var(--muted); }

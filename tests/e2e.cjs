@@ -5707,7 +5707,7 @@ const motionAutoBoot = async page => {
     assert.equal(await page.inputValue('.bring-name'), 'Home chores');
     assert.equal(await page.textContent('.bring-meta'), '2 tasks · 1 with dates · 1 with steps');
     assert.equal(await page.isVisible('#bring-merge-row'), false, 'no list of that name: no switch');
-    assert.match(await page.textContent('#bring-left'), /Left behind: 1 note and 1 repeating date/);
+    assert.equal(await page.textContent('#bring-left'), 'Left behind: 1 note, 1 section heading and 1 repeating date. Their tasks come across without them.');
     assert.equal(await page.evaluate(() => document.activeElement.id), 'bring-go', 'the keyboard lands on the next step');
     await page.keyboard.press('Enter'); await page.waitForTimeout(700);
     const list = (await bringStored(page)).lists.find(l => l.name === 'Home chores');
@@ -5730,12 +5730,47 @@ const motionAutoBoot = async page => {
     const sliding = await page.evaluate(() => document.getAnimations().filter(a => /translate|scale/.test(JSON.stringify(a.effect?.getKeyframes?.() ?? []))
       && a.effect.target?.closest?.('#lists')).length);
     assert.equal(sliding, 0, 'the new lists appear without travel');
+    const fading = await page.evaluate(() => document.getAnimations().filter(a => a.effect.target?.closest?.('#lists') && /opacity/.test(JSON.stringify(a.effect.getKeyframes()))).length);
+    assert.ok(fading >= 1, 'they still fade in, so the new ones can be told apart');
     await page.waitForTimeout(500);
     assert.match(await page.textContent('#toast-text'), /Brought in 1 list, 2 tasks/);
   };
   await run('[f5] Bring your lists: paste, look it over, merge, rename, bring in, one Undo (phone)', { ...devices['Pixel 7'], fixture: sample() }, bringPaste);
   await run('[f5] Bring your lists: a Todoist CSV file, a file that is not text, an empty file (desktop)', desktop, bringFiles);
   await run('[f5] Bring your lists with Reduce Motion', { ...devices['iPhone 13'], reducedMotion: 'reduce' }, bringCalm);
+  // A CSV saved by Excel on Windows (the old Windows encoding, UK dates), with one list more than fits; Back with the
+  // keyboard; the To Do guide's way back opens the sheet again.
+  const bringWindows = async page => {
+    const tap = sel => page.click(sel);
+    const cp1252 = text => Buffer.from([...text].map(ch => ({ '€': 0x80, '“': 0x93, '”': 0x94 })[ch] ?? ch.charCodeAt(0)));
+    const file = { name: 'Tasks.csv', mimeType: 'text/csv', buffer: cp1252('Subject,Folder,Due Date\r\nCafé au lait,Shop,05/01/2027\r\nPay the € 50 deposit,Home,20/01/2027\r\nAsk about the “big” room,Trip,\r\n') };
+    await bringOpen(page, tap);
+    await page.setInputFiles('#bring-file', file); await page.waitForTimeout(500);
+    assert.equal(await page.textContent('#bring-count'), '2 lists, 2 tasks');
+    assert.deepEqual(await page.$$eval('.bring-peek', n => n.map(p => p.textContent)), ['Café au lait', 'Pay the € 50 deposit', 'Ask about the “big” room']);
+    assert.equal(await page.textContent('#bring-left'), '1 list does not fit: a hundred lists is the most.');
+    const faded = await page.$eval('.bring-card.out', card => [getComputedStyle(card).opacity, getComputedStyle(card.querySelector('.bring-meta')).opacity, getComputedStyle(card.querySelector('.bring-dot')).opacity]);
+    assert.deepEqual(faded, ['1', '1', '0.55'], 'the words that say why it does not fit stay readable');
+    await page.focus('#bring-back'); await page.keyboard.press('Enter'); await page.waitForTimeout(350);
+    assert.equal(await page.evaluate(() => document.activeElement.id), 'bring-file-open', 'Back hides itself; focus stays in the sheet');
+    // the guide, and its way back to this sheet
+    await page.click('.bring-help summary');
+    assert.match(await page.getAttribute('#bring-guide', 'href'), /from=bring$/);
+    await Promise.all([page.waitForNavigation(), page.click('#bring-guide')]);
+    assert.equal(await page.getAttribute('a.go[data-bring]', 'href'), './?shortcut=bring#overview');
+    await Promise.all([page.waitForNavigation(), page.click('a.back')]);
+    await page.waitForTimeout(800);
+    assert.equal(await isOpen(page, 'bring-dialog'), true, 'back from the guide, the sheet is open again');
+    assert.doesNotMatch(page.url(), /shortcut/);
+    await page.setInputFiles('#bring-file', file); await page.waitForTimeout(500);
+    await page.click('#bring-go'); await page.waitForTimeout(700);
+    const stored = (await bringStored(page)).lists;
+    assert.equal(stored.length, 100);
+    assert.deepEqual(stored.slice(-2).map(l => [l.name, l.tasks[0].text, l.tasks[0].due?.date]), [['Shop', 'Café au lait', '2027-01-05'], ['Home', 'Pay the € 50 deposit', '2027-01-20']]);
+  };
+  const crowded = sample();
+  while (crowded.lists.length < 98) crowded.lists.push({ ...structuredClone(crowded.lists[0]), id: `crowd-${crowded.lists.length}`, name: `Crowd ${crowded.lists.length}`, tasks: [] });
+  await run('[f5] Bring your lists: a Windows CSV with UK dates, one list too many, Back by keyboard, the guide and back (desktop)', { ...desktop, fixture: crowded }, bringWindows);
   if (!process.env.ONLY || /account|sync/i.test(process.env.ONLY)) await accountFlows();
   running.server.close(); previewServer.close();
   for (const r of results) console.log(r.join('  '));

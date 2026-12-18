@@ -3,7 +3,7 @@ import { createLocalStore, safeStorage } from './store.js';
 import { createAccountSync, api } from './sync.js';
 import { createAccountTools } from './account.js';
 import { createSound, SOUND_PACKS } from './sound.js';
-import { readImport, planImport, matchFor, nameFromFile } from './importers.js';
+import { readImport, planImport, matchFor, nameFromFile, stripMark, localDayFirst, ACCOUNT_BYTES_MAX } from './importers.js';
 import { REWARD_LADDER, REWARD_KINDS, isUnlocked, rungOf, progressTo, earnedBetween, starsAt } from './rewards.js';
 import { MOTION, afterMotion, riseIn, shownTransform, shownY, speedometer, rubberBand, rollText, writeCount, growClip } from './motion.js';
 
@@ -4839,7 +4839,7 @@ content.addEventListener('focusout', event => {
 /* ---------- smart paste: a note becomes tasks, after you have looked at the split ---------- */
 const pasteDialog = $('paste-dialog');
 function splitNote(text, mode) {
-  const tidy = line => line.replace(/^\s*(?:(?:[-*•–—]\s*)?\[[ xX]?\]|[-*•–—]|\d+[.)])\s+/, '').trim();
+  const tidy = stripMark;            // the same bullets, numbers and boxes Bring your lists understands
   let parts;
   if (mode === 'sentences') parts = (text.replace(/\s*\n+\s*/g, ' ').match(/[^.!?]+[.!?]*/g) ?? []).map(part => part.replace(/[.\s]+$/, ''));
   else if (mode === 'commas') parts = text.split(/[,;\n]+/);
@@ -4964,7 +4964,9 @@ function bringStep(step, { instant = false, back = false } = {}) {
   shown.animate(calm.matches ? [{ opacity: 0 }, { opacity: 1 }] : [{ opacity: 0, transform: `translateX(${back ? -28 : 28}px)` }, { opacity: 1, transform: 'none' }],
     { duration: calm.matches ? 120 : MOTION.move, easing: MOTION.out });
 }
-const bringPlan = () => planImport(state, bringing.lists, { merge: bringMerge });
+// Signed in, the account holds so much (the server refuses more), so an import is planned to fit what is left.
+const bringRoom = () => (account ? ACCOUNT_BYTES_MAX - JSON.stringify(state).length - 4096 : Infinity);
+const bringPlan = () => planImport(state, bringing.lists, { merge: bringMerge, room: bringing.room });
 function syncBringGo() {
   const go = $('bring-go');
   if (!bringing) { go.textContent = 'Look it over'; go.disabled = !$('bring-text').value.trim(); return; }
@@ -4975,7 +4977,7 @@ function syncBringGo() {
 }
 const KIND_WORDS = { todoist: 'a Todoist export', csv: 'a CSV file', text: 'text, one task per line' };
 function readBring(text, { name = '', from = '' } = {}) {
-  const found = readImport(text, { name });
+  const found = readImport(text, { name, dayFirst: localDayFirst(navigator.language) });
   if (!found.lists.length) {
     $('bring-error').textContent = from ? `No tasks found in “${from}”. Choose a CSV file with a header row, or a text file with one task per line.`
       : 'No tasks found in that text. Put one task on each line.';
@@ -4983,7 +4985,7 @@ function readBring(text, { name = '', from = '' } = {}) {
     return;
   }
   $('bring-error').textContent = '';
-  bringing = { ...found, from };
+  bringing = { ...found, from, room: bringRoom() };
   bringMerge = false;
   renderBring();
   sound.play('open');
@@ -5032,12 +5034,27 @@ function syncBring() {
   });
   $('bring-count').textContent = `${plural(lists, 'list')}, ${plural(tasks, 'task')}`;
   const left = [];
-  const { notes = 0, repeats = 0 } = bringing.left;
-  if (notes || repeats) left.push(`Left behind: ${[notes && plural(notes, 'note'), repeats && `${repeats} repeating ${repeats === 1 ? 'date' : 'dates'}`].filter(Boolean).join(' and ')}. Their tasks come across without them.`);
-  if (plan.cut) left.push(`${plural(plan.cut, 'task')} ${plan.cut === 1 ? 'is' : 'are'} more than one go can carry. Bring ${plan.cut === 1 ? 'it' : 'them'} in from a smaller file.`);
+  const { notes = 0, repeats = 0, dates = 0, labels = 0, sections = 0, deadlines = 0 } = bringing.left;
+  const behind = [notes && plural(notes, 'note'), labels && `labels on ${plural(labels, 'task')}`, sections && plural(sections, 'section heading'),
+    deadlines && plural(deadlines, 'deadline'), repeats && `${repeats} repeating ${repeats === 1 ? 'date' : 'dates'}`,
+    dates && `${dates} unreadable ${dates === 1 ? 'date' : 'dates'}`].filter(Boolean);
+  if (behind.length) left.push(`Left behind: ${behind.length > 1 ? `${behind.slice(0, -1).join(', ')} and ${behind.at(-1)}` : behind[0]}. Their tasks come across without them.`);
+  const single = plan.cut === 1;
+  if (plan.cut) left.push(`${plural(plan.cut, 'task')} ${single ? 'does' : 'do'} not fit${{
+    account: ': your account is nearly full. Clear some done tasks first, or bring in a smaller file.',
+    list: ': a list holds 10,000 tasks at most.',
+    size: ` in one go. Bring ${single ? 'it' : 'them'} in from a smaller file.`,
+  }[plan.why]}`);
+  if (plan.skipped) left.push(`${plural(plan.skipped, 'list')} ${plan.skipped === 1 ? 'does' : 'do'} not fit: a hundred lists is the most.`);
   $('bring-left').textContent = left.join(' ');
   $('bring-left').hidden = !left.length;
   syncBringGo();
+}
+// Excel on Windows and Outlook save CSV in the old Windows encoding: bytes that are not UTF-8 are read that way.
+function readBytes(bytes, encoding) {
+  if (encoding !== 'utf-8') return new TextDecoder(encoding).decode(bytes);
+  try { return new TextDecoder('utf-8', { fatal: true }).decode(bytes); }
+  catch { return new TextDecoder('windows-1252').decode(bytes); }
 }
 async function readBringFile(file) {
   if (!file) return;
@@ -5048,7 +5065,7 @@ async function readBringFile(file) {
     const bytes = new Uint8Array(await file.arrayBuffer());
     // spreadsheet programs often save CSV as UTF-16, marked by its first two bytes
     const encoding = bytes[0] === 0xff && bytes[1] === 0xfe ? 'utf-16le' : bytes[0] === 0xfe && bytes[1] === 0xff ? 'utf-16be' : 'utf-8';
-    text = new TextDecoder(encoding).decode(bytes);
+    text = readBytes(bytes, encoding);
   } catch { $('bring-error').textContent = 'That file could not be read. Try choosing it again.'; refuse(); return; }
   if (/\u0000/.test(text.slice(0, 4096))) { $('bring-error').textContent = `“${from}” is not a text file. Choose a CSV, text or Markdown file.`; refuse(); return; }
   readBring(text, { name: nameFromFile(from), from });
@@ -5057,7 +5074,11 @@ $('bring-open').addEventListener('click', () => openImport());
 $('bring-file-open').addEventListener('click', () => $('bring-file').click());
 $('bring-file').addEventListener('change', event => { const file = event.target.files?.[0]; event.target.value = ''; readBringFile(file); });
 $('bring-text').addEventListener('input', () => { $('bring-error').textContent = ''; syncBringGo(); });
-$('bring-back').addEventListener('click', () => { bringing = null; sound.play('back'); bringStep('source', { back: true }); });
+$('bring-back').addEventListener('click', () => {
+  bringing = null; sound.play('back');
+  bringStep('source', { back: true });
+  $('bring-file-open').focus({ preventScroll: true });          // Back hides itself: focus goes to the step's first control, not the page
+});
 $('bring-merge').addEventListener('click', () => { bringMerge = !bringMerge; sound.play('toggle'); syncBring(); });
 $('bring-lists').addEventListener('input', event => {
   const field = event.target.closest('.bring-name');
@@ -5076,8 +5097,10 @@ $('bring-form').addEventListener('submit', event => {
   event.preventDefault();
   if (!bringing) { readBring($('bring-text').value); return; }
   const plan = bringPlan();
-  try { const trial = structuredClone(state); for (const op of plan.ops) applyOp(trial, op); }      // all of it, or none of it
-  catch (error) { $('bring-left').hidden = false; $('bring-left').textContent = error.message; refuse(); return; }
+  try {                                                                                              // all of it, or none of it
+    const trial = structuredClone(state); for (const op of plan.ops) applyOp(trial, op);
+    if (account && JSON.stringify(trial).length > ACCOUNT_BYTES_MAX) throw Error('That is more than your account can hold. Clear some done tasks first, or bring in a smaller file.');
+  } catch (error) { $('bring-left').hidden = false; $('bring-left').textContent = error.message; refuse(); return; }
   const fresh = plan.added.filter(a => !a.merged && a.tasks), tasks = plan.added.reduce((n, a) => n + a.tasks, 0);
   // Settings and this sheet step aside first, so the lists can be seen arriving with the Undo on show
   for (const dialog of [bringDialog, settingsDialog]) { dialog.quietClose = true; dialog.close(); }
@@ -5090,8 +5113,9 @@ $('bring-form').addEventListener('submit', event => {
   const arrived = new Set(plan.ops.flatMap(op => (op.type === 'import_lists' ? op.lists.map(l => l.id) : [op.listId])));
   const tiles = [...listsEl.children].filter(tile => arrived.has(tile.dataset.id));
   tiles[0]?.scrollIntoView({ block: 'nearest', behavior: calm.matches ? 'auto' : 'smooth' });
-  if (!calm.matches) tiles.forEach((tile, i) => tile.animate([{ opacity: 0, transform: `translateY(${MOTION.rise}px) scale(0.97)` }, { opacity: 1, transform: 'none' }],
-    { duration: MOTION.enter, delay: 120 + Math.min(i, 7) * MOTION.stagger * 1.5, easing: MOTION.out, fill: 'backwards' }));
+  // the new lists rise in one after another; with Reduce Motion they only fade in, still one after another
+  tiles.forEach((tile, i) => tile.animate(calm.matches ? [{ opacity: 0 }, { opacity: 1 }] : [{ opacity: 0, transform: `translateY(${MOTION.rise}px) scale(0.97)` }, { opacity: 1, transform: 'none' }],
+    { duration: calm.matches ? 160 : MOTION.enter, delay: 120 + Math.min(i, 7) * MOTION.stagger * 1.5, easing: MOTION.out, fill: 'backwards' }));
 });
 
 /* ---------- touch: swipe up to the top edge, release to see all lists ----------
@@ -5547,6 +5571,8 @@ function runShortcut(kind) {
     const list = state.lists.find(l => /^brain\s*dump$/i.test(l.name.trim()) && !isGuest(l)) ?? state.lists[0];
     openList(list.id, { replace: true });
     openQuickAdd(list.id);
+  } else if (kind === 'bring') {
+    openImport();                     // back from the guide to moving from Microsoft To Do, or its Open button
   } else if (kind === 'pinned') {
     const list = state.lists.find(l => l.id === prefs.pinnedId);
     if (list) openList(list.id, { replace: true });

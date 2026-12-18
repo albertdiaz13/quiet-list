@@ -62,13 +62,13 @@ const cardChoice = () => (CARD_STYLES.some(([id]) => id === prefs.cards) ? prefs
 const themeChoice = () => (prefs.theme === 'dark' ? 'jewel' : THEMES.some(([id]) => id === prefs.theme) ? prefs.theme : 'jewel');
 // Surfaces: solid, or frosted glass at a chosen transparency (10 to 100).
 const glassLevel = () => Math.max(10, Math.min(100, Number.isFinite(prefs.glass) ? prefs.glass : 55));
-let trying = null;             // a theme on show for a few seconds from the Rewards sheet: { theme, timer }; nothing is chosen by it
+let trying = null;             // a theme on show for a few seconds from the Rewards sheet: { theme, timer }, or a whole look from Settings (with cards, surface, look); nothing is chosen by it
 function applyTheme() {
   const choice = trying?.theme ?? themeChoice(), root = document.documentElement;
   root.dataset.theme = choice === 'auto' ? (phoneIsLight.matches ? 'light' : 'jewel') : choice;
   root.dataset.size = SIZES.includes(prefs.size) ? prefs.size : 'm';
-  root.dataset.cards = cardChoice();
-  const glass = prefs.surface === 'glass';
+  root.dataset.cards = trying?.cards ?? cardChoice();
+  const glass = (trying?.surface ?? prefs.surface) === 'glass';
   root.dataset.surface = glass ? 'glass' : 'solid';
   root.style.setProperty('--glass', glass ? String(glassLevel() / 100) : '0');
   rememberLook();
@@ -3185,6 +3185,7 @@ $('open-settings').addEventListener('click', () => {
   $('size-' + (SIZES.includes(prefs.size) ? prefs.size : 'm')).checked = true;
   syncSurfaceControls();
   paintLocks();
+  paintLook();
   $('open-trash').textContent = `Recently deleted (${trashOf(state).length})`;
   renderAccount();
   renderReminders();
@@ -3261,6 +3262,129 @@ $('theme-choice').addEventListener('change', event => {
   savePrefs();
   swapLook(() => { applyTheme(); paintChrome(); });
   sound.play('theme');
+});
+
+// Look: ready-made looks, each a theme, a task card style and a surface that belong together, put on with one tap.
+// The fine controls (theme, cards, surface and transparency) are one tap deeper, under Fine-tune. A look whose
+// theme is not yet earned wears its padlock and total; choosing it puts it on for a few seconds instead, as a
+// preview from Rewards does, and says what unlocks it. Nothing is chosen, stored or counted by a preview, and the
+// sheet stays where it was scrolled to (what it says is in the footer, outside the part that scrolls).
+const LOOKS = [
+  ['jewel', 'Jewel box', 'jewel', 'list', 'solid'],
+  ['pool', 'Midnight pool', 'noir', 'ocean', 'glass'],
+  ['golden', 'Golden hour', 'sunset', 'sunset', 'solid'],
+  ['daylight', 'Daylight', 'light', 'paper', 'solid'],
+  ['neon', 'Neon nights', 'neon', 'neon', 'glass'],
+  ['aurora', 'Northern lights', 'aurora', 'mint', 'glass'],
+].map(([id, name, theme, cards, surface]) => ({ id, name, theme, cards, surface }));
+const surfaceChoice = () => (prefs.surface === 'glass' ? 'glass' : 'solid');
+const lookOn = () => LOOKS.find(look => look.theme === themeChoice() && look.cards === cardChoice() && look.surface === surfaceChoice());
+$('look-choice').replaceChildren(...LOOKS.map(look => {
+  const label = el('label');
+  const radio = el('input'); radio.type = 'radio'; radio.name = 'look'; radio.value = look.id; radio.id = 'look-' + look.id;
+  const scene = el('span', 'look-scene chip-' + look.theme);
+  scene.dataset.look = look.theme; scene.dataset.surface = look.surface; scene.setAttribute('aria-hidden', 'true');
+  const cards = [0, 1, 2].map(() => { const card = el('span', 'card-chip'); card.dataset.cs = look.cards; card.append(el('i'), el('b')); return card; });
+  const rung = rungOf('theme', look.theme), lock = el('span', 'lock-at');
+  if (rung) lock.append(icon('i-lock'), el('span', '', rung.at.toLocaleString()), el('span', 'sr', ' tasks cleared unlocks it'));
+  lock.hidden = true;
+  scene.append(el('span', 'look-head'), ...cards, ...(rung ? [lock] : []), el('span', 'look-bar'));
+  const card = el('span', 'look-card'); card.append(scene, el('span', 'look-name', look.name));
+  label.append(radio, card);
+  return label;
+}));
+// Which look is on (none, once fine-tuned away from all of them), which are still locked, and what Fine-tune holds now.
+function paintLook() {
+  const on = trying?.look ? null : lookOn();
+  for (const radio of $('look-choice').querySelectorAll('input')) {
+    const look = LOOKS.find(l => l.id === radio.value), label = radio.closest('label'), locked = !canUse('theme', look.theme);
+    radio.checked = look === on;
+    if (label.hasAttribute('data-locked') !== locked) label.toggleAttribute('data-locked', locked);
+    const lock = label.querySelector('.lock-at');
+    if (lock && lock.hidden === locked) lock.hidden = !locked;
+  }
+  const name = (list, id) => list.find(([key]) => key === id)[1];
+  $('fine-sum').textContent = `${name(THEMES, themeChoice())} · ${name(CARD_STYLES, cardChoice())} · ${surfaceChoice() === 'glass' ? `Frosted glass ${glassLevel()}%` : 'Solid'}`;
+}
+$('look-choice').addEventListener('change', event => {
+  const look = LOOKS.find(l => l.id === event.target.value);
+  if (!canUse('theme', look.theme)) { previewLook(look); return; }
+  stopTrying(false);
+  endLookPreview();
+  Object.assign(prefs, { theme: look.theme, cards: look.cards, surface: look.surface });
+  savePrefs();
+  swapLook(() => { applyTheme(); paintChrome(); });
+  $('theme-' + look.theme).checked = true; $('cards-' + look.cards).checked = true; syncSurfaceControls();
+  paintLook();
+  sound.play('theme');
+  settingsStatus(`Look: ${look.name}.`);
+});
+function previewLook(look) {
+  stopTrying(false);
+  endLookPreview();
+  trying = { theme: look.theme, cards: look.cards, surface: look.surface, look: look.id, timer: setTimeout(() => { stopTrying(); endLookPreview(true); }, TRY_MS) };
+  swapLook(() => { applyTheme(); paintChrome(); });
+  paintLook();
+  sound.play('theme');
+  const label = $('look-' + look.id).closest('label');
+  label.toggleAttribute('data-trying', true);
+  const bar = label.querySelector('.look-bar');
+  bar.run = calm.matches ? null : bar.animate([{ transform: 'scaleX(1)' }, { transform: 'scaleX(0)' }], { duration: TRY_MS, easing: 'linear', fill: 'forwards' });
+  settingsStatus(`${lockedWords({ ...rungOf('theme', look.theme), name: look.name })} Previewing it now. `);
+  const stop = el('button', 'link-btn', 'Stop'); stop.type = 'button';
+  stop.addEventListener('click', () => { stopTrying(); endLookPreview(true); });
+  $('settings-status').append(stop);
+}
+// The preview's marks come off. `said`: it ended on its own or by Stop, so the footer says what is back on.
+function endLookPreview(said = false) {
+  const label = $('look-choice').querySelector('[data-trying]');
+  if (!label) return;
+  label.removeAttribute('data-trying');
+  const bar = label.querySelector('.look-bar');
+  bar.run?.cancel(); bar.run = null;
+  paintLook();
+  if (said) settingsStatus(`Back to ${lookOn()?.name ?? THEMES.find(([id]) => id === themeChoice())[1]}.`);
+}
+// A fine control changed during a preview: the preview ends first (quietly), then the change is made as usual.
+$('fine-panel').addEventListener('change', () => { if (trying?.look) { stopTrying(false); endLookPreview(); } }, true);
+$('fine-panel').addEventListener('change', paintLook);
+settingsDialog.addEventListener('close', () => { if (trying?.look) { stopTrying(); endLookPreview(); } });
+
+// Fine-tune and Advanced open what they hold right under them: the panel's edge comes down and the rows below ride
+// on it, as one move; closing, they go back up together, and only then is it hidden. With Reduce Motion it is
+// simply there or gone.
+function unfold(button, open) {
+  const panel = $(button.getAttribute('aria-controls'));
+  for (const move of panel.moves ?? []) move.cancel();
+  panel.moves = null;
+  button.setAttribute('aria-expanded', String(open));
+  const section = panel.closest('section');
+  const riders = [...nextAll(panel), ...nextAll(section)];
+  if (calm.matches || !settingsDialog.open) { panel.hidden = !open; return; }
+  const timing = { duration: open ? MOTION.move : MOTION.quick, easing: open ? MOTION.ease : MOTION.out };
+  if (open) {
+    const was = riders.map(node => node.getBoundingClientRect().top);
+    panel.hidden = false;
+    panel.moves = [panel.animate([{ clipPath: 'inset(0px 0px 100% 0px)' }, { clipPath: 'inset(0px 0px 0% 0px)' }], timing),
+      ...riders.map((node, i) => node.animate([{ transform: `translateY(${was[i] - node.getBoundingClientRect().top}px)` }, { transform: 'none' }], timing))];
+    riseIn([...panel.children], { by: 6, duration: MOTION.move });
+    return;
+  }
+  const height = panel.offsetHeight;
+  const moves = panel.moves = [panel.animate([{ clipPath: 'inset(0px 0px 0% 0px)' }, { clipPath: 'inset(0px 0px 100% 0px)' }], { ...timing, fill: 'forwards' }),
+    ...riders.map(node => node.animate([{ transform: 'none' }, { transform: `translateY(${-height}px)` }], { ...timing, fill: 'forwards' }))];
+  moves[0].finished.then(() => {
+    if (panel.moves !== moves) return;
+    panel.hidden = true; panel.moves = null;
+    for (const move of moves) move.cancel();
+  }, () => {});
+}
+const nextAll = node => { const after = []; for (let next = node.nextElementSibling; next; next = next.nextElementSibling) after.push(next); return after; };
+for (const button of [$('fine-tune'), $('advanced-toggle')]) button.addEventListener('click', () => {
+  const open = button.getAttribute('aria-expanded') !== 'true';
+  unfold(button, open);
+  if (open && button.id === 'advanced-toggle') loadConnections();       // (asked for only when it is to be seen)
+  sound.play('tick');
 });
 // A change of theme is seen arriving rather than cut: the new look is applied at once (so every control under the
 // finger is live), and a veil of the old room's colour, laid over everything including the open sheet, dissolves
@@ -3398,6 +3522,7 @@ function renderAccount() {
   const needsLogin = !!server && (!account || sync.isSignedOut());
   $('login-form').hidden = !needsLogin;
   $('account-in').hidden = !account || sync.isSignedOut();
+  $('advanced').hidden = $('account-in').hidden;           // (an assistant connects to an account)
   $('signup-toggle').hidden = !server?.signupOpen || !!account;
   $('setup-row').hidden = !signingUp;
   accountTools.render({ signingUp });
@@ -3412,7 +3537,7 @@ function renderAccount() {
   $('mcp-url').textContent = server?.mcpUrl ?? '';
   $('migrate-open').hidden = !localListsExist() || !$('migrate').hidden;
   renderSyncLine();
-  loadConnections();
+  if (!$('advanced-panel').hidden) loadConnections();       // (otherwise when Advanced is opened)
 }
 // Requests about the signed-in account name it, as sync does. When this browser's session has become someone else's
 // (signed in from another tab, or on an assistant's consent page), the server refuses instead of acting on their account.

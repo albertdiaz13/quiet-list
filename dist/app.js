@@ -942,7 +942,7 @@ function sleepOffScreen() {
 // small steps once the list has landed (drawFar), so a screen reader finds every task as soon as nothing is moving.
 function passOverFar() {
   const view = scroller.getBoundingClientRect(), far = [];
-  for (const row of [...openEl.children, ...doneEl.children]) {          // (every row read before any is changed)
+  for (const row of scroller.querySelectorAll('#open > .row, #done > .row')) {      // (every row read before any is changed)
     const box = row.getBoundingClientRect();
     if (box.bottom < view.top - innerHeight || box.top > view.bottom + innerHeight) far.push([row, box.height]);
   }

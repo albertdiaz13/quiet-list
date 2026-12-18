@@ -5712,6 +5712,10 @@ const motionAutoBoot = async page => {
     assert.ok(await page.evaluate(() => document.querySelector('#home .brand > span').getClientRects().length <= 1), 'the wordmark stays on one line');
     const tiles = await blLines(page, '.tile-name');
     assert.ok(tiles.length >= 4 && tiles.every(n => n <= 3), `tile names keep to three lines (${tiles})`);
+    assert.deepEqual(await page.evaluate(() => [...document.querySelectorAll('.tile-name')].filter(t => /[\u0590-\u05ff]/.test(t.textContent)).map(t => {
+      const range = document.createRange(); range.selectNodeContents(t); const lines = [...range.getClientRects()], box = t.getBoundingClientRect();
+      return lines.length > 1 && lines.every(r => box.right - r.right < 2);
+    })), [true], 'a Hebrew list name of several lines lines up from the right');
     assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), 'no sideways scroll on All lists');
 
     // Settings' Replace confirm: its two buttons share a row, or each takes a whole one, Replace last

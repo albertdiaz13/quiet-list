@@ -1164,19 +1164,25 @@ addEventListener('pointerdown', () => { usingKeyboard = false; }, true);
 // a tap, close to it, on anything but the control that tap pressed is the echo of that tap: if it lifts as a tap it
 // is swallowed whole (no press, no focus, no click). It can still scroll or swipe, and the same control tapped twice
 // (a star, a stepper) still counts twice. A mouse double click keeps its own meaning.
-const DOUBLE_TAP = { ms: 400, px: 30 };
-let lastTap = null;              // { key, x, y, at } the last touch that lifted as a tap
+// The window runs from the last tap that counted, never from an echo, so only every other tap of a fast rhythm is
+// ever lost, never a run of them. When the touch lands on the same kind of control (the next task's circle, slid up
+// under the finger) it may well be the next beat of a rhythm, ticking tasks off one by one on one spot: there the
+// window is only as long as a double tap (lift to land, Android's own double-tap timeout), so a steady rhythm a
+// little slower than that all counts.
+const DOUBLE_TAP = { ms: 400, again: 300, px: 30 };
+let lastTap = null;              // { key, x, y, at } the last touch that lifted as a tap and counted
 let touchDown = null;            // { id, key, x, y, echo } the touch on the glass now
 let swallowTap = false;          // the touch now lifting is an echo
 const tapKey = node => {
   const control = node?.closest?.('button, a, label, input, textarea, select, [role="button"], [role="switch"]');
-  return control ? `${control.closest('[data-id]')?.dataset.id ?? ''}|${control.id || control.className}` : null;     // null (no control) never matches
+  return control ? `${control.closest('[data-id]')?.dataset.id ?? ''}|${control.tagName} ${control.id || control.className}` : null;     // row | kind; null (no control) never matches
 };
 addEventListener('pointerdown', event => {
   touchDown = null;
   if (event.pointerType === 'mouse') return;
-  const key = tapKey(event.target);
-  const echo = !!lastTap && event.timeStamp - lastTap.at < DOUBLE_TAP.ms
+  const key = tapKey(event.target), kind = k => k?.slice(k.indexOf('|'));
+  const again = key !== null && kind(key) === kind(lastTap?.key);
+  const echo = !!lastTap && event.timeStamp - lastTap.at < (again ? DOUBLE_TAP.again : DOUBLE_TAP.ms)
     && Math.hypot(event.clientX - lastTap.x, event.clientY - lastTap.y) < DOUBLE_TAP.px && (key === null || key !== lastTap.key);
   touchDown = { id: event.pointerId, key, x: event.clientX, y: event.clientY, echo };
 }, true);
@@ -1185,7 +1191,7 @@ addEventListener('pointerup', event => {
   touchDown = null;
   if (down?.id !== event.pointerId || Math.hypot(event.clientX - down.x, event.clientY - down.y) > 10) return;
   swallowTap = down.echo;
-  lastTap = { key: down.echo ? lastTap.key : down.key, x: down.x, y: down.y, at: event.timeStamp };      // an echo keeps the first tap's control
+  if (!down.echo) lastTap = { key: down.key, x: down.x, y: down.y, at: event.timeStamp };
 }, true);
 addEventListener('pointercancel', () => { touchDown = null; }, true);
 // Cancelling the lift is what stops the browser's own tap: its focus, its click and a double click.

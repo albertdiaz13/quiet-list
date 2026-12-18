@@ -5503,7 +5503,8 @@ const motionAutoBoot = async page => {
 
 // [bm] feel fixes. A double tap is one tap: the second tap of the pair lands on whatever the first brought under
 // the finger (the next task's circle, the list being opened, a fresh draft, a sheet's backdrop) and is swallowed;
-// the same control tapped twice still counts twice.
+// the same control tapped twice still counts twice, and a steady rhythm of taps a little slower than a double tap
+// (ticking tasks off one by one on one spot) all count.
 const bmDoubleTap = async (page, selector, { gap = 150, point } = {}) => {
   const { x, y } = point ?? await center(page, selector), p = { x, y }, cdp = await page.context().newCDPSession(page);
   for (const pause of [gap, 0]) {
@@ -5517,13 +5518,16 @@ const bmFresh = async page => {
   await page.waitForSelector('#open .row'); await page.waitForTimeout(450); await cues(page);
 };
 const bmDoubleTapFlow = async page => {
-  for (const gap of [90, 200, 320]) {
-    await bmFresh(page);
-    const [first, second] = await page.$$eval('#open .row .t', n => n.slice(0, 2).map(x => x.textContent));
-    await bmDoubleTap(page, '#open .row:nth-child(1) .check', { gap });
-    const done = await page.$$eval('#done .row .t', n => n.map(x => x.textContent));
-    assert.ok(done.includes(first) && !done.includes(second), `${gap}ms: a double tap on a circle ticks that task only (${done})`);
-    assert.deepEqual(await cueNames(page), ['done'], `${gap}ms: one tick, one sound`);
+  for (const gap of [90, 200, 280]) {
+    // (on a circle the window is a double tap's, shorter: the next circle may be the next beat of a rhythm)
+    if (gap < 250) {
+      await bmFresh(page);
+      const [first, second] = await page.$$eval('#open .row .t', n => n.slice(0, 2).map(x => x.textContent));
+      await bmDoubleTap(page, '#open .row:nth-child(1) .check', { gap });
+      const done = await page.$$eval('#done .row .t', n => n.map(x => x.textContent));
+      assert.ok(done.includes(first) && !done.includes(second), `${gap}ms: a double tap on a circle ticks that task only (${done})`);
+      assert.deepEqual(await cueNames(page), ['done'], `${gap}ms: one tick, one sound`);
+    }
 
     await bmFresh(page);
     const blank = await page.evaluate(() => { const r = document.querySelector('#tail').getBoundingClientRect(); return { x: 200, y: Math.min(r.top + 60, innerHeight - 60) }; });
@@ -5567,6 +5571,23 @@ const bmDoubleTapFlow = async page => {
   await bmDoubleTap(page, '#open .row:nth-child(1) .check', { gap: 600 });
   const done = await page.$$eval('#done .row .t', n => n.map(x => x.textContent));
   assert.ok(done.includes(first) && done.includes(second), `a second tap 600ms on ticks the task that has settled under the finger (${done})`);
+  // a rhythm: five taps on the first circle, one every 350ms, tick five tasks (and the guard never swallows a run of
+  // them), with motion and with Reduce Motion, where the next task is in place almost at once
+  for (const motion of ['no-preference', 'reduce']) {
+    await page.emulateMedia({ reducedMotion: motion });
+    await bmFresh(page);
+    const open = await page.$$eval('#open .row .t', n => n.slice(0, 5).map(x => x.textContent));
+    const { x, y } = await center(page, '#open .row:nth-child(1) .check'), cdp = await page.context().newCDPSession(page);
+    for (let i = 0; i < 5; i++) {
+      await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x, y }] }); await page.waitForTimeout(40);
+      await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] }); await page.waitForTimeout(310);
+    }
+    await cdp.detach(); await page.waitForTimeout(900);
+    const ticked = await page.$$eval('#done .row .t', n => n.map(x => x.textContent));
+    assert.deepEqual(open.filter(t => ticked.includes(t)), open, `${motion}: five taps 350ms apart tick five tasks (${ticked})`);
+    assert.equal((await cueNames(page)).filter(n => n === 'done' || n === 'clear').length, 5, `${motion}: each tap is heard`);
+  }
+  await page.emulateMedia({ reducedMotion: 'no-preference' });
 };
 
 // [bm] A left swipe on a task ticks at each stop it crosses, heard as well as felt: once for steps, again for
@@ -5786,7 +5807,7 @@ const bmCardCalm = watched(async page => {
   await run('Motion: Match phone opens in the phone\'s look before the stylesheet arrives', { ...devices['iPhone 13'], colorScheme: 'dark', theme: 'auto' }, motionAutoBoot);
   // [bm] feel fixes
   await run('[bm] A left swipe ticks at the steps stop and again at delete; the search magnifier stays upright', { ...devices['iPhone 13'], viewport: { width: 390, height: 844 } }, bmSwipeTicks);
-  await run('[bm] A double tap is one tap: circles, drafts, a list opening, sheets; the same control twice still counts', { ...devices['iPhone 13'], viewport: { width: 390, height: 844 } }, bmDoubleTapFlow);
+  await run('[bm] A double tap is one tap: circles, drafts, a list opening, sheets; the same control twice and a steady rhythm still count', { ...devices['iPhone 13'], viewport: { width: 390, height: 844 } }, bmDoubleTapFlow);
   await run('[bm] The clean-sweep card lands on a dimmed room, its news turns as the count lands, and it crossfades into the unlock card', { ...devices['iPhone 13'], viewport: { width: 390, height: 844 }, fixture: rewardData({ open: 1, done: 5, stats: { swept: 226, sweeps: 3 } }) }, bmCardFlow);
   await run('[bm] Reduce Motion: the card comes with its news, hands over without travel, and a swept tile warms instead of a stripe', { ...devices['iPhone 13'], viewport: { width: 390, height: 844 }, reducedMotion: 'reduce', fixture: rewardData({ open: 1, done: 5, stats: { swept: 226, sweeps: 3 } }) }, bmCardCalm);
   if (!process.env.ONLY || /account|sync/i.test(process.env.ONLY)) await accountFlows();

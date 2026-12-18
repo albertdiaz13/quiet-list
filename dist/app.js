@@ -5012,8 +5012,10 @@ function syncBring() {
   const matching = bringing.lists.filter(list => matchFor(state, list.name.trim() || 'Imported')).length;
   $('bring-merge-row').hidden = !matching;
   $('bring-merge').setAttribute('aria-checked', String(bringMerge));
-  $('bring-merge-note').textContent = matching === 1 ? 'One of these has the name of a list you already have. Off, it arrives as a new list.'
-    : `${matching} of these have the names of lists you already have. Off, they arrive as new lists.`;
+  const one = bringing.lists.find(list => matchFor(state, list.name.trim() || 'Imported'));
+  $('bring-merge-note').textContent = matching === 1
+    ? (bringMerge ? `Its tasks go to the end of your “${matchFor(state, one.name.trim()).name}”.` : `“${one.name.trim()}” is already one of your lists. Off, a second one arrives.`)
+    : bringMerge ? 'Their tasks go to the end of the lists you have.' : `${matching} of these are already lists of yours. Off, they arrive as new lists.`;
   let lists = 0, tasks = 0;
   bringing.lists.forEach((list, i) => {
     const card = cards[i], got = plan.added.find(a => a.at === i);

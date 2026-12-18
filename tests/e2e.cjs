@@ -3066,6 +3066,7 @@ const pullUpSweep = calmMode => async page => {
   const space = await page.locator('#tail').boundingBox();                       // a new task being typed under the last one
   await page.touchscreen.tap(space.x + space.width / 2, space.y + 40); await page.waitForTimeout(400);
   assert.equal(await page.locator('#open > .row.draft').count(), 1);
+  await page.keyboard.type('Sample half typed');                                  // (an empty one closes as the list is pulled: [z-asks])
   await toEnd(); await page.waitForTimeout(150);
   f = await hand(page);
   await f.down({ x, y: low }); await f.to({ x, y: low - 180 }, 10); await f.up();
@@ -7623,6 +7624,85 @@ const bvMarks = async page => {
     }
     assert.equal(await page.locator('.pane.ghost').count(), 0, 'no travelling copy is left behind');
   });
+  // "Compatible with lists that maintain active ... it should appear consistently": a tick keeps the focus on its box
+  // (a daily repeating task, a step, a reopened task), "Another step" keeps it after each step added, and a tap under
+  // the last task opens an empty "New task here". None of them is typing, so none holds the pull off any more. Words
+  // being typed still do, and a tap under the last task right after a tick opens a new task at once.
+  const zAsksLiveList = () => {
+    const zid = (kind, k) => `${kind}0000000-0000-4000-8000-${String(k).padStart(12, '0')}`;
+    let n = 0; const task = (text, done, more = {}) => ({ id: zid('e', ++n), text, done, rev: 1, ...more });
+    return { version: 2, lists: [{ id: zid('f', 1), name: 'Sample every day', color: 'sage', rev: 1, tasks: [
+      task('Sample water the plants', false, { due: { date: new Date().toLocaleDateString('en-CA'), repeat: 'day' } }),
+      task('Sample tidy the desk', false, { steps: [{ id: zid('a', 1), text: 'Sample clear the mugs', done: false }] }),
+      ...Array.from({ length: 6 }, (_, i) => task(`Sample done ${i + 1}`, true))] }], tally: { swept: 2000, sweeps: 0, lists: 0 } };
+  };
+  const zAsksPullAfterTicks = async page => {
+    await page.evaluate(() => { window.__push = []; document.addEventListener('quiet:push', e => window.__push.push(e.detail.stage)); });
+    const stages = () => page.evaluate(() => window.__push.splice(0));
+    const x = 195, low = page.viewportSize().height - 90;
+    const toEnd = async () => { await page.evaluate(() => { const s = document.getElementById('scroller'); s.scrollTop = s.scrollHeight; }); await page.waitForTimeout(150); };
+    const pull = async () => { await toEnd(); const f = await hand(page); await f.down({ x, y: low }); await f.to({ x, y: low - 180 }, 10); await page.waitForTimeout(160); await f.up(); };
+    const focused = () => page.evaluate(() => { const at = document.activeElement; return at.type === 'checkbox' ? 'box' : at.className; });
+    const undo = async () => { await page.tap('#toast-undo'); await page.waitForTimeout(500); await page.evaluate(() => { document.getElementById('toast').hidden = true; document.getElementById('scroller').scrollTop = 0; }); await page.waitForTimeout(200); };
+    const sweepsAfter = async (what, before) => {
+      await pull();
+      assert.deepEqual(await stages(), ['pull', 'armed', 'sweep'], `the pull comes, arms and sweeps after ${what}`);
+      assert.deepEqual(await doneCounts(page), [0], `swept after ${what}`);
+      if (before) assert.notEqual(await focused(), before, `the field let go of the focus as the list was pulled (${what})`);
+      await undo();
+      assert.deepEqual(await doneCounts(page), [6]);
+    };
+    // a daily repeating task ticked: it rolls on to tomorrow, and its box keeps the focus
+    await page.tap('#open .row:nth-child(1) .check'); await page.waitForTimeout(1200);
+    assert.equal(await focused(), 'box', 'the ticked box keeps the focus');
+    await sweepsAfter('ticking a daily task');
+    // a step ticked
+    await page.tap('#open .row:nth-child(2) button.steps-chip'); await page.waitForTimeout(400);
+    await page.tap('#open .row:nth-child(2) .step .check'); await page.waitForTimeout(600);
+    assert.equal(await focused(), 'box');
+    await sweepsAfter('ticking a step');
+    // a step added: "Another step" keeps the focus, empty, for the next one
+    if (!(await page.isVisible('#open .row:nth-child(2) .step-new'))) { await page.tap('#open .row:nth-child(2) button.steps-chip'); await page.waitForTimeout(400); }
+    await page.tap('#open .row:nth-child(2) .step-new'); await page.keyboard.type('Sample dust the lamp'); await page.keyboard.press('Enter'); await page.waitForTimeout(400);
+    assert.match(await focused(), /step-new/, '"Another step" keeps the focus');
+    await sweepsAfter('adding a step', await focused());
+    // half a step typed is typing: it holds the pull off, and the words stay
+    if (!(await page.isVisible('#open .row:nth-child(2) .step-new'))) { await page.tap('#open .row:nth-child(2) button.steps-chip'); await page.waitForTimeout(400); }
+    await page.tap('#open .row:nth-child(2) .step-new'); await page.keyboard.type('Sample half a step'); await page.waitForTimeout(150);
+    await pull();
+    assert.deepEqual(await stages(), [], 'not while a step is being typed');
+    assert.equal(await page.inputValue('#open .row:nth-child(2) .step-new'), 'Sample half a step');
+    await page.keyboard.press('Escape'); await page.waitForTimeout(400);
+    await page.evaluate(() => document.activeElement?.blur?.());
+    // a tap under the last task opens an empty "New task here": the pull closes it and sweeps
+    await toEnd();
+    const tail = await page.locator('#tail').boundingBox();
+    await page.tap('#tail', { position: { x: tail.width / 2, y: 30 } }); await page.waitForTimeout(400);
+    assert.equal(await page.locator('#open > .row.draft').count(), 1, 'a tap under the last task opens a new one');
+    await pull();
+    assert.deepEqual(await stages(), ['pull', 'armed', 'sweep'], 'an empty new task does not hold the pull off');
+    assert.equal(await page.locator('#open > .row.draft').count(), 0, 'the empty new task closed as the list was pulled');
+    assert.deepEqual(await doneCounts(page), [0]);
+    await undo();
+    // one with words in it still does
+    await toEnd();
+    await page.tap('#tail', { position: { x: tail.width / 2, y: 30 } }); await page.waitForTimeout(400);
+    await page.keyboard.type('Sample half a task'); await page.waitForTimeout(150);
+    await pull();
+    assert.deepEqual(await stages(), [], 'not while a new task is being typed');
+    assert.equal(await page.inputValue('.draft-text'), 'Sample half a task');
+    await page.keyboard.press('Escape'); await page.waitForTimeout(400);
+    // a tap under the last task right after a tick opens a new task at once (a ticked box raises no keyboard to put away first)
+    await page.evaluate(() => { document.activeElement?.blur?.(); document.getElementById('scroller').scrollTop = 0; });
+    await page.tap('#open .row:nth-child(1) .check'); await page.waitForTimeout(1200);
+    assert.equal(await focused(), 'box');
+    await toEnd();
+    const after = await page.locator('#tail').boundingBox();
+    await page.tap('#tail', { position: { x: after.width / 2, y: 30 } }); await page.waitForTimeout(400);
+    assert.equal(await page.locator('#open > .row.draft').count(), 1, 'one tap under the last task opens a new one after a tick');
+  };
+  await run('[z-asks] Pull up to sweep after everyday ticks on a live list: a daily task, a step, a step added, a new task left empty (iPhone 13 size)', { ...devices['iPhone 13'], fixture: zAsksLiveList() }, zAsksPullAfterTicks);
+  await run('[z-asks] Pull up to sweep after everyday ticks on a live list (Pixel 7 size)', { ...devices['Pixel 7'], fixture: zAsksLiveList() }, zAsksPullAfterTicks);
 
   if (!process.env.ONLY || /account|sync/i.test(process.env.ONLY)) await accountFlows();
   running.server.close(); previewServer.close();

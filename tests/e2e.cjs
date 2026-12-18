@@ -5664,7 +5664,6 @@ const motionAutoBoot = async page => {
       assert.equal(await page.getAttribute('#fine-tune', 'aria-expanded'), 'false');
       for (const id of ['#theme-choice', '#cards-choice', '#surface-choice', '#glass-level']) assert.equal(await page.isVisible(id), false, id + ' waits under Fine-tune');
       assert.equal(await page.isVisible('#size-choice'), true, 'Text size stays in view');
-      const short = await page.evaluate(() => document.getElementById('settings-body').scrollHeight);
       // one tap: theme, cards and surface together, heard once
       await cues(page);
       await page.tap('#look-golden'); await page.waitForTimeout(500);
@@ -5682,13 +5681,13 @@ const motionAutoBoot = async page => {
       assert.equal(await page.getAttribute('#fine-tune', 'aria-expanded'), 'true');
       assert.equal(await page.isVisible('#theme-choice'), true);
       assert.deepEqual([await page.isChecked('#theme-noir'), await page.isChecked('#cards-ocean'), await page.isChecked('#surface-glass')], [true, true, true]);
-      assert.ok(await page.evaluate(() => document.getElementById('settings-body').scrollHeight) > short + 400, 'it holds the long pickers');
+      assert.ok(await page.evaluate(() => document.getElementById('fine-panel').offsetHeight) > 400, 'it holds the long pickers');
       await page.check('#cards-candy', { force: true }); await page.waitForTimeout(200);
       assert.equal(await page.locator('#look-choice input:checked').count(), 0, 'fine-tuned away from every look: none is shown as on');
       assert.equal(await page.textContent('#fine-sum'), 'Velvet Noir · Candy · Frosted glass 55%');
       await page.tap('#fine-tune'); await page.waitForTimeout(500);
       assert.deepEqual([await page.getAttribute('#fine-tune', 'aria-expanded'), await page.isVisible('#theme-choice')], ['false', false]);
-      assert.equal(await page.evaluate(() => document.getElementById('settings-body').scrollHeight), short, 'and folds away again');
+      assert.equal(await page.evaluate(() => document.getElementById('fine-panel').hidden), true, 'and folds away again');
       // a locked look is put on for a few seconds, not chosen, and the sheet stays exactly where it was
       await page.evaluate(() => { document.getElementById('settings-body').scrollTop = 140; }); await page.waitForTimeout(100);
       const at = await body(page);
@@ -5696,9 +5695,9 @@ const motionAutoBoot = async page => {
       await page.tap('#look-aurora'); await page.waitForTimeout(300);
       assert.deepEqual(await look(page), ['aurora', 'mint', 'glass'], 'previewed whole: theme, cards and surface');
       assert.deepEqual(await page.evaluate(() => { const ui = JSON.parse(localStorage.getItem('quiet-list-ui')); return [ui.theme, ui.cards, ui.surface]; }), ['noir', 'candy', 'glass'], 'nothing is chosen or kept');
-      assert.equal(await page.isChecked('#look-aurora'), false);
+      assert.deepEqual([await page.isChecked('#look-aurora'), await page.locator('#look-choice input:checked').count()], [false, 0], 'the look chosen (none, fine-tuned) is still the one marked');
       assert.equal(await page.locator('#look-choice label[data-trying]').count(), 1);
-      assert.equal(await status(page), 'Northern lights unlocks at 120 tasks cleared. 80 to go. Previewing it now. ');
+      assert.equal(await status(page), 'Previewing Northern lights. Unlocks at 120 tasks cleared. ');
       assert.equal(await body(page), at, 'the sheet has not moved');
       await page.waitForTimeout(400);
       assert.equal(await body(page), at, 'nor a moment later');

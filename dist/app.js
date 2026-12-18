@@ -3295,7 +3295,7 @@ $('look-choice').replaceChildren(...LOOKS.map(look => {
 }));
 // Which look is on (none, once fine-tuned away from all of them), which are still locked, and what Fine-tune holds now.
 function paintLook() {
-  const on = trying?.look ? null : lookOn();
+  const on = lookOn();             // (during a preview, the look that is chosen keeps its mark)
   for (const radio of $('look-choice').querySelectorAll('input')) {
     const look = LOOKS.find(l => l.id === radio.value), label = radio.closest('label'), locked = !canUse('theme', look.theme);
     radio.checked = look === on;
@@ -3330,7 +3330,7 @@ function previewLook(look) {
   label.toggleAttribute('data-trying', true);
   const bar = label.querySelector('.look-bar');
   bar.run = calm.matches ? null : bar.animate([{ transform: 'scaleX(1)' }, { transform: 'scaleX(0)' }], { duration: TRY_MS, easing: 'linear', fill: 'forwards' });
-  settingsStatus(`${lockedWords({ ...rungOf('theme', look.theme), name: look.name })} Previewing it now. `);
+  settingsStatus(`Previewing ${look.name}. Unlocks at ${fmt(rungOf('theme', look.theme).at)} tasks cleared. `);
   const stop = el('button', 'link-btn', 'Stop'); stop.type = 'button';
   stop.addEventListener('click', () => { stopTrying(); endLookPreview(true); });
   $('settings-status').append(stop);

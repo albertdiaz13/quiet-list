@@ -9,7 +9,7 @@
 // the user id from a verified session cookie or a verified bearer token, never from the request
 // body or URL. There is no query that spans owners.
 
-import { applyOp, validate, starter, cleanDue, nextDue, okIcon, trashOf, COLORS, REPEATS, STEP_MAX, STEP_TEXT, TRASH_DAYS, LIMITS } from '../dist/model.js';
+import { applyOp, validate, starter, cleanDue, nextDue, okIcon, trashOf, COLORS, REPEATS, STEP_MAX, STEP_TEXT, TRASH_DAYS, LIMITS, LISTS_FULL } from '../dist/model.js';
 import { sendPush, cleanSubscription } from './push.js';
 
 export const SCHEMA = `
@@ -65,6 +65,11 @@ const MAX_DOC_BYTES = 900_000;          // stays under the 1 MB row limit of the
 const CLEARING_OPS = new Set(['award_sweep', 'clear_done', 'delete_item', 'delete_list', 'delete_step', 'empty_trash']);
 const CLEARING_GRACE = 60_000;
 const FULL = 'Your lists are full. Sweep away some done tasks, or delete what you no longer need.';
+// Advice meant for the owner, said to an assistant instead: what is in the way, and that the choice is the owner's.
+const FOR_ASSISTANT = new Map([
+  [LISTS_FULL, `The owner already has ${LIMITS.lists} lists, the most there can be. Ask the owner whether to delete one; do not choose one yourself.`],
+  [FULL, 'The owner\'s lists are full. Ask the owner whether to sweep away done tasks or delete something; do not choose anything yourself.'],
+]);
 const MAX_BODY_BYTES = 1_200_000;
 const MCP_VERSIONS = ['2025-11-25', '2025-06-18', '2025-03-26', '2024-11-05'];
 const OPEN_SIGNUPS_PER_HOUR = 5;        // new accounts from one address while sign-up is open to everyone
@@ -1358,7 +1363,7 @@ ${wantsWrite ? '<label class="check"><input type="checkbox" name="allow_write" v
       }
     } catch (error) {
       if (error instanceof HttpError) throw error;
-      return toolResult({ error: error.message }, true);
+      return toolResult({ error: FOR_ASSISTANT.get(error.message) ?? error.message }, true);
     }
   }
   const toolResult = (data, isError = false) => ({ content: [{ type: 'text', text: JSON.stringify(data) }], structuredContent: data, isError });

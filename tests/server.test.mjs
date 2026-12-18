@@ -709,6 +709,21 @@ test('assistant lists: create, rename, recolour, icon, reorder, delete to Recent
   assert.equal((await tool(readOnly, 'list_recently_deleted')).isError, false, 'reading the bin is a read');
 });
 
+test('assistant at the list limit is told the choice is the owner\'s, not told to delete one', async () => {
+  const owner = await account('tools-hundred');
+  const t = await connectTools(owner);
+  const spare = (await ok(t, 'create_list', { name: 'Sample spare' })).created;
+  const trashId = (await ok(t, 'delete_list', { list_id: spare.id })).trash_id;
+  await owner.json('POST', '/api/ops', { ops: Array.from({ length: 99 }, (_, i) => op({ type: 'add_list', id: randomUUID(), name: `Sample ${i}`, color: 'sage' })) });
+  assert.equal((await view(owner)).doc.lists.length, 100);
+  const said = 'The owner already has 100 lists, the most there can be. Ask the owner whether to delete one; do not choose one yourself.';
+  assert.equal(await refusal(t, 'create_list', { name: 'One too many' }), said);
+  assert.equal(await refusal(t, 'restore_deleted', { trash_id: trashId }), said);
+  // the app itself keeps the plain advice for its owner
+  const direct = await owner.json('POST', '/api/ops', { ops: [op({ type: 'add_list', id: randomUUID(), name: 'One too many', color: 'sage' })] });
+  assert.equal(direct.body.results[0].error, 'You can have up to 100 lists. Delete one you no longer need first.');
+});
+
 test('assistant tasks: star pins to the top, move within and across lists, delete and restore, clear done', async () => {
   const owner = await account('tools-tasks');
   const t = await connectTools(owner);

@@ -13,6 +13,7 @@ export const COLORS = ['lavender', 'sage', 'peach', 'sky', 'rose', 'teal', 'cora
   'crimson', 'pink', 'magenta', 'terracotta', 'orange', 'marigold', 'butter', 'olive', 'green', 'forest', 'aqua', 'navy',
   'indigo', 'purple', 'mauve', 'brown', 'graphite', 'silver'];
 export const LIMITS = { lists: 100, tasks: 10000, name: 80, text: 2000 };
+export const LISTS_FULL = `You can have up to ${LIMITS.lists} lists. Delete one you no longer need first.`;
 
 const id = () => crypto.randomUUID();
 const ID_PATTERN = /^[A-Za-z0-9_-]{1,64}$/;
@@ -546,7 +547,7 @@ function placeBefore(array, item, beforeId, missing) {
 
 export function createList(state, name, color = COLORS[0], listId = null, icon = null) {
   name = cleanName(name);
-  if (state.lists.length >= LIMITS.lists) throw Error(`You can have up to ${LIMITS.lists} lists. Delete one you no longer need first.`);
+  if (state.lists.length >= LIMITS.lists) throw Error(LISTS_FULL);
   const list = newList(name, COLORS.includes(color) ? color : COLORS[0], freshId(state, listId));
   if (icon != null && okIcon(icon)) list.icon = icon;
   state.lists.push(list);
@@ -690,7 +691,7 @@ export function applyOp(state, op, now = Date.now()) {
         if (home.tasks.length >= LIMITS.tasks) throw Error('That list is full.');
         home.tasks.unshift(revive(state, entry.task));
       } else {
-        if (state.lists.length >= LIMITS.lists) throw Error(`You can have up to ${LIMITS.lists} lists. Delete one you no longer need first.`);
+        if (state.lists.length >= LIMITS.lists) throw Error(LISTS_FULL);
         const back = newList(entry.list.name.trim(), COLORS.includes(entry.list.color) ? entry.list.color : COLORS[0], hasId(state, entry.list.id) ? id() : entry.list.id);
         if (okIcon(entry.list.icon)) back.icon = entry.list.icon;
         state.lists.push(back);
@@ -704,7 +705,7 @@ export function applyOp(state, op, now = Date.now()) {
     case 'link_list': {
       if (state.lists.some(l => l.id === op.id)) return state;
       if (!okId(op.id) || typeof op.owner !== 'string' || !op.owner) throw Error('Invalid change.');
-      if (state.lists.length >= LIMITS.lists) throw Error(`You can have up to ${LIMITS.lists} lists. Delete one you no longer need first.`);
+      if (state.lists.length >= LIMITS.lists) throw Error(LISTS_FULL);
       state.lists.push({ id: op.id, name: cleanName(op.name), color: COLORS.includes(op.color) ? op.color : COLORS[0], rev: 1, tasks: [], link: op.owner });
       return state;
     }
@@ -814,7 +815,7 @@ export function applyOp(state, op, now = Date.now()) {
       // Adds whole lists (used to copy a browser's local lists into an account). Never overwrites.
       const incoming = validate({ version: SCHEMA_VERSION, lists: structuredClone(op.lists) }).lists;
       for (const item of incoming) {
-        if (state.lists.length >= LIMITS.lists) throw Error(`You can have up to ${LIMITS.lists} lists. Delete one you no longer need first.`);
+        if (state.lists.length >= LIMITS.lists) throw Error(LISTS_FULL);
         if (state.lists.some(l => l.id === item.id)) continue;                                  // already applied
         const copy = newList(item.name.trim(), item.color, hasId(state, item.id) ? id() : item.id);
         if (item.icon) copy.icon = item.icon;

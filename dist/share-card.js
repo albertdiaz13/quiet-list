@@ -104,7 +104,7 @@ export function drawCard(ctx, words, colours) {
   ctx.fillStyle = colours.onTile; ctx.font = `800 54px ${CARD_FONT}`; ctx.textAlign = 'left';
   ctx.fillText(words.count, start + padX, top + 58);
   ctx.fillStyle = colours.ink; ctx.font = `700 50px ${CARD_FONT}`;
-  ctx.fillText(words.cleared, start + pill + gap, top + 57, W - 120 - pill - gap);
+  ctx.fillText(words.cleared, start + pill + gap, top + 58, W - 120 - pill - gap);
 
   ctx.textAlign = 'center';
   ctx.fillStyle = colours.muted; ctx.font = `500 42px ${CARD_BODY}`;

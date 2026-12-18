@@ -6630,7 +6630,7 @@ const bvWashes = async page => {
 // A theme change lands in one piece: no colour transition replays it, and the veil over it starts thin.
 const bvThemeSwap = async page => {
   await bvGo(page, '#overview'); await page.waitForSelector('#lists .tile-row'); await page.waitForTimeout(400);
-  await page.tap('#open-settings'); await page.waitForTimeout(700);
+  await page.tap('#open-settings'); await page.waitForTimeout(700); await fineTune(page);
   for (const to of ['light', 'gilt', 'jewel']) {
     const card = page.locator(`#theme-choice input[value="${to}"]`);
     await card.scrollIntoViewIfNeeded(); await page.waitForTimeout(250);

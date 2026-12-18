@@ -7557,9 +7557,12 @@ const bvMarks = async page => {
       const look = await page.evaluate(() => {
         const go = document.getElementById('bring-go'), cancel = document.getElementById('bring-cancel'), foot = go.closest('.sheet-foot'), style = getComputedStyle(go);
         const g = go.getBoundingClientRect(), c = cancel.getBoundingClientRect(), f = foot.getBoundingClientRect();
-        return { disabled: go.disabled, filter: style.filter, image: style.backgroundImage, sameRow: Math.abs(g.top - c.top) < 2, right: Math.round(f.right - g.right), at: [g.left + 6, g.top + g.height / 2, f.left + 6, f.top + 6] };
+        // a danger button waiting the same way (Delete my account before its password) waits in the same well, not in full red
+        const danger = Object.assign(document.createElement('button'), { className: 'solid-btn danger', disabled: true }); foot.append(danger);
+        const waits = ['backgroundColor', 'backgroundImage', 'color'].every(k => getComputedStyle(danger)[k] === style[k]); danger.remove();
+        return { disabled: go.disabled, filter: style.filter, image: style.backgroundImage, sameRow: Math.abs(g.top - c.top) < 2, waits, right: Math.round(f.right - g.right), at: [g.left + 6, g.top + g.height / 2, f.left + 6, f.top + 6] };
       });
-      assert.deepEqual([look.disabled, look.filter, look.image, look.sameRow], [true, 'none', 'none', true], `${theme}: not the accent drained of colour, and Cancel shares its row (${JSON.stringify(look)})`);
+      assert.deepEqual([look.disabled, look.filter, look.image, look.sameRow, look.waits], [true, 'none', 'none', true, true], `${theme}: not the accent drained of colour, a waiting danger button the same well, and Cancel shares its row (${JSON.stringify(look)})`);
       assert.ok(look.right <= 20, `${theme}: the pair keeps to the right (${look.right}px)`);
       const [button, footer] = [await zlOklch(page, await bvPixel(page, look.at[0], look.at[1])), await zlOklch(page, await bvPixel(page, look.at[2], look.at[3]))];
       assert.ok(Math.abs(button.l - footer.l) <= 0.12, `${theme}: a quiet well, close to the footer it sits on, not a mid-tone slab (${JSON.stringify({ button, footer })})`);

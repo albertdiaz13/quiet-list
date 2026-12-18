@@ -7567,6 +7567,22 @@ const bvMarks = async page => {
     await pull();
     assert.deepEqual(await stages(), [], 'not while a task is being edited');
     assert.deepEqual(await doneCounts(page), [6, 3, 0, 0]);
+    // on a short list, a drag that starts on the focused field is the text cursor's, as it is for paging; from a task it pulls
+    await page.keyboard.press('Escape'); await page.waitForTimeout(250);
+    await page.evaluate(() => document.activeElement?.blur?.());
+    await page.keyboard.press(']'); await page.waitForTimeout(700);
+    assert.equal(await page.textContent('#title'), 'Sample short');
+    await page.tap('#thought'); await page.waitForTimeout(200);
+    const field = await center(page, '#thought');
+    let f = await hand(page);
+    await f.down(field); await f.to({ x: field.x, y: field.y - 160 }, 10); await page.waitForTimeout(160); await f.up();
+    assert.deepEqual(await stages(), [], 'a drag from the focused field is not a pull');
+    assert.equal(await page.evaluate(() => document.activeElement.id), 'thought');
+    const task = await center(page, '#open .row:nth-child(2) .text');
+    f = await hand(page);
+    await f.down(task); await f.to({ x: task.x, y: task.y - 180 }, 10); await page.waitForTimeout(160); await f.up();
+    assert.deepEqual(await stages(), ['pull', 'armed', 'sweep'], 'from a task, the same list pulls and sweeps');
+    assert.deepEqual(await doneCounts(page), [6, 0, 0, 0]);
   };
   await run('[z-asks] Pull up to sweep right after adding a task: the keyboard goes down and the sweep comes (iPhone 13 size)', { ...devices['iPhone 13'], fixture: gestureData() }, zAsksPullAfterAdding);
   await run('[z-asks] Pull up to sweep right after adding a task (Pixel 7 size)', { ...devices['Pixel 7'], fixture: gestureData() }, zAsksPullAfterAdding);

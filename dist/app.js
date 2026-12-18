@@ -2746,7 +2746,8 @@ function endPush(how, now = performance.now()) {
 scroller.addEventListener('touchstart', event => {
   if (push?.active) { if (event.touches.length > 1) endPush('cancel'); return; }
   const touch = event.touches[0];
-  push = event.touches.length === 1 && canPullUp() ? pushWatch(touch, [[stamp(event), touch.clientY]], atEnd() ? touch.clientY : null) : null;
+  const caret = event.target === thought && document.activeElement === thought;       // moving the text cursor in the add field, as for paging
+  push = event.touches.length === 1 && !caret && canPullUp() ? pushWatch(touch, [[stamp(event), touch.clientY]], atEnd() ? touch.clientY : null) : null;
 }, { passive: true });
 scroller.addEventListener('touchmove', event => {
   if (!push) return;

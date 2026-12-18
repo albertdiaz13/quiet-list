@@ -5228,7 +5228,8 @@ const motionTurnRound = async page => {
     window.__fold = null;
     addEventListener('click', event => { if (event.target.closest('.tile-open')) window.__fold ??= document.getElementById('list').classList.contains('folding'); }, { capture: true });
   });
-  const folding = () => page.waitForFunction(() => document.getElementById('list').classList.contains('folding'), null, { polling: 'raf' });
+  // (the list lets touches through from the frame after Back: no finger comes back sooner)
+  const folding = () => page.waitForFunction(() => document.getElementById('list').classList.contains('let-through'), null, { polling: 'raf' });
   // the same tile, tapped while the header is still folding into it
   await duringFold();
   await tapNow(page, '#back'); await folding();

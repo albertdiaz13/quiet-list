@@ -1054,6 +1054,7 @@ function runMorph(to, tileRow, place = null) {
   was?.stop();
   listPane.classList.add('morphing');
   listPane.classList.toggle('folding', !opening);
+  if (!opening) afterPaint(() => listPane.classList.toggle('let-through', listPane.classList.contains('folding')));
   home.classList.add('under');
   place?.();
   // Both screens are now held still where they rest (neither is part-way through its own entrance), so both
@@ -1104,7 +1105,7 @@ function runMorph(to, tileRow, place = null) {
     if (!opening) home.classList.remove('under');     // (opening, the Lists screen stays as it is, covered, until the move settles)
     for (const node of listsEl.querySelectorAll('.is-source')) node.classList.remove('is-source');
     listPane.classList.add('gone');                   // (so the pane does not play its own exit now that the move has made it)
-    listPane.classList.remove('morphing', 'folding');
+    listPane.classList.remove('morphing', 'folding', 'let-through');
     afterPaint(() => listPane.classList.remove('gone'));
     settleSoon(arriving);
     if (!opening) glint();

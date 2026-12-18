@@ -4162,19 +4162,38 @@ let momentFrom = null;               // what had focus when a card came up: it h
 let momentLeave = 0;                 // the card that is leaving is put away when its exit is over
 const later = (ms, run) => { momentTimers.push(setTimeout(run, ms)); };
 const counting = new WeakMap();         // node -> the frame of a count in progress (its own name: the preview puts every module in one script)
-// Counts a number up on screen. With Reduce Motion, or nothing to count, it is simply there.
-function roll(node, from, to, write, ms = 560) {
+// Counts a number up on screen. With Reduce Motion, or nothing to count, it is simply there. `landed` runs once, on
+// the frame the number first shows its new value (well before the count's last frame: it slows into it).
+function roll(node, from, to, write, ms = 560, landed = null) {
   cancelAnimationFrame(counting.get(node) ?? 0);
   counting.delete(node);
-  if (calm.matches || from === to) { node.textContent = write(to); return; }
+  if (calm.matches || from === to) { node.textContent = write(to); landed?.(); return; }
   const start = performance.now();
   const step = now => {
-    const p = Math.min(1, (now - start) / ms);
-    node.textContent = write(Math.round(from + (to - from) * (1 - (1 - p) ** 3)));
+    const p = Math.min(1, (now - start) / ms), value = Math.round(from + (to - from) * (1 - (1 - p) ** 3));
+    node.textContent = write(value);
+    if (value === to && landed) { landed(); landed = null; }
     if (p < 1) counting.set(node, requestAnimationFrame(step)); else counting.delete(node);
   };
   counting.set(node, requestAnimationFrame(step));
 }
+// The line under a count says where things stand for the number beside it: where they stood while it still shows
+// the old total, and the news as the count lands. Then it turns over the way numbers roll, the old words going up
+// as the new ones come up from below, both in one place (never a blank line between them). With Reduce Motion it
+// simply changes. Whoever calls a turn off writes the line themselves (standNews).
+function turnNews(node, words, star) {
+  for (const running of node.getAnimations({ subtree: true })) running.cancel();
+  if (calm.matches) { sayNews(node, words, star); return; }
+  const stack = el('span', 'news-turn'), was = el('span'), now = el('span');
+  was.append(...node.childNodes); was.setAttribute('aria-hidden', 'true');
+  sayNews(now, words, star);
+  stack.append(was, now);
+  node.replaceChildren(stack);
+  const timing = { duration: MOTION.quick + 40, easing: MOTION.out, fill: 'both' };
+  was.animate([{ opacity: 1, transform: 'none' }, { opacity: 0, transform: 'translateY(-45%)' }], timing);
+  now.animate([{ opacity: 0, transform: 'translateY(45%)' }, { opacity: 1, transform: 'none' }], timing).finished.then(() => { if (stack.isConnected) sayNews(node, words, star); }, () => {});
+}
+const standNews = (node, words) => { for (const running of node.getAnimations({ subtree: true })) running.cancel(); sayNews(node, words, false); };
 // Calls off whatever a celebration is showing or was about to show. Nothing still to come happens; what is on
 // show goes as it would anyway, only sooner (a card leaves, the pill steps out, a finale fades where it is).
 function clearMoments() {
@@ -4237,7 +4256,7 @@ function showTally(won, from, list) {
   const was = progressTo(won.before), now = progressTo(won.total), reached = won.unlocked.length > 0;
   const news = won.news.length ? unlockedWords(won.news) : won.star ? STAR_WORDS : toNext(won.total);
   const words = total => `${fmt(total)} cleared`, share = reached || won.star ? 1 : now.share;
-  sayNews($('tally-next'), news, won.star);
+  standNews($('tally-next'), toNext(won.before));               // (the news comes as the count lands)
   $('tally-plus').textContent = `+${fmt(won.count)}`;
   tallyPill.setAttribute('aria-label', `${clearedWords(won.total)}. ${sentence(news)} Open Rewards.`);
   announce(`${clearedWords(won.total)}. ${sentence(news)}`);          // (the toast says what was swept; this, what it came to)
@@ -4251,8 +4270,9 @@ function showTally(won, from, list) {
   document.dispatchEvent(new CustomEvent('quiet:moment', { detail: { kind: 'tally', count: won.count, total: won.total, star: won.star } }));
   const land = () => {
     tallyPill.classList.add('caught');
-    roll($('tally-total'), won.before, won.total, words);
+    roll($('tally-total'), won.before, won.total, words, 560, () => turnNews($('tally-next'), news, won.star));
     setShare(tallyPill, share);
+    if (won.news.length) later(COUNT + 400, () => showUnlock(won.news));      // once the news has been seen in the pill
   };
   if (calm.matches) land();                 // (with Reduce Motion nothing travels or counts: the new total is simply there)
   else {
@@ -4262,7 +4282,6 @@ function showTally(won, from, list) {
       y: frame.top + tallyPill.offsetTop + tallyPill.clientTop + ring.offsetTop + ring.offsetHeight / 2 };
     later(from ? flyPlus(`+${fmt(won.count)}`, list, from, to) : 140, land);
   }
-  if (won.news.length) later(1300, () => showUnlock(won.news));
   later(calm.matches ? 4200 : 3400, () => hideSoft(tallyPill));
 }
 // The "+N" of a sweep travels on an arc from where the done tasks were to the counter, in the swept list's own
@@ -4285,9 +4304,16 @@ function flyPlus(text, list, from, to) {
 // One of the two cards, over a dimmed screen. The toast (and its Undo) stays above the dimming, within reach.
 // While it is up, nothing behind it can be reached (applyView), and Back closes it. `clean`: a clean sweep's card,
 // over a room turned down further (an unlock card that follows it keeps that room).
+let handing = 0;                     // the card handing over to the next is put away when its exit is over
 function openMoment(card, { clean = false } = {}) {
   const turning = momentUp();                                                       // one card follows the other: the dimming stays as it is
-  for (const other of [sweepCard, unlockCard]) other.hidden = other !== card;
+  const from = turning ? [sweepCard, unlockCard].find(other => other !== card && !other.hidden) : null;
+  clearTimeout(handing);
+  for (const other of [sweepCard, unlockCard]) { other.classList.remove('handing'); other.hidden = other !== card && other !== from; }
+  if (from) {                                // it settles back and blurs away while the next one rises in over it (stylesheet)
+    from.classList.add('handing');
+    handing = setTimeout(() => { from.hidden = true; from.classList.remove('handing'); }, calm.matches ? 130 : MOTION.quick + 40);
+  }
   momentEl.dataset.face = card === unlockCard ? 'unlock' : 'sweep';
   card.classList.toggle('turning', turning);
   if (!turning) {                            // (still leaving from a moment ago: it turns round from where it is)
@@ -4382,8 +4408,8 @@ function sendAway() {
 // leaves by itself, or at a touch.
 function showCleanSweep(list, won) {
   const was = progressTo(won.before), now = progressTo(won.total), reached = won.unlocked.length > 0;
-  const share = reached || won.star ? 1 : now.share;
-  sayNews($('sweep-next'), won.news.length ? unlockedWords(won.news) : won.star ? STAR_WORDS : toNext(won.total), won.star);
+  const share = reached || won.star ? 1 : now.share, news = won.news.length ? unlockedWords(won.news) : won.star ? STAR_WORDS : toNext(won.total);
+  standNews($('sweep-next'), toNext(won.before));               // (the news comes as the count lands)
   $('sweep-count').textContent = won.sweeps === 1 ? 'Your first clean sweep' : `${fmt(won.sweeps)} clean sweeps`;
   sweepCard.toggleAttribute('data-star', won.star);
   sweepCard.classList.remove('landed');
@@ -4399,7 +4425,7 @@ function showCleanSweep(list, won) {
   };
   const land = () => {
     sweepCard.classList.add('landed');
-    roll($('sweep-total'), won.before, won.total, fmt, COUNT);
+    roll($('sweep-total'), won.before, won.total, fmt, COUNT, () => turnNews($('sweep-next'), news, won.star));
     setShare($('sweep-arc'), share);
     rollChip(won);
     // a light comes up behind the card
@@ -4412,7 +4438,7 @@ function showCleanSweep(list, won) {
   fitTotal($('sweep-total'), won.total); $('sweep-total').textContent = fmt(won.before);
   setShare($('sweep-arc'), was.next === now.next || reached ? was.share : 0);
   pendingUnlock = won.news.length ? won.news : null;
-  announce(`Clean sweep. ${clearedWords(won.count)}, ${fmt(won.total)} in all. ${sentence($('sweep-next').textContent)}`);
+  announce(`Clean sweep. ${clearedWords(won.count)}, ${fmt(won.total)} in all. ${sentence(news)}`);
   if (calm.matches) { open(); land(); } else { later(ENTER, open); later(CHORD, land); }
   later(pendingUnlock ? 2700 : calm.matches ? 5200 : 4400, nextMoment);
 }

@@ -1602,7 +1602,8 @@ const frameTimes = async page => {
     await finger(page, [from, { x: 60, y: from.y }], { steps: 24 });
     await finger(page, [{ x: 80, y: from.y }, { x: 340, y: from.y }], { steps: 24 });
   }
-  for (let i = 0; i < 3; i++) { await page.tap('#open .row:nth-child(1) .check'); await page.waitForTimeout(250); }
+  // three ticks, 250ms apart: on rows 1, 2, 1, since two taps that quick on one spot are a double tap, which counts once
+  for (const n of [1, 2, 1]) { await page.tap(`#open .row:nth-child(${n}) .check`); await page.waitForTimeout(250); }
   const frames = await page.evaluate(() => { cancelAnimationFrame(window.__raf); return window.__frames.slice(5); });
   await cdp.send('Emulation.setCPUThrottlingRate', { rate: 1 });
   const sorted = [...frames].sort((a, b) => a - b);
@@ -4387,7 +4388,7 @@ const unlockOne = watched(async page => {
   await page.tap('#open .row:nth-child(1) .check'); await page.waitForTimeout(800);
   await heard(page);
   const toUnlock = async () => {       // a clean sweep from 226 to 232: past Deep Sea at 230. A touch on its card moves on to the unlock card.
-    await page.tap('#clear-done'); await page.waitForTimeout(900);
+    await page.tap('#clear-done'); await page.waitForTimeout(1200);      // (the news turns over as the count lands)
     assert.equal(await page.textContent('#sweep-next'), 'Deep Sea unlocked');
     assert.equal(await page.evaluate(() => getComputedStyle(document.getElementById('sweep-arc')).getPropertyValue('--p').trim()), '100', 'the ring closes on the reward');
     await page.tap('#sweep-card'); await page.waitForTimeout(600);
@@ -4429,9 +4430,9 @@ const unlockOne = watched(async page => {
 
 // 4. A first big sweep crosses several rewards: they arrive together on one card, after the pill (tasks were left open).
 const unlockMany = watched(async page => {
-  await page.tap('#clear-done'); await page.waitForTimeout(900);
+  await page.tap('#clear-done'); await page.waitForTimeout(1250);      // (the news turns over as the count lands)
   assert.deepEqual(await texts(page, 'tally-total', 'tally-next', 'tally-plus'), ['36 cleared', '3 rewards unlocked', '+36'], 'the pill says it as the card will');
-  await page.waitForTimeout(1100);
+  await page.waitForTimeout(750);
   const said = await heard(page);
   assert.deepEqual([said.moments, said.finales.at(-1)], [['tally', 'unlock'], 'fireworks'], 'the count-up, then one card; the new finale shows itself');
   assert.deepEqual([await page.isVisible('#unlock-card'), await page.isVisible('#tally')], [true, false]);
@@ -4735,7 +4736,7 @@ const starHorizon = watched(async page => {
   await page.tap('#toast-undo'); await page.waitForTimeout(400);
   await page.tap('#lists .tile-row:nth-child(1) .tile-open'); await page.waitForTimeout(500);
   for (let i = 0; i < 2; i++) { await page.tap('#open .row:nth-child(1) .check'); await page.waitForTimeout(700); }
-  await page.tap('#clear-done'); await page.waitForTimeout(1000);
+  await page.tap('#clear-done'); await page.waitForTimeout(1400);   // (the news turns over once the count has landed)
   assert.deepEqual(await texts(page, 'sweep-plus', 'sweep-total', 'sweep-next'), ['+8', '2,004', 'Another 500. A star for that.']);
   const onCard = await ringShare(page, '#sweep-total', '#sweep-card .moment-ring');
   assert.ok(onCard <= 0.66, `and inside the card's ring (${onCard.toFixed(2)})`);
@@ -4828,7 +4829,7 @@ const rewardsCalm = watched(async page => {
   assert.equal(await page.isVisible('#tally'), true);
   await page.tap('#toast-undo'); await page.waitForTimeout(250);
   // finishing the list: the invitation, without the pop
-  for (let i = 0; i < 3; i++) { await page.tap('#open .row:nth-child(1) .check'); await page.waitForTimeout(150); }
+  for (let i = 0; i < 3; i++) { await page.tap('#open .row:nth-child(1) .check'); await page.waitForTimeout(450); }   // (any quicker on one spot is a double tap)
   assert.deepEqual([await page.textContent('#empty-title'), await page.evaluate(() => document.getElementById('clear-done').hasAttribute('data-ready')), await moving(), await page.locator('.spark').count()], ['All done', true, 0, 0]);
   // the clean sweep: a still card
   await heard(page);

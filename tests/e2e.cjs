@@ -4793,14 +4793,16 @@ const rewardContrast = async page => {
       // Settings: the locks, and the names of what they lock
       await page.evaluate(() => document.getElementById('open-settings').click()); await page.waitForTimeout(400);
       await fineTune(page);
-      for (const picker of ['#theme-choice', '#sounds-choice']) {      // (Fine-tune's themes come before Sounds now)
+      const locks = new Map();
+      for (const picker of ['#theme-choice', '#sounds-choice']) {      // (Fine-tune's themes come before Sounds now, so the two are measured in turn)
         await page.evaluate(picker => {
           document.querySelector(picker).scrollIntoView({ block: 'start' });
           for (const radio of document.querySelectorAll('#sounds-choice input, #theme-choice input, #look-choice input')) radio.style.pointerEvents = 'none';      // (each is an unseen layer over its card; the probe must see the card)
         }, picker);
         await page.waitForTimeout(150);
-        note(tag + ' locks', await renderedContrast(page, '.lock-at, label[data-locked] .pack-card, label[data-locked] .theme-card > span:last-of-type'), 4);
+        for (const t of await renderedContrast(page, '.lock-at, label[data-locked] .pack-card, label[data-locked] .theme-card > span:last-of-type')) locks.set(t.name, t);
       }
+      note(tag + ' locks', [...locks.values()], 4);
       await page.evaluate(() => document.getElementById('settings-dialog').close()); await page.waitForTimeout(250);
     }
   }

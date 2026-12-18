@@ -7537,6 +7537,92 @@ const bvMarks = async page => {
     assert.ok(last, 'the last card scrolls whole into view');
     assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), 'no sideways scroll');
   });
+  /* ---------- final pass, looks: every theme on every screen ---------- */
+  // Any colour the page can show, as OKLCH (the browser converts it).
+  const zlOklch = (page, color) => page.evaluate(color => {
+    const probe = document.createElement('i'); probe.style.color = `oklch(from ${color} l c h)`; document.body.append(probe);
+    const seen = getComputedStyle(probe).color; probe.remove();
+    const m = /oklch\(([\d.]+)%? ([\d.]+) ([\d.none]+)/.exec(seen); return m ? { l: +m[1], c: +m[2], h: m[3] === 'none' ? 0 : +m[3] } : null;
+  }, color);
+  const zlTheme = (page, prefs) => page.evaluate(prefs => localStorage.setItem('quiet-list-ui', JSON.stringify({ ...JSON.parse(localStorage.getItem('quiet-list-ui') || '{}'), ...prefs })), prefs);
+  // A fresh load at `hash`, so the look just stored is the one the app opens in.
+  let zlLoads = 0; // a fresh query each time, so a new route (and the prefs just stored) is a real page load, never only a hash change
+  const zlGo = async (page, route, ready = '#app') => { const [query, hash] = route.startsWith('?') ? route.split('#') : ['', route.slice(1)]; await page.goto(base + '/' + (query ? query + '&' : '?') + 'zl=' + (++zlLoads) + '#' + hash); await page.waitForSelector(ready); await page.waitForTimeout(400); };
+  const zlIcons = { ...rewardData({ open: 3, done: 2, stats: { swept: 2000 } }) };
+  zlIcons.lists = zlIcons.lists.map((l, i) => (i === 1 ? { ...l, icon: '🌱' } : l));
+  await run('[z-looks] A button not ready yet is a quiet well in every theme, never a drained (khaki) accent; Cancel stays beside it at 320px and the largest text', { ...devices['iPhone SE'], viewport: { width: 320, height: 568 }, fixture: rewardData({ stats: { swept: 2000 } }) }, async page => {
+    for (const theme of THEMES) {
+      await zlTheme(page, { theme, size: 'xl' });
+      await zlGo(page, '?shortcut=bring#overview', '#bring-dialog[open]');
+      const look = await page.evaluate(() => {
+        const go = document.getElementById('bring-go'), cancel = document.getElementById('bring-cancel'), foot = go.closest('.sheet-foot'), style = getComputedStyle(go);
+        const g = go.getBoundingClientRect(), c = cancel.getBoundingClientRect(), f = foot.getBoundingClientRect();
+        return { disabled: go.disabled, filter: style.filter, image: style.backgroundImage, sameRow: Math.abs(g.top - c.top) < 2, right: Math.round(f.right - g.right), at: [g.left + 6, g.top + g.height / 2, f.left + 6, f.top + 6] };
+      });
+      assert.deepEqual([look.disabled, look.filter, look.image, look.sameRow], [true, 'none', 'none', true], `${theme}: not the accent drained of colour, and Cancel shares its row (${JSON.stringify(look)})`);
+      assert.ok(look.right <= 20, `${theme}: the pair keeps to the right (${look.right}px)`);
+      const [button, footer] = [await zlOklch(page, await bvPixel(page, look.at[0], look.at[1])), await zlOklch(page, await bvPixel(page, look.at[2], look.at[3]))];
+      assert.ok(Math.abs(button.l - footer.l) <= 0.12, `${theme}: a quiet well, close to the footer it sits on, not a mid-tone slab (${JSON.stringify({ button, footer })})`);
+    }
+    // Choose three keeps its pair too
+    await zlGo(page, '#list-' + (await stored(page)).lists[0].id, '#open .row');
+    await page.evaluate(() => document.getElementById('focus-open').click()); await page.waitForSelector('#focus-pick-dialog[open]'); await page.waitForTimeout(400);
+    const pair = await page.$$eval('#focus-pick-dialog .sheet-foot button', nodes => nodes.map(n => Math.round(n.getBoundingClientRect().top)));
+    assert.equal(new Set(pair).size, 1, `Cancel and Start share a row (${pair})`);
+  });
+  const zlCountLines = async page => {
+    const sizes = page.viewportSize().width > 900 ? ['m'] : ['m', 'xl'];
+    for (const [theme, size] of THEMES.slice(0, 1).concat('gilt').flatMap(t => sizes.map(s => [t, s]))) {
+      await zlTheme(page, { theme, size });
+      for (const [i, what] of [[1, 'with an icon'], [0, 'without one']]) {
+        await zlGo(page, '#list-' + zlIcons.lists[i].id, '#open .row');
+        const at = await page.evaluate(() => {
+          const left = node => { const r = document.createRange(); r.selectNodeContents(node); return r.getClientRects()[0].left; };
+          const words = [...document.getElementById('count').childNodes].find(n => n.nodeType === 3 || n.nodeName === 'SPAN');
+          return { title: Math.round(left(document.getElementById('title'))), count: Math.round(left(words)) };
+        });
+        assert.ok(Math.abs(at.title - at.count) <= 2, `${theme}, text ${size}, a list ${what}: its count starts where its name does (${JSON.stringify(at)})`);
+      }
+    }
+  };
+  await run('[z-looks] An open list\'s count lines up under its name, with an icon or without, at every text size (phone)', { ...devices['iPhone 13'], viewport: { width: 390, height: 844 }, fixture: zlIcons }, zlCountLines);
+  await run('[z-looks] An open list\'s count lines up under its name (wide screen)', { viewport: { width: 1280, height: 800 }, fixture: zlIcons }, zlCountLines);
+  await run('[z-looks] Warm pale rooms: reward rings in the accent, an evening toast, rosy chips; a finished card in a card style clears instead of draining', { ...devices['iPhone 13'], viewport: { width: 390, height: 844 }, fixture: rewardData({ open: 3, done: 4, stats: { swept: 2000 } }) }, async page => {
+    const listId = (await stored(page)).lists[0].id;
+    for (const theme of ['light', 'sunset']) {
+      await zlTheme(page, { theme }); await zlGo(page, '#overview', '#lists .tile-row');
+      await page.tap('#open-rewards'); await page.waitForSelector('#rewards-dialog[open]'); await page.waitForTimeout(900);
+      const [ring, accent] = await page.evaluate(() => { const p = document.createElement('i'); p.style.color = 'var(--accent)'; document.getElementById('rewards-body').append(p); const a = getComputedStyle(p).color; p.remove(); return [getComputedStyle(document.querySelector('.rw-ring .ring-arc')).stroke, a]; });
+      assert.equal(ring, accent, `${theme}: the ring is the theme's own accent, never the ink (black, or brown)`);
+    }
+    for (const theme of ['sunset', 'blossom']) {
+      await zlTheme(page, { theme }); await zlGo(page, '#list-' + listId, '#open .row');
+      await page.tap('#clear-done'); await page.waitForSelector('#toast:not([data-off])'); await page.waitForTimeout(400);
+      const toast = await zlOklch(page, await page.evaluate(() => getComputedStyle(document.getElementById('toast')).backgroundColor));
+      assert.ok(toast.l < 0.35 && toast.c >= 0.05 && toast.h > 270 && toast.h < 335, `${theme}: the toast is the room's evening, not a brown pill (${JSON.stringify(toast)})`);
+      await page.keyboard.press('Control+z'); await page.waitForTimeout(600);
+      await zlGo(page, '#overview', '#lists .tile-row'); await page.tap('#open-settings'); await page.waitForSelector('#settings-dialog[open]'); await page.waitForTimeout(500);
+      const chip = await zlOklch(page, await page.evaluate(() => getComputedStyle(document.querySelector('.pack-card')).backgroundColor));
+      assert.ok(chip.c >= 0.1 && (chip.h < 40 || chip.h > 340), `${theme}: a chip's well is a breath of the room's red, not the warm ink (taupe) (${JSON.stringify(chip)})`);
+    }
+    // card styles: a finished card goes pale on the light styles and deep on the dark ones, never drained of colour
+    await zlTheme(page, { theme: 'jewel' }); await zlGo(page, '#list-' + listId, '#open .row');
+    if (!(await page.isVisible('#done .row'))) { await page.tap('#done-toggle'); await page.waitForTimeout(500); }
+    for (const style of ['candy', 'ocean', 'sunset', 'mint', 'neon', 'paper']) {
+      await page.evaluate(style => { document.documentElement.dataset.cards = style; }, style); await page.waitForTimeout(150);
+      assert.equal(await page.evaluate(() => getComputedStyle(document.querySelector('#done .row .card')).filter), 'none', `${style}: a finished card keeps its colours`);
+      const seen = [];      // a spot on the open and the finished card clear of words and marks (left of the handle or bin)
+      for (const sel of ['#open .row .card', '#done .row .card']) {
+        const at = await page.evaluate(sel => { const card = document.querySelector(sel); card.scrollIntoView({ block: 'center' }); const r = card.getBoundingClientRect(); return [r.right - 70, r.top + 8]; }, sel);
+        await page.waitForTimeout(100);
+        seen.push(await zlOklch(page, await bvPixel(page, at[0], at[1])));
+      }
+      const lighter = !['ocean', 'neon'].includes(style);
+      assert.ok(lighter ? seen[1].l > seen[0].l : seen[1].l <= seen[0].l + 0.01, `${style}: a finished card clears toward its ${lighter ? 'pale' : 'deep'} end (${JSON.stringify(seen)})`);
+      if (style === 'sunset') assert.ok(seen[1].l > 0.85 && (seen[1].h < 60 || seen[1].h > 330), `sunset: a finished card is a pale peach, not khaki (${JSON.stringify(seen[1])})`);
+    }
+  });
+
   if (!process.env.ONLY || /account|sync/i.test(process.env.ONLY)) await accountFlows();
   running.server.close(); previewServer.close();
   for (const r of results) console.log(r.join('  '));

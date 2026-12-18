@@ -108,7 +108,7 @@ export function validate(data) {
     if (!list || typeof list.id !== 'string' || !list.id || ids.has(list.id) || typeof list.name !== 'string'
       || !list.name.trim() || list.name.length > LIMITS.name || !Array.isArray(list.tasks)
       || list.tasks.length > LIMITS.tasks) {
-      throw Error('Invalid list in backup.');
+      throw Error('A list in this file cannot be read, so nothing was changed.');
     }
     ids.add(list.id);
     if (!COLORS.includes(list.color)) list.color = COLORS[0];
@@ -117,7 +117,7 @@ export function validate(data) {
     for (const task of list.tasks) {
       if (!task || typeof task.id !== 'string' || !task.id || ids.has(task.id) || typeof task.text !== 'string'
         || !task.text.trim() || task.text.length > LIMITS.text || typeof task.done !== 'boolean') {
-        throw Error('Invalid task in backup.');
+        throw Error('A task in this file cannot be read, so nothing was changed.');
       }
       ids.add(task.id);
       if (!isRev(task.rev)) task.rev = 1;

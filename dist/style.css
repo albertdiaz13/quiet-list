@@ -518,6 +518,12 @@ kbd { font: 600 0.8em var(--font-body); padding: 1px 6px; border-radius: 6px; ba
 .brand { flex: 1; display: flex; align-items: center; gap: 10px;
   font: 700 1.375rem/1 var(--font-display); letter-spacing: -0.02em; }
 .mark { width: 32px; height: 32px; }
+/* The mark is light catching metal: on a pale room its cream highlight would vanish into the room, so there the
+   metal is the same gold running to rose, a few steps deeper, and it keeps its shape against pearl and porcelain. */
+:root:is([data-theme="light"], [data-theme="sunset"], [data-theme="blossom"], [data-theme="moonstone"]) #g-metal stop:nth-child(1) { stop-color: #ffbe45; }
+:root:is([data-theme="light"], [data-theme="sunset"], [data-theme="blossom"], [data-theme="moonstone"]) #g-metal stop:nth-child(2) { stop-color: #fb9a2f; }
+:root:is([data-theme="light"], [data-theme="sunset"], [data-theme="blossom"], [data-theme="moonstone"]) #g-metal stop:nth-child(3) { stop-color: #f26a4f; }
+:root:is([data-theme="light"], [data-theme="sunset"], [data-theme="blossom"], [data-theme="moonstone"]) #g-metal stop:nth-child(4) { stop-color: #e2458a; }
 .tiles { display: grid; gap: 8px; }
 .tile-row { position: relative; border-radius: var(--r-tile); }
 .tile {

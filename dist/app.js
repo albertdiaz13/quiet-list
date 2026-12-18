@@ -690,7 +690,8 @@ function commitDraft({ keepFocus = true, leaving = false } = {}) {
     if (act({ type: 'add_item', listId: current().id, id: fresh, text, ...(beforeId ? { beforeId } : {}) }) && !leaving) { id = enteringId = fresh; hand = closing; sound.play('add'); }
   }
   if (leaving) return;
-  render({ focus: keepFocus && id ? 't:' + id : null });
+  render();
+  if (keepFocus && id) placeFocus(content.querySelector(`[data-fk="t:${CSS.escape(id)}"]`));
   const row = id && rowOf(id);
   if (row) { row.classList.remove('entering'); hand(row); }    // (marked entering only so the redraw leaves its arrival to this)
 }
@@ -1289,7 +1290,7 @@ function showHome({ focus = true, fold = false } = {}) {
   const tileRow = listsEl.querySelector(`.tile-row[data-id="${CSS.escape(activeId)}"]`);
   const place = () => {
     if (!focus || wide.matches) return;
-    tileRow?.querySelector('.tile-open').focus({ preventScroll: true });
+    placeFocus(tileRow?.querySelector('.tile-open'));
     tileRow?.scrollIntoView({ block: 'nearest' });
   };
   if (folding && tileRow) runMorph('home', tileRow, place);
@@ -1338,8 +1339,24 @@ function route() {
 
 /* ---------- item actions ---------- */
 let usingKeyboard = false;
-addEventListener('keydown', () => { usingKeyboard = true; }, true);
+// Keys typed into a text box on a touch screen are typing, not moving about with keys: a phone's own keyboard sends
+// letters, Backspace and Enter (Tab, Escape or an arrow there is a real keyboard, and counts).
+const typedOnScreen = event => touchFirst.matches && typing(event.target) && (event.key.length === 1 || event.isComposing || /^(Enter|Backspace|Unidentified|Process)$/.test(event.key));
+addEventListener('keydown', event => { if (typedOnScreen(event)) return; usingKeyboard = true; delete document.activeElement?.dataset?.noRing; }, true);
 addEventListener('pointerdown', () => { usingKeyboard = false; }, true);
+// Focus the app moves for its own reasons (Back to the list's tile, a task just added or edited, a list just renamed)
+// keeps the place, a screen reader's too, but rings it only for someone moving about with keys. Left to itself the
+// browser rings it after any key at all, a phone keyboard's Enter included, and when nothing has been touched yet.
+// A browser that cannot be told so (no focusVisible option) has its ring held off by a mark instead, until focus
+// moves on or keys are used.
+let canTellRing = false;
+document.createElement('button').focus({ get focusVisible() { canTellRing = true; return false; } });
+function placeFocus(node) {
+  node?.focus({ preventScroll: true, focusVisible: usingKeyboard });
+  if (!node || usingKeyboard || canTellRing) return;
+  node.dataset.noRing = '';
+  node.addEventListener('blur', () => delete node.dataset.noRing, { once: true });
+}
 // A double tap is one tap. Thumbs double-tap by habit, and the first tap of the pair opens, reveals or moves
 // something, so the second comes down on whatever has just arrived under the finger: the next task's circle, a
 // task in the list being opened, the editor's text, a fresh draft, a sheet's backdrop. A touch that lands soon after
@@ -1646,7 +1663,7 @@ function finishEdit({ save = true, refocus = true } = {}) {
     hand(now);
   } else render({ flip: false });
   if (homeOnShow()) renderHome(); else staleHome = true;
-  if (refocus) document.querySelector(`[data-fk="t:${CSS.escape(taskId)}"]`)?.focus({ preventScroll: true });
+  if (refocus) placeFocus(document.querySelector(`[data-fk="t:${CSS.escape(taskId)}"]`));
 }
 
 /* ---------- touch: swipe, hold-to-drag, drag by grip ---------- */
@@ -2671,14 +2688,12 @@ function doneLeaving() {
      scroll is switched off for as long as the pull lasts; where it has carried the list past the end itself
      (iPhone's rubber band), that is measured each frame and taken off what is drawn here.
    A pull is slower than a scroll, and that is how the two are told apart: a scroll that arrives at the end at
-   speed starts no pull until the finger slows, a flick going by never arms it, and letting go sweeps only once
-   "Release to sweep" has really been on show. What arms it is how far the finger has gone past the end, never
-   what was drawn, so it is the same every time. */
+   speed starts no pull until the finger slows, and a flick going by never arms it. Once it has armed, with the
+   accent pill, the sound and the tick all saying "Release to sweep", letting go sweeps, however briskly the finger
+   lifts. What arms it is how far the finger has gone past the end, never what was drawn, so it is the same every time. */
 const PUSH_SLOP = 6;              // px past the end before the list follows: small, so the scroll is declined before the phone claims the touch
 const PUSH_BACK = 16;             // px the finger must come back before an armed pull lets go again
 const PUSH_PACE = 0.45;           // px per ms: faster than this the finger is scrolling or flicking, not pulling
-const PUSH_REST = 0.2;            // px per ms: at or under this as it lifts, the finger had settled
-const PUSH_SEEN = [60, 150];      // ms "Release to sweep" must have been on show for letting go to count: with the finger settled, and with it still on the move
 const GLIDE = { duration: 440, easing: 'cubic-bezier(0.32, 0.72, 0, 1)' };         // the list coming home after a pull: quick off the mark, soft landing
 const CLOSE = { duration: 500, easing: 'cubic-bezier(0.5, 0, 0.12, 1)' };          // the list closing up after a sweep: it gives the rows a moment to leave first
 const pushEl = $('push'), pushFill = pushEl.querySelector('.push-fill'), pushGlyph = pushEl.querySelector('.push-glyph');
@@ -2686,7 +2701,7 @@ const pushEl = $('push'), pushFill = pushEl.querySelector('.push-fill'), pushGly
 // have pulls of their own (down to add, up to sweep), so the system's effect is off for it. (iPhone's rubber band
 // stays: it shows in the scroll position, and is allowed for below.)
 if (/Android/.test(navigator.userAgent)) scroller.style.overscrollBehaviorY = 'none';
-let push = null;                  // the touch being watched: { x, y, edge, scrolled, track, active, base, travel, far, shown, end, limit, armAt, armed, since, frame, wait }
+let push = null;                  // the touch being watched: { x, y, edge, scrolled, track, active, base, travel, far, shown, end, limit, armAt, armed, frame, wait }
 let pushHome = null;              // the list gliding to rest after a pull or a sweep, so a new pull can catch it on the way
 const sweepable = () => current().tasks.filter(t => t.done).length;
 // Words being typed hold the pull off. A field only waiting for the next entry does not: "Add a thought" (it keeps its
@@ -2713,7 +2728,7 @@ function pushPace(track, now) {
 // With no move to say so, the finger has stopped once it has been quiet for three of its usual gaps between moves (40ms at least).
 const pushQuiet = track => performance.now() - track.at(-1)[0] >= Math.max(40, 3 * (track.at(-1)[0] - track[0][0]) / (track.length - 1));
 // A touch to keep an eye on. `edge` is where the finger was when the list ran out (null while it still has more to show).
-const pushWatch = (touch, track, edge) => ({ x: touch.clientX, y: touch.clientY, edge, scrolled: edge == null, track, active: false, armed: false, since: 0, travel: 0, far: 0, shown: 0, frame: 0, wait: 0 });
+const pushWatch = (touch, track, edge) => ({ x: touch.clientX, y: touch.clientY, edge, scrolled: edge == null, track, active: false, armed: false, travel: 0, far: 0, shown: 0, frame: 0, wait: 0 });
 
 // The pill's words, for the real pull and for the gesture demo alike.
 function pushWords(count) {
@@ -2741,7 +2756,6 @@ function pushArm(now = null) {
   if (far && !push.armed) push.wait = setTimeout(pushArm, 20);       // the finger may simply stop, and no move would say so: look again shortly
   const stage = !releaseHint.hidden ? 'yield' : push.armed ? 'armed' : 'pull';
   if (stage === pushEl.dataset.stage) return;
-  push.since = now ?? performance.now();
   pushStage(stage);
   if (stage === 'armed') { haptics.play('tick'); sound.play('arm'); announce(`Release to sweep ${plural(sweepable(), 'done task')}.`); }
   push.frame ||= requestAnimationFrame(paintPush);
@@ -2783,16 +2797,16 @@ function startPush() {
   pushStage('pull');
 }
 // how: 'release' (the finger lifted), 'back' (it came back and on down: a scroll again), 'cancel' (the touch was taken away, or a second finger landed)
-function endPush(how, now = performance.now()) {
+function endPush(how) {
   const done = push;
   push = null;
   if (!done?.active) return;
   cancelAnimationFrame(done.frame); clearTimeout(done.wait);
   gesture = null;
   listPane.classList.remove('pushing', 'held');
-  // Letting go sweeps only if "Release to sweep" has really been on show: a moment with the finger settled, longer if it was still on the move.
-  const seen = pushEl.dataset.stage === 'armed' ? now - done.since : 0;
-  const go = how === 'release' && seen >= PUSH_SEEN[pushPace(done.track, now) <= PUSH_REST ? 0 : 1];
+  // Armed means letting go sweeps, the moment it is armed: the pill, the sound and the tick have all said so. (A steady
+  // pull lifts while still on the move, a moment after it armed; a scroll or a flick never arms.)
+  const go = how === 'release' && pushEl.dataset.stage === 'armed';
   if (done.far > 12) suppressClick(scroller);
   pushStage(go ? 'sweep' : how === 'release' ? 'back' : how);
   pushEl.style.opacity = '0';
@@ -2835,7 +2849,7 @@ scroller.addEventListener('touchmove', event => {
   if (event.cancelable) event.preventDefault();
   const travel = push.base - y;
   if (travel < -2 * PUSH_SLOP) {                                     // back below where it began: a scroll again, and the same touch can pull again later
-    endPush('back', now);
+    endPush('back');
     push = pushWatch(touch, track, null);
     return;
   }
@@ -2844,7 +2858,7 @@ scroller.addEventListener('touchmove', event => {
   pushArm(now);
   push.frame ||= requestAnimationFrame(paintPush);
 }, { passive: false });
-scroller.addEventListener('touchend', event => { if (!event.touches.length) endPush('release', stamp(event)); });
+scroller.addEventListener('touchend', event => { if (!event.touches.length) endPush('release'); });
 scroller.addEventListener('touchcancel', () => endPush('cancel'));
 // The browser's own scroll can still move the list a moment after the finger's last move: draw again when it does.
 scroller.addEventListener('scroll', () => { if (push?.active) push.frame ||= requestAnimationFrame(paintPush); }, { passive: true });
@@ -3392,8 +3406,7 @@ function endRename(save) {
     landed?.classList.add('renamed');
     setTimeout(() => landed?.classList.remove('renamed'), 700);
   }
-  if (where === 'title') $('title').focus({ preventScroll: true });
-  else listsEl.querySelector(`.tile-row[data-id="${CSS.escape(listId)}"] .tile-open`)?.focus({ preventScroll: true });
+  placeFocus(where === 'title' ? $('title') : listsEl.querySelector(`.tile-row[data-id="${CSS.escape(listId)}"] .tile-open`));
 }
 // Press and hold: a finger or pen held still on the name. A mouse uses a double click instead.
 function watchHold(node, { selector, run, ms = 460 }) {

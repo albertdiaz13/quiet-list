@@ -3209,14 +3209,12 @@ const pullOrScroll = async page => {
     await stroke(page, x, up([0, 0], [ms, travel]), { hz: 20 });
     await untouched(`a coarse ${travel}px flick from ${before}px short of the end`);
   }
-  // armed only as the finger lifts: "Release to sweep" was never really on show, so nothing is swept
+  // armed just as the finger lifts: it said "Release to sweep", with its sound and tick, so letting go sweeps
   const armAt = await page.evaluate(() => Math.max(72, Math.min(120, document.getElementById('scroller').clientHeight * 0.16)));
   await shortOfEnd(0);
   await stroke(page, x, up([0, 0], [(armAt + 10) * 5, armAt + 10]));                 // a slow, even pull that lifts 20ms past the stop
-  assert.equal((await stages()).at(-1), 'back', 'let go the instant it armed: it goes back');
-  assert.deepEqual(await doneCounts(page), [6, 3, 0, 0]);
-  assert.equal(await page.isVisible('#toast'), false);
-  await cues(page);
+  await swept('let go the instant it armed: what it said it would do, it does', [0, 3, 0, 0]);
+  await shortOfEnd(0);
   // pulls that settle do sweep: slowing to a stop and held a beat; brisk, stopped, held; and in one motion that slows as it goes
   await stroke(page, x, up([0, 0], [350, 140], [500, 140]), { slowing: true }); await swept('a pull that slows to a stop and is held', [0, 3, 0, 0]);
   await shortOfEnd(0);
@@ -8496,6 +8494,131 @@ const bvMarks = async page => {
     await below();
     await page.tap('#back'); await page.waitForTimeout(1000);
     assert.equal((await stored()).length, 5, 'an empty "New task here" adds nothing');
+  });
+
+  // [z-final-b] The owner's asks, met together as a daily user meets them on a phone.
+  // "Swipe up to clear should appear consistently": what says "Release to sweep" (the accent pill, its sound and its
+  // tick) sweeps when the finger lifts, at every everyday pace, steady all the way and lifted at once included. A
+  // flick at the end still neither arms nor sweeps.
+  const zfbPulls = async page => {
+    await page.evaluate(() => {
+      window.__push = []; window.__buzz = [];
+      document.addEventListener('quiet:push', e => window.__push.push(e.detail.stage));
+      navigator.vibrate = pattern => { window.__buzz.push(pattern); return true; };
+    });
+    const stages = () => page.evaluate(() => window.__push.splice(0));
+    const buzzes = () => page.evaluate(() => window.__buzz.splice(0));
+    const heard = async () => (await cues(page)).map(cue => cue.replace(':skipped', '')).filter(cue => /^(arm|sweep)$/.test(cue));
+    const x = 195, low = page.viewportSize().height - 120;
+    const toEnd = async () => { await page.evaluate(() => { const s = document.getElementById('scroller'); s.scrollTop = s.scrollHeight; }); await page.waitForTimeout(250); };
+    await cues(page); await stages(); await buzzes();
+    for (const [label, path, slowing] of [
+      ['a steady 140px pull over half a second, lifted at once', [[0, 0], [500, 140]], false],
+      ['a steady 160px pull over 400ms, lifted at once', [[0, 0], [400, 160]], false],
+      ['a moderate 130px pull over 450ms, lifted at once', [[0, 0], [450, 130]], false],
+      ['a brisk pull that eases, 200px in 300ms', [[0, 0], [300, 200]], true],
+    ]) {
+      await toEnd();
+      await stroke(page, x, path.map(([at, by]) => [at, low - by]), { slowing });
+      assert.deepEqual(await stages(), ['pull', 'armed', 'sweep'], `${label}: it arms and, let go, it sweeps`);
+      assert.deepEqual(await heard(), ['arm', 'sweep'], `${label}: the arming tick, then the sweep`);
+      assert.equal((await buzzes())[0], 6, `${label}: the phone's one tick as it armed`);
+      assert.deepEqual(await doneCounts(page), [0, 3, 0, 0], `${label}: the done tasks are swept`);
+      assert.match(await page.textContent('#toast-text'), /^Swept 6 done tasks$/);
+      await page.tap('#toast-undo'); await page.waitForTimeout(500);
+      assert.deepEqual(await doneCounts(page), [6, 3, 0, 0], `${label}: Undo`);
+      await page.evaluate(() => { document.getElementById('toast').hidden = true; });
+      await cues(page); await stages(); await buzzes();
+    }
+    await toEnd();
+    await stroke(page, x, [[0, low], [150, low - 220]]);
+    const flick = await stages();
+    assert.ok(!flick.includes('armed') && !flick.includes('sweep'), `a flick at the end neither arms nor sweeps (${flick})`);
+    assert.deepEqual(await heard(), [], 'and makes no sound');
+    assert.deepEqual(await doneCounts(page), [6, 3, 0, 0]);
+  };
+  await run('[z-final-b] Pull up to sweep: every everyday pull that says "Release to sweep" sweeps, steady and lifted at once too; a flick never arms (iPhone 13)', { ...devices['iPhone 13'], fixture: gestureData() }, zfbPulls);
+  await run('[z-final-b] Pull up to sweep at everyday paces (Pixel 7)', { ...devices['Pixel 7'], fixture: gestureData() }, zfbPulls);
+  await run('[z-final-b] Pull up to sweep at everyday paces (iPhone 13, Reduce Motion)', { ...devices['iPhone 13'], reducedMotion: 'reduce', fixture: gestureData() }, zfbPulls);
+
+  // Focus the app moves for its own reasons (Back to the list's tile; a task added, edited or a list renamed with the
+  // phone keyboard's Enter) keeps the place for a screen reader but draws no ring for a finger, even straight after
+  // launch, when nothing has been touched yet. A real Tab still rings, and with keys the same moves ring as before.
+  const zfbFocus = page => page.evaluate(() => { const a = document.activeElement; return { on: a.matches('.tile-open') ? 'tile' : a.matches('button.text') ? 'task' : a.id || a.className, ring: a.matches(':focus-visible'), outline: getComputedStyle(a).outlineStyle }; });
+  // (Where the browser cannot be told to leave a focus unringed, it still counts as focus-visible; the ring is held off by hand.)
+  const zfbNoRing = async (page, on, label) => { const now = await zfbFocus(page); assert.deepEqual(page.untold ? { ...now, ring: false } : now, { on, ring: false, outline: 'none' }, label); };
+  const zfbTouchFocus = async page => {
+    await page.tap('#back'); await page.waitForTimeout(900);
+    await zfbNoRing(page, 'tile', 'launched into a list, Back: the tile has the focus, with no ring');
+    await page.tap('#lists .tile-row:nth-child(1) .tile-open'); await page.waitForTimeout(900);
+    await page.tap('#thought'); await page.keyboard.type('Sample parcel to collect'); await page.keyboard.press('Enter'); await page.waitForTimeout(400);
+    await page.tap('#back'); await page.waitForTimeout(900);
+    await zfbNoRing(page, 'tile', 'a task added with Enter, then Back');
+    await page.tap('#lists .tile-row:nth-child(2) .tile-open'); await page.waitForTimeout(900);
+    assert.equal(await page.textContent('#title'), 'Sample short');
+    const below = await page.locator('#done-wrap').boundingBox();
+    await page.touchscreen.tap(195, Math.min(below.y + below.height + 50, page.viewportSize().height - 40)); await page.waitForSelector('#open .draft'); await page.waitForTimeout(400);
+    await page.keyboard.type('Sample typed below'); await page.keyboard.press('Enter'); await page.waitForTimeout(600);
+    assert.ok((await openTexts(page)).includes('Sample typed below'));
+    await zfbNoRing(page, 'task', 'typed under the last task and added with Enter: the new task has the focus, with no ring');
+    await page.tap('#open .row:nth-child(1) button.text'); await page.waitForTimeout(500);
+    await page.keyboard.type(' today'); await page.keyboard.press('Enter'); await page.waitForTimeout(600);
+    await zfbNoRing(page, 'task', 'a task edited and saved with Enter');
+    await finger(page, [await center(page, '#title')], { hold: 700 });
+    assert.equal(await page.locator('#title .rename-field').count(), 1);
+    await page.keyboard.type('Sample short, renamed'); await page.keyboard.press('Enter'); await page.waitForTimeout(600);
+    await zfbNoRing(page, 'title', 'a list renamed with Enter');
+    await page.keyboard.press('Tab'); await page.waitForTimeout(200);
+    assert.equal((await zfbFocus(page)).ring, true, 'a real Tab still shows where focus is');
+  };
+  await run('[z-final-b] No focus ring for a finger after Back, Enter in a field or a rename; a real Tab still rings (Pixel 7)', { ...devices['Pixel 7'], fixture: gestureData() }, zfbTouchFocus);
+  await run('[z-final-b] No focus ring for a finger after Back, Enter in a field or a rename (iPhone 13)', { ...devices['iPhone 13'], fixture: gestureData() }, zfbTouchFocus);
+  await run('[z-final-b] No focus ring for a finger, in a browser without the focusVisible option (the ring held off by hand until focus moves on)', { ...devices['iPhone 13'], fixture: gestureData() }, async page => {
+    await page.context().addInitScript(() => { const focus = HTMLElement.prototype.focus; HTMLElement.prototype.focus = function (options) { return focus.call(this, options && { preventScroll: options.preventScroll }); }; });
+    await page.reload(); await page.waitForSelector('#open .row'); await page.waitForTimeout(450);
+    page.untold = true;
+    await zfbTouchFocus(page);
+    assert.equal(await page.locator('[data-no-ring]').count(), 0, 'and the mark goes once focus moves on');
+  });
+  await run('[z-final-b] With keys at phone size, Back and Enter in a field still ring where focus lands', { viewport: { width: 390, height: 844 }, fixture: gestureData() }, async page => {
+    await page.focus('#back'); await page.keyboard.press('Enter'); await page.waitForTimeout(900);
+    assert.deepEqual(await zfbFocus(page), { on: 'tile', ring: true, outline: 'solid' }, 'Back by keys: the tile rings');
+    await page.keyboard.press('Enter'); await page.waitForTimeout(900);
+    await page.click('#open .row:nth-child(1) button.text'); await page.waitForTimeout(500);
+    await page.keyboard.type(' today'); await page.keyboard.press('Enter'); await page.waitForTimeout(600);
+    assert.deepEqual(await zfbFocus(page), { on: 'task', ring: true, outline: 'solid' }, 'saved with a real Enter: the task rings');
+  });
+
+  // The toast is one solid pill when the look is Solid, and frosted as glass: a row passing under it never shows its
+  // words, circle or grip through. Measured on screen: the toast with the rows under it, and with them hidden.
+  await run('[z-final-b] The toast over a row: nothing of the row shows through, Solid or frosted glass, dark and pale themes', { ...devices['iPhone 13'], fixture: gestureData() }, async page => {
+    for (const [theme, surface, glass] of [['jewel', 'solid', 55], ['jewel', 'glass', 100], ['blossom', 'solid', 55], ['blossom', 'glass', 100], ['light', 'solid', 55]]) {
+      const look = `${theme}, ${surface}${surface === 'glass' ? ` ${glass}%` : ''}`;
+      await page.evaluate(look => localStorage.setItem('quiet-list-ui', JSON.stringify({ ...JSON.parse(localStorage.getItem('quiet-list-ui') || '{}'), ...look })), { theme, surface, glass });
+      await page.reload(); await page.waitForSelector('#open .row'); await page.waitForTimeout(600);
+      await page.tap('#open .row:nth-child(8) button.text'); await page.waitForTimeout(400);
+      await page.tap('.tool-star'); await page.waitForTimeout(700);
+      const box = await page.locator('#toast').boundingBox();
+      assert.ok(await page.evaluate(box => [...document.querySelectorAll('#open .row')].some(row => { const r = row.getBoundingClientRect(); return r.top < box.y + box.height - 14 && r.bottom > box.y + 14; }), box), `${look}: a row is under the toast`);
+      const style = await page.evaluate(() => { const t = getComputedStyle(document.getElementById('toast')); return { frost: t.backdropFilter, opacity: +t.opacity }; });
+      assert.equal(style.opacity, 1, `${look}: the toast has arrived`);
+      assert.equal(style.frost === 'none', surface === 'solid', `${look}: frosted only as glass (${style.frost})`);
+      const clip = { x: box.x + 14, y: box.y + 14, width: box.width - 28, height: box.height - 28 };
+      const over = (await page.screenshot({ clip, scale: 'css' })).toString('base64');
+      await page.evaluate(() => { document.getElementById('content').style.visibility = 'hidden'; }); await page.waitForTimeout(150);
+      const bare = (await page.screenshot({ clip, scale: 'css' })).toString('base64');
+      const through = await page.evaluate(async ([over, bare]) => {
+        const load = async png => { const img = new Image(); img.src = 'data:image/png;base64,' + png; await img.decode();
+          const ctx = document.createElement('canvas').getContext('2d', { willReadFrequently: true }); ctx.canvas.width = img.width; ctx.canvas.height = img.height; ctx.drawImage(img, 0, 0); return ctx.getImageData(0, 0, img.width, img.height).data; };
+        const [a, b] = [await load(over), await load(bare)];
+        let most = 0;
+        for (let i = 0; i < a.length; i += 4) most = Math.max(most, Math.abs(a[i] - b[i]), Math.abs(a[i + 1] - b[i + 1]), Math.abs(a[i + 2] - b[i + 2]));
+        return most;
+      }, [over, bare]);
+      assert.ok(through <= (surface === 'solid' ? 1 : 6), `${look}: the row under the toast shows through by ${through} (of 255)`);
+      await page.evaluate(() => { document.getElementById('content').style.visibility = ''; });
+      await page.tap('#toast-undo'); await page.waitForTimeout(400);
+    }
   });
 
   if (!process.env.ONLY || /account|sync/i.test(process.env.ONLY)) await accountFlows();

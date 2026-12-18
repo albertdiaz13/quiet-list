@@ -7564,6 +7564,28 @@ const bvMarks = async page => {
     assert.ok(await zmDockSettles(page, async () => { await page.tap('#lists .tile-row:nth-child(3) .tile-open'); await page.waitForTimeout(30); }), 'opened from its tile: the same');
     assert.equal(await page.textContent('#title'), 'Someday');
   });
+  await run('[z-motion] A theme chosen under Fine-tune lands in one piece: the Look it leaves loses its ring under the veil, not after it', { ...devices['iPhone 13'], fixture: bvLooks() }, async page => {
+    await page.goto(base + '/#overview'); await page.waitForSelector('#lists .tile-row'); await page.waitForTimeout(400);
+    await page.tap('#open-settings'); await page.waitForTimeout(700); await fineTune(page);
+    const swap = async to => {
+      const card = page.locator(`#theme-choice input[value="${to}"]`);
+      await card.scrollIntoViewIfNeeded(); await page.waitForTimeout(250);
+      await card.tap({ force: true });
+      const after = await page.evaluate(() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(() => done({
+        colours: document.getAnimations().filter(a => a instanceof CSSTransition && !/transform|opacity/.test(a.transitionProperty)).map(a => `${a.transitionProperty} on .${a.effect.target.className}`),
+        look: [...document.querySelectorAll('#look-choice input:checked')].map(i => i.value).join(), theme: document.documentElement.dataset.theme,
+      })))));
+      await page.waitForTimeout(600);
+      return after;
+    };
+    // (Jewel box is on: its theme, its cards and its surface; light leaves it, jewel comes back to it)
+    for (const calmly of [false, true]) {
+      await page.emulateMedia({ reducedMotion: calmly ? 'reduce' : 'no-preference' });
+      for (const [to, look] of [['light', ''], ['gilt', ''], ['jewel', 'jewel']]) {
+        assert.deepEqual(await swap(to), { colours: [], look, theme: to }, `${calmly ? 'Reduce Motion, ' : ''}to ${to}: no colour catches up after the change`);
+      }
+    }
+  });
 
   if (!process.env.ONLY || /account|sync/i.test(process.env.ONLY)) await accountFlows();
   running.server.close(); previewServer.close();

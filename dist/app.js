@@ -3464,7 +3464,8 @@ $('theme-choice').addEventListener('change', event => {
   if (refuseLocked('theme', event.target)) return;
   prefs.theme = event.target.value;
   savePrefs();
-  swapLook(() => { applyTheme(); paintChrome(); });
+  // (the Look it leaves or comes back to takes or loses its ring with the rest, not in a fade after the veil)
+  swapLook(() => { applyTheme(); paintChrome(); paintLook(); });
   sound.play('theme');
 });
 

@@ -149,7 +149,7 @@ test('nothing of one\'s own to keep gives null; lists that cannot fit together s
   const many = n => Array.from({ length: n }, (_, i) => list(`many-${n}-${i}`, `List ${i + 1}`));
   const full = doc(many(LIMITS.lists));
   assert.equal(listsToKeep(full, null).lists.length, LIMITS.lists);
-  assert.throws(() => listsToKeep(full, doc([list('one-more', 'One more')])), /supports/);
+  assert.throws(() => listsToKeep(full, doc([list('one-more', 'One more')])), /^Error: You can have up to 100 lists. Delete one you no longer need first.$/, 'said plainly, with what to do');
   assert.equal(listsToKeep(doc(many(60)), doc(many(40).map(l => ({ ...l, id: 'x-' + l.id })))).lists.length, 100);
 });
 

@@ -1054,6 +1054,13 @@ dialog.stage::backdrop { background: var(--bg); animation: scrim-in var(--t-quic
 /* A long list name keeps the header to two lines and the list in view; the Lists screen, the rename field and
    screen readers still have all of it. */
 .bar .title:not(.renaming) { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; overflow: hidden; }
+/* Hebrew, Arabic and other right-to-left words: each task, name and field takes its direction from its own first
+   letters, so its punctuation lands at its own end and a task lines up from the right. Names keep their place beside
+   their dot or ring (a list's tile becomes its header without crossing the screen). */
+:is(.row .text, .edit-text, .step-text, .focus-card b, .result > span, .agenda-text, .pick-task, .choice > span, .trash-list li > span, .rename-field),
+#move-targets button > span, #thought, #search-text, #quick-text, #list-name { unicode-bidi: plaintext; text-align: start; }
+:is(.tile-name, .focus-card small span, .pick-group > h3) { unicode-bidi: plaintext; }
+.bar .title { unicode-bidi: plaintext; text-align: left; }      /* (like a phone's own large titles: at the leading edge, whatever the script) */
 
 /* ---------- wide screens: lists become a sidebar ---------- */
 @media (min-width: 900px) {

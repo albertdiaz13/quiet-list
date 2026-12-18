@@ -2881,7 +2881,7 @@ let pendingDeleteId = null;
 function askDeleteList(listId) {
   const list = state.lists.find(l => l.id === listId);
   if (!list) return;
-  if (isGuest(list)) { refuse(); showToast(`“${list.name}” is shared with you. Open it and use List options to leave it.`); return; }
+  if (isGuest(list)) { refuse(); showToast(`${quoted(list.name)} is shared with you. Open it and use List options to leave it.`); return; }
   if (state.lists.length === 1) {
     refuse();
     showToast('This is your only list, so it stays. Make another one first.');
@@ -2901,7 +2901,7 @@ function deleteListNow(listId) {
   if (!list) return false;
   const index = state.lists.indexOf(list);
   const tile = homeOnShow() ? listsEl.querySelector(`.tile-row[data-id="${CSS.escape(listId)}"]`) : null;
-  if (!act({ type: 'delete_list', listId }, { toast: `Deleted “${list.name}”`, undo: true })) return false;
+  if (!act({ type: 'delete_list', listId }, { toast: `Deleted ${quoted(list.name)}`, undo: true })) return false;
   sound.play('delete'); buzz(10);
   leaveAsCopy(tile);
   if (activeId === listId) {
@@ -3088,7 +3088,7 @@ function endRename(save) {
   node?.classList.remove('renaming');
   input.remove();
   let changed = false;
-  if (save && list && name && name !== list.name) changed = !!act({ type: 'update_list', listId, name }, { toast: `Renamed to “${name}”`, undo: true });
+  if (save && list && name && name !== list.name) changed = !!act({ type: 'update_list', listId, name }, { toast: `Renamed to ${quoted(name)}`, undo: true });
   render({ flip: false });
   if (changed) {
     sound.play('step'); buzz(8);
@@ -3684,7 +3684,7 @@ function openMove(taskId) {
       moveDialog.close();
       const before = from.tasks.length;
       const row = content.querySelector(`.row[data-id="${CSS.escape(taskId)}"]`);
-      if (!act({ type: 'transfer_item', listId: from.id, itemId: taskId, toListId: list.id }, { toast: `Moved to “${list.name}”`, undo: true, toastDelay: 140 })) return;
+      if (!act({ type: 'transfer_item', listId: from.id, itemId: taskId, toListId: list.id }, { toast: `Moved to ${quoted(list.name)}`, undo: true, toastDelay: 140 })) return;
       editingId = null;
       sound.play('move'); buzz(8);
       // it leaves toward the side its new list is on, as paging there would travel; the toast waits for the sheet to clear
@@ -5170,6 +5170,17 @@ function renderTidyNotice() {
   $('tidy-count').textContent = `${plural(count, 'suggestion')} from your assistant`;
 }
 const clip = (text, max = 90) => (text.length > max ? text.slice(0, max) + '…' : text);
+// A name quoted in a toast: short enough to keep the toast to a line or two (cut at a word when one is near), and
+// isolated, so a Hebrew or Arabic name keeps its own direction and punctuation inside an English sentence.
+function quoted(name, max = 30) {
+  const chars = Array.from(name);
+  let shown = name;
+  if (chars.length > max) {
+    const cut = chars.slice(0, max - 1).join(''), space = cut.lastIndexOf(' ');
+    shown = (space > max * 0.6 ? cut.slice(0, space) : cut).replace(/[\s,.;:–-]+$/, '') + '…';
+  }
+  return `“\u2068${shown}\u2069”`;
+}
 function tidyCard(proposal) {
   const list = state.lists.find(l => l.id === proposal.listId);
   const fits = !!list && proposalFits(state, proposal);
@@ -5307,7 +5318,7 @@ $('share-end').addEventListener('click', async () => {
     if (!result.ok) { $('share-status').textContent = result.data?.error ?? 'That did not work. Try again.'; return; }
     shareLink = null;
     await sync.pull();
-    if (guest) { listDialog.close(); showHome(); showToast(`You left “${list.name}”.`); return; }
+    if (guest) { listDialog.close(); showHome(); showToast(`You left ${quoted(list.name)}.`); return; }
     $('share-status').textContent = 'Sharing has ended. The list and its tasks stay with you.';
     renderShare();
   } catch { $('share-status').textContent = 'Could not reach the server. Check the connection and try again.'; }
@@ -5378,7 +5389,7 @@ $('join-form').addEventListener('submit', async event => {
     joinDialog.close();
     sound.play('done');
     render({ flip: false });
-    if (state.lists.some(l => l.id === listId)) { openList(listId, { replace: true }); showToast(`Joined “${current().name}”.`); }
+    if (state.lists.some(l => l.id === listId)) { openList(listId, { replace: true }); showToast(`Joined ${quoted(current().name)}.`); }
     accountTools.showCode(recoveryCode);                       // an account made through the invitation gets its recovery code too
   } catch { error.textContent = 'Could not reach the server. Check the connection and try again.'; }
   finally { submit.disabled = false; }

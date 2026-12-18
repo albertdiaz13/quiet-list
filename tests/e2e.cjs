@@ -1279,7 +1279,7 @@ const searchMovePickBin = async page => {
   assert.deepEqual(await page.$$eval('#move-targets .target-btn span', n => n.map(x => x.textContent)), ['Weekend', 'Someday', 'Gift ideas']);
   await page.tap('#move-targets .target-btn:nth-child(1)'); await page.waitForTimeout(500);
   assert.deepEqual(await openTexts(page), now.slice(1));
-  assert.match(await page.textContent('#toast-text'), /Moved to “Weekend”/);
+  assert.match((await page.textContent('#toast-text')).replace(/[\u2068\u2069]/g, ''), /Moved to “Weekend”/);      // (the name is isolated for right-to-left names)
   await page.tap('#back'); await page.waitForTimeout(450);
   assert.equal(await page.textContent('#lists .tile-row:nth-child(2) .tile-count'), '4 open');
   // search across lists

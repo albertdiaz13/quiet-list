@@ -1342,10 +1342,20 @@ dialog.stage::backdrop { background: var(--bg); animation: scrim-in var(--t-quic
 .ghost-content > .when-chip { animation: none; }           /* a stand-in shows it as it stands, without the entrance */
 
 /* Repeat */
-.repeat-picks { clear: both; display: flex; flex-wrap: wrap; gap: 6px; padding-top: 4px; }
+/* Repeat: two even rows, three then two, both edge to edge; where three will not fit, Never has the first row and
+   the four rhythms share two. Each choice is drawn as a chip of its own on the well. */
+fieldset:has(> .repeat-picks) { container-type: inline-size; }
+.repeat-picks { clear: both; display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 6px; padding-top: 4px; }
 .repeat-picks button {
-  min-height: 40px; padding: 0 14px; border-radius: 20px; font-size: 0.875rem; font-weight: 700; color: var(--muted);
-  background: var(--well); border: 1.5px solid transparent; transition: transform var(--t-quick) var(--spring-snap), border-color var(--t-quick), color var(--t-quick);
+  grid-column: span 2; min-width: 0; min-height: 44px; padding: 0 8px; border-radius: 22px; font-size: 0.875rem; font-weight: 700; color: var(--muted); white-space: nowrap;
+  background: oklch(var(--ink-lc) var(--room-hue, var(--h)) / 0.07); border: 1.5px solid oklch(var(--ink-lc) var(--room-hue, var(--h)) / 0.14);
+  transition: transform var(--t-quick) var(--spring-snap), border-color var(--t-quick), color var(--t-quick), background-color var(--t-quick);
+}
+.repeat-picks button:nth-child(n + 4) { grid-column: span 3; }
+@container (max-width: 17.5em) {
+  .repeat-picks { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .repeat-picks button, .repeat-picks button:nth-child(n + 4) { grid-column: auto; }
+  .repeat-picks button:first-child { grid-column: 1 / -1; }
 }
 .repeat-picks button[aria-checked="true"] { color: var(--ink); border-color: var(--accent); background: oklch(var(--fill-lc, var(--accent-lc)) var(--accent-h, var(--h)) / 0.15); }
 .repeat-picks button:is(:active, [data-pressed]) { transform: scale(var(--press-m)); transition-duration: var(--t-press); transition-timing-function: var(--ease-out); }

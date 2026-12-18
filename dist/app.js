@@ -4971,11 +4971,17 @@ function openRewards() {
   clearTimeout(note.leaving); note.hidden = true; note.removeAttribute('data-off');
   $('rewards-body').style.removeProperty('--note-room');
   renderRewards();
-  // The path is built once and kept: opening only repaints the rungs whose state has changed. The rungs out of view
-  // are passed over by styling and layout (style.css: .rung), so the tap's frame lays out only the ones it shows.
+  // The path is built once and kept: opening only repaints the rungs whose state has changed. It is below the fold
+  // while the sheet rises from the bottom edge, so it is drawn once the sheet's first frame is on the screen (the
+  // frame that answers the tap lays out only the part that comes into view first), and the rungs below the first
+  // screen are drawn as they near the view (style.css: .rung). (Faded in, on a wide screen, or turned round on its
+  // way out, the whole sheet is in view: all there at once.)
+  const later = !wide.matches && !calm.matches && !rewardsDialog.classList.contains('leaving');
   if ($('rw-path').children.length) paintPath(); else fillPath();
+  $('rw-path').classList.toggle('unshown', later);
   openSheet(rewardsDialog);
   $('rewards-body').scrollTop = 0;
+  if (later) afterPaint(() => $('rw-path').classList.remove('unshown'));
 }
 function renderRewards() {
   const total = sweptOf(state), to = progressTo(total), stars = starsAt(total), sweeps = cleanSweepsOf(state);

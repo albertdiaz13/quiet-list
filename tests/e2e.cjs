@@ -6581,6 +6581,57 @@ const zBackLongList = async page => {
   await page.tap(`#lists .tile-row[data-id="${LONG_LIST}"] .tile-open`); await page.waitForTimeout(1200);
   assert.equal(await page.evaluate(() => document.getElementById('scroller').scrollTop), scrolled, 'opened again, it is at the same place');
 };
+// Rewards opened again, with the CPU four times slower: the path is the one already built (no rung, nor what one says,
+// rebuilt), and as the sheet rises no rung in view is drawn blank: the path is drawn before it comes into view, and a
+// rung skipped below the first screen is drawn before it is reached. Every reward stays in the accessibility tree,
+// and the last one can be reached by focus.
+const zRewardsKept = async page => {
+  await page.tap('#back'); await page.waitForTimeout(900);
+  await page.tap('#open-rewards'); await page.waitForTimeout(900);
+  await page.tap('#rewards-dialog [data-close]'); await page.waitForTimeout(800);
+  const count = await page.evaluate(() => { for (const li of document.querySelectorAll('#rw-path > li')) { li.zKept = true; li.querySelector('small').firstChild.zKept = true; } return document.querySelectorAll('#rw-path > li').length; });
+  assert.ok(count > 10, `the path was built on the first open (${count} rungs)`);
+  await page.evaluate(() => {
+    const sheet = document.getElementById('rewards-dialog'), body = document.getElementById('rewards-body'), path = document.getElementById('rw-path'), t0 = performance.now();
+    const skipped = new Map();
+    document.addEventListener('contentvisibilityautostatechange', event => skipped.set(event.target, event.skipped), true);
+    window.zBlank = []; window.zFrames = 0;
+    const look = () => {
+      if (sheet.open) {
+        window.zFrames++;
+        const view = body.getBoundingClientRect(), bottom = Math.min(view.bottom, innerHeight);
+        if (path.classList.contains('unshown')) { if (path.getBoundingClientRect().top < bottom) window.zBlank.push('the path, not drawn yet, in view'); }
+        else for (const li of path.children) {
+          const box = li.getBoundingClientRect();
+          const autoSkip = getComputedStyle(li).contentVisibility === 'auto' && skipped.get(li) !== false;
+          if (autoSkip && box.bottom > view.top && box.top < bottom) window.zBlank.push(`${li.dataset.id} at ${Math.round(box.top)} (view ${Math.round(view.top)}-${Math.round(bottom)})`);
+        }
+      }
+      if (performance.now() - t0 < 2500) requestAnimationFrame(look);
+    };
+    requestAnimationFrame(look);
+  });
+  const cdp = await page.context().newCDPSession(page);
+  await cdp.send('Emulation.setCPUThrottlingRate', { rate: 4 });
+  try { await tapNow(page, '#open-rewards'); await page.waitForTimeout(1600); }
+  finally { await cdp.send('Emulation.setCPUThrottlingRate', { rate: 1 }); await cdp.detach(); }
+  assert.ok(await page.evaluate(() => window.zFrames) > 5);
+  assert.deepEqual(await page.evaluate(() => window.zBlank), [], 'nothing in view is drawn blank as the sheet rises');
+  assert.deepEqual(await page.evaluate(() => [...document.querySelectorAll('#rw-path > li')].filter(li => !li.zKept || !li.querySelector('small').firstChild.zKept).map(li => li.dataset.id)), [],
+    'opened again, no rung (nor what one says) is rebuilt');
+  // the rungs below the first screen are still there for a screen reader, and focus reaches the last
+  const cdpAx = await page.context().newCDPSession(page);
+  const { nodes } = await cdpAx.send('Accessibility.getFullAXTree');
+  await cdpAx.detach();
+  const previews = nodes.filter(node => /^Preview /.test(node.name?.value ?? '') && !node.ignored).length;
+  assert.equal(previews, count, 'every reward\'s Preview is in the accessibility tree');
+  await page.focus('#rw-path > li:last-child .preview-btn'); await page.waitForTimeout(400);
+  assert.equal(await page.evaluate(() => document.activeElement === document.querySelector('#rw-path > li:last-child .preview-btn')), true);
+  const last = await page.evaluate(() => { const b = document.querySelector('#rw-path > li:last-child .rung-main b'), r = b.getBoundingClientRect(), v = document.getElementById('rewards-body').getBoundingClientRect(); return { drawn: b.checkVisibility({ contentVisibilityAuto: true }), inView: r.top >= v.top && r.bottom <= v.bottom, text: b.textContent }; });
+  assert.ok(last.drawn && last.inView && last.text, `the last reward, focused, is drawn in view (${JSON.stringify(last)})`);
+  await page.tap('#rewards-dialog [data-close]'); await page.waitForTimeout(700);
+  assert.equal(await leftovers(page), 0);
+};
 
 /* ---------- [bv] round 8 visual fixes ---------- */
 // Lists of one warm, one cool and one pale colour, every theme earned, the first list with no icon.
@@ -7285,6 +7336,7 @@ const bvMarks = async page => {
   // [z-speed] tap-to-frame
   await run('[z-speed] Sheets rise, spring home and leave on the compositor; Rewards too while its path is filled', devices['iPhone 13'], zSheetsComposited);
   await run('[z-speed] Back on a 300-task list: woken on the press, no row restyled mid-fold, the redraw after landing, the place kept', { ...devices['iPhone 13'], fixture: longListData() }, zBackLongList, `/#list-${LONG_LIST}`);
+  await run('[z-speed] Rewards opened again: its path kept, nothing in view drawn blank as it rises at 4x, every reward read out and reachable', devices['iPhone 13'], zRewardsKept);
   // [f6] One Look and a shorter Settings: six ready-made looks (theme, task cards and surface in one tap), the fine
   // controls one tap deeper under Fine-tune, the assistant connection under Advanced, and the groups in their order.
   {

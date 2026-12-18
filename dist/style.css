@@ -2255,10 +2255,13 @@ dialog.sheet.leaving { z-index: 60; pointer-events: none; }
 .rw-stats svg:has(use[href="#i-flame"]) { color: var(--flame); }        /* the streak's flame is one colour wherever it burns */
 /* the path: every reward in order, joined by a line that is lit as far as the count has come */
 .rw-path { margin: 0 -6px; }
-/* A reward out of view is passed over by styling and layout (the sheet opens on its first few, and the tap's frame
-   lays out only those), at the height it was last drawn at. It reaches 6px further out each side than it is drawn,
-   so that a focus ring on its edge is not clipped by that. */
-.rung { position: relative; display: grid; grid-template-columns: 44px minmax(0, 1fr) auto; align-items: center; column-gap: 12px; min-height: 70px; padding: 0 12px; margin: 0 -6px; content-visibility: auto; contain-intrinsic-block-size: auto 70px; }
+/* The path is drawn once the rising sheet's first frame is on the screen (script: openRewards), and a reward below
+   the first screen only as it nears the view, at the height it was last drawn at: opening the sheet never styles or
+   lays out the whole path at once. A rung reaches 6px further out each side than it is drawn, so that a focus ring
+   on its edge is never clipped by that. */
+.rw-path.unshown { content-visibility: hidden; }
+.rung { position: relative; display: grid; grid-template-columns: 44px minmax(0, 1fr) auto; align-items: center; column-gap: 12px; min-height: 70px; padding: 0 12px; margin: 0 -6px; }
+.rung:nth-child(n+9) { content-visibility: auto; contain-intrinsic-block-size: auto 70px; }
 .rung::before { content: ""; position: absolute; left: 33px; top: 0; bottom: 0; width: 2px; background: oklch(var(--ink-lc) var(--room-hue, var(--h)) / 0.14); }
 .rung:first-child::before { top: 50%; }
 .rung:last-child::before { bottom: 50%; }

@@ -41,7 +41,9 @@
   <symbol id="i-grip" viewBox="0 0 24 24"><g fill="currentColor"><circle cx="9" cy="6.5" r="1.6"/><circle cx="15" cy="6.5" r="1.6"/><circle cx="9" cy="12" r="1.6"/><circle cx="15" cy="12" r="1.6"/><circle cx="9" cy="17.5" r="1.6"/><circle cx="15" cy="17.5" r="1.6"/></g></symbol>
   <symbol id="i-trash" viewBox="0 0 24 24"><path d="M5 7h14M10 7V5h4v2M7 7l1 12h8l1-12" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></symbol>
   <symbol id="i-undo" viewBox="0 0 24 24"><path d="M9 6L5 10l4 4M5 10h9a5 5 0 010 10h-3" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/></symbol>
-  <symbol id="i-up" viewBox="0 0 24 24"><path d="M12 19V6M6.5 11.5L12 6l5.5 5.5" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+  <symbol id="i-save" viewBox="0 0 24 24"><path d="M12 3.8v11M8 11l4 3.8 4-3.8M5 15.5V18a2.5 2.5 0 002.5 2.5h9A2.5 2.5 0 0019 18v-2.5" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+<symbol id="i-share" viewBox="0 0 24 24"><path d="M12 14.5V3.8M8 7.6l4-3.8 4 3.8M8.5 10.5H7a2 2 0 00-2 2V19a2 2 0 002 2h10a2 2 0 002-2v-6.5a2 2 0 00-2-2h-1.5" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+<symbol id="i-up" viewBox="0 0 24 24"><path d="M12 19V6M6.5 11.5L12 6l5.5 5.5" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/></symbol>
   <symbol id="i-down" viewBox="0 0 24 24"><path d="M12 5v13M6.5 12.5L12 18l5.5-5.5" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/></symbol>
   <symbol id="i-focus" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8" fill="none" stroke="currentColor" stroke-width="2.2"/><circle cx="12" cy="12" r="3" fill="currentColor"/></symbol>
   <symbol id="i-steps" viewBox="0 0 24 24"><path d="M5 5v9a3 3 0 003 3h3M5 9h6M15 9h4M15 17h4" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round"/></symbol>
@@ -159,7 +161,8 @@
   <div id="moment" hidden>
     <div class="moment-scrim"></div>
     <div class="moment-bloom" aria-hidden="true"></div>
-    <section id="sweep-card" class="moment-card" aria-hidden="true" hidden>
+    <section id="sweep-card" class="moment-card" aria-label="Clean sweep" hidden>
+      <button id="sweep-share" type="button" class="icon-btn share-btn" aria-label="Share"><svg aria-hidden="true"><use href="#i-share"/></svg></button>
       <div class="moment-ring">
         <svg class="ring" viewBox="0 0 120 120" aria-hidden="true"><circle class="ring-track" cx="60" cy="60" r="52" pathLength="100"/><circle id="sweep-arc" class="ring-arc" cx="60" cy="60" r="52" pathLength="100"/></svg>
         <span class="moment-total"><b id="sweep-total"></b><small>cleared</small></span>

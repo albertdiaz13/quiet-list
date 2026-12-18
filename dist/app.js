@@ -4,6 +4,7 @@ import { createAccountSync, api } from './sync.js';
 import { createAccountTools } from './account.js';
 import { createSound, SOUND_PACKS } from './sound.js';
 import { createHaptics } from './haptics.js';
+import { cardWords, cardColours, cardImage, canShareFiles, shareOrSave } from './share-card.js';
 import { REWARD_LADDER, REWARD_KINDS, isUnlocked, rungOf, progressTo, earnedBetween, starsAt } from './rewards.js';
 import { MOTION, afterMotion, riseIn, shownTransform, shownY, speedometer, rubberBand, rollText, writeCount, growClip } from './motion.js';
 
@@ -4139,7 +4140,7 @@ let unshown = [];                    // rungs the person's own sweeps reached wh
 const usedNow = new Map();           // kind -> what was in use before "Use it now", until the next sweep: Undo may have to put it back
 let momentFrom = null;               // what had focus when a card came up: it has it back when the card goes
 let momentLeave = 0;                 // the card that is leaving is put away when its exit is over
-const later = (ms, run) => { momentTimers.push(setTimeout(run, ms)); };
+const later = (ms, run) => { const timer = setTimeout(run, ms); momentTimers.push(timer); return timer; };
 const counting = new WeakMap();         // node -> the frame of a count in progress (its own name: the preview puts every module in one script)
 // Counts a number up on screen. With Reduce Motion, or nothing to count, it is simply there.
 function roll(node, from, to, write, ms = 560) {
@@ -4393,8 +4394,46 @@ function showCleanSweep(list, won) {
   pendingUnlock = won.news.length ? won.news : null;
   announce(`Clean sweep. ${clearedWords(won.count)}, ${fmt(won.total)} in all. ${sentence($('sweep-next').textContent)}`);
   if (calm.matches) { open(); land(); } else { later(ENTER, open); later(CHORD, land); }
-  later(pendingUnlock ? 2700 : calm.matches ? 5200 : 4400, nextMoment);
+  offerShare(list, won, later(pendingUnlock ? 2700 : calm.matches ? 5200 : 4400, nextMoment));
 }
+// The clean-sweep card's one quiet action: a picture of the moment to share, or to save where sharing a file is not
+// possible (share-card.js). It shows the count, the day and the room, never a task or the list's name. Touching it
+// keeps the card up until the share sheet is done with; the drawing starts as the finger lands.
+let sweepShot = null;                // the clean sweep on the card: { color, count, at, leave (its timer), image (a promise) }
+const shareBtn = $('sweep-share');
+function offerShare(list, won, leave) {
+  sweepShot = { color: list.color, count: won.count, at: new Date(), leave, image: null };
+  const share = canShareFiles();
+  shareBtn.setAttribute('aria-label', share ? 'Share a picture of this clean sweep' : 'Save a picture of this clean sweep');
+  shareBtn.title = share ? 'Share' : 'Save image';
+  shareBtn.querySelector('use').setAttribute('href', share ? '#i-share' : '#i-save');
+  shareBtn.removeAttribute('aria-busy');
+}
+function sweepImage(shot) {
+  if (!shot.image) {
+    const probe = el('i', 'hue');
+    probe.hidden = true;
+    tint(probe, shot.color);
+    document.body.append(probe);
+    const colours = cardColours(probe, document.documentElement.dataset.theme);
+    probe.remove();
+    shot.image = cardImage(cardWords(shot.count, shot.at), colours);
+  }
+  return shot.image;
+}
+async function shareSweep() {
+  const shot = sweepShot;
+  if (!shot || shareBtn.getAttribute('aria-busy') === 'true') return;
+  clearTimeout(shot.leave);
+  shareBtn.setAttribute('aria-busy', 'true');
+  let made = true;
+  try { await shareOrSave(await sweepImage(shot)); } catch { made = false; }
+  shareBtn.removeAttribute('aria-busy');
+  if (sweepShot !== shot || !momentUp() || momentEl.dataset.face !== 'sweep') return;     // the card went meanwhile (Undo, a new sweep)
+  if (made) nextMoment();
+  else { refuse(); announce('The picture could not be made.'); }
+}
+shareBtn.addEventListener('pointerdown', () => { if (sweepShot) sweepImage(sweepShot).catch(() => {}); });
 const UNLOCK_WORDS = { finale: 'A new finale for your clean sweeps.', theme: 'A new look for the whole app.', sounds: 'A new voice for every sound.' };
 // A sweep reached one reward or several: one card says what, shows each, and offers to put them to use.
 function showUnlock(rungs) {
@@ -4447,7 +4486,8 @@ function closeUnlock(use) {
 }
 momentEl.addEventListener('click', event => {
   if (performance.now() - Number(momentEl.dataset.openedAt) < 450) return;      // the second tap of a double tap on Sweep is not an answer
-  if (event.target.closest('#unlock-use')) closeUnlock(true);
+  if (event.target.closest('#sweep-share')) shareSweep();
+  else if (event.target.closest('#unlock-use')) closeUnlock(true);
   else if (momentEl.dataset.face === 'sweep' || event.target.closest('#unlock-later') || !event.target.closest('.moment-card')) sendAway();
 });
 document.addEventListener('keydown', event => {

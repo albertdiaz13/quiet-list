@@ -2,12 +2,15 @@
 // the app, where the reader came from, and what the server says about contact and sign-up (/api/meta).
 (() => {
   const root = document.documentElement;
-  // Follow the app's theme when it is a light one, before anything is painted.
+  // Follow the app's theme when it is a light one, before anything is painted. Blossom and Moonstone have their
+  // own; Sunset reads as Light. The status bar / toolbar takes the page's ground.
+  const GROUNDS = { light: '#f2f1fa', blossom: '#fef4f6', moonstone: '#dde2ee' };
   try {
-    const theme = JSON.parse(localStorage.getItem('quiet-list-ui') || '{}').theme;
-    if (theme === 'light' || theme === 'sunset' || (theme === 'auto' && matchMedia('(prefers-color-scheme: light)').matches)) {
-      root.dataset.theme = 'light';
-      document.querySelector('meta[name="theme-color"]')?.setAttribute('content', '#f2f1fa');
+    const chosen = JSON.parse(localStorage.getItem('quiet-list-ui') || '{}').theme;
+    const theme = chosen === 'sunset' || (chosen === 'auto' && matchMedia('(prefers-color-scheme: light)').matches) ? 'light' : chosen;
+    if (GROUNDS[theme]) {
+      root.dataset.theme = theme;
+      document.querySelector('meta[name="theme-color"]')?.setAttribute('content', GROUNDS[theme]);
     }
   } catch { /* the default look is fine */ }
 

@@ -365,7 +365,7 @@ ul{margin:6px 0 0;padding-left:20px}code{word-break:break-all}.check{display:fle
           applyOp(trial, op, Date.now());
           for (const list of trial.lists) delete list.shared;            // a display marker, never stored
           validate(trial);
-          if (JSON.stringify(trial).length > MAX_DOC_BYTES) throw Error('Your lists are full. Clear some done items first.');
+          if (JSON.stringify(trial).length > MAX_DOC_BYTES) throw Error('Your lists are full. Sweep away some done tasks first.');
           current = trial; changed = true;
           if (opId) seen.push(opId);
           results.push({ opId, ok: true });

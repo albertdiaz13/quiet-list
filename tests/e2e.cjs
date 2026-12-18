@@ -941,7 +941,7 @@ const listSwipes = async page => {
   assert.equal(await page.evaluate(() => document.activeElement.id), 'quick-text');
   await page.keyboard.type('A candle'); await page.keyboard.press('Enter');
   await page.keyboard.type('Good socks'); await page.keyboard.press('Enter');
-  assert.match(await page.textContent('#quick-status'), /Added 2 thoughts/);
+  assert.match(await page.textContent('#quick-status'), /Added 2 tasks/);
   assert.ok(await inView(page, '#quick-done'));
   await page.tap('#quick-done'); await page.waitForTimeout(300);
   assert.equal(await page.textContent('#lists .tile-row:nth-child(4) .tile-count'), '2 open');
@@ -1760,7 +1760,7 @@ const smartPaste = async page => {
   await tap('#paste-add'); await page.waitForTimeout(600);
   assert.equal(await isOpen(page, 'paste-dialog'), false);
   assert.deepEqual(await openTexts(page), ['Renew the bus pass online', 'water the plants email Sam about the shed; measure the window', 'buy string', 'Added by hand', ...start]);
-  assert.match(await page.textContent('#toast-text'), /Added 4 thoughts/);
+  assert.match(await page.textContent('#toast-text'), /Added 4 tasks/);
   await tap('#toast-undo'); await page.waitForTimeout(500);
   assert.deepEqual(await openTexts(page), start, 'one Undo takes the whole batch back');
   // closing the sheet adds nothing; a one-line paste into the capture field is just text, as before
@@ -5589,6 +5589,21 @@ const baPagesOffline = async page => {
   }
   await page.context().setOffline(false);
 };
+// Controls and counts say "task", in the right number.
+const baTaskWords = async page => {
+  assert.equal(await page.getAttribute('#fab', 'aria-label'), 'Add a task');
+  assert.equal(await page.getAttribute('#trash-list', 'aria-label'), 'Recently deleted tasks and lists');
+  assert.match(await page.getAttribute('[data-fk="k:ba-t1"]', 'aria-label'), /^0 of 1 step done, Post the parcel$/, 'one step is a step');
+  await page.click('#open .row:nth-child(2) .text'); await page.waitForTimeout(350);
+  assert.equal(await page.getAttribute('#open .card.editing .edit-text', 'aria-label'), 'Edit task');
+  await page.keyboard.press('Escape'); await page.waitForTimeout(300);
+  const words = await page.evaluate(() => document.getElementById('app').innerText + ' ' + [...document.querySelectorAll('[aria-label], [placeholder], [title]')]
+    .map(n => [n.getAttribute('aria-label'), n.getAttribute('title')].join(' ')).join(' '));
+  assert.ok(!/\b(items?|to-?dos?)\b/i.test(words), 'no control or count speaks of items or to-dos');
+};
+const baWordsDoc = { version: 2, lists: [{ id: 'ba-l1', name: 'Errands', color: 'sage', rev: 1, tasks: [
+  { id: 'ba-t1', text: 'Post the parcel', done: false, rev: 1, steps: [{ id: 'ba-s1', text: 'Find the tape', done: false }] },
+  { id: 'ba-t2', text: 'Water the plants', done: false, rev: 1 }] }] };
 (async () => {
   const { startServer } = await import('../server/node.js');
   ({ sample } = await import('../dist/model.js'));
@@ -5716,6 +5731,7 @@ const baPagesOffline = async page => {
   // [ba] data, sync, store, accessibility and copy
   await run('[ba] Two signed-out tabs: an Undo or an edit in one never deletes what the other added', desktop, baTwoTabs);
   await run('[ba] Slow connection: Undo puts back everything it offered; signing out waits for changes on their way', desktop, baSlowConnection);
+  await run('[ba] Controls and counts say task, in the right number', { ...devices['iPhone 13'], fixture: baWordsDoc }, baTaskWords);
   await run('[ba] Help pages show their logo offline; a monochrome icon for Android', { ...devices['iPhone 13'], expected: /ERR_INTERNET_DISCONNECTED|ERR_FAILED/ }, baPagesOffline);
   if (!process.env.ONLY || /account|sync/i.test(process.env.ONLY)) await accountFlows();
   running.server.close(); previewServer.close();

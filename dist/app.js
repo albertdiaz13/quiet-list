@@ -155,7 +155,7 @@ function countText(list) {
 // A brand-new list greets you with one of these; which one is fixed per list, so it does not flicker.
 const FRESH_WORDS = [
   ['A fresh page', 'What is rattling around in there? Put the first thought down.'],
-  ['Wide open', 'Nothing to do yet, which is the nice part. Add one thing.'],
+  ['Wide open', 'Nothing to do yet, which is the nice part. Add one task.'],
   ['Ready when you are', 'Start small. One thought is plenty.'],
   ['Room to think', 'Empty on purpose. Fill it at your own pace.'],
   ['Clean slate', 'Type above, or pull down, and let it land here.'],
@@ -481,7 +481,7 @@ function stepsChip(task, open) {
   if (open != null) {
     chip.type = 'button'; chip.dataset.fk = 'k:' + task.id;
     chip.setAttribute('aria-expanded', String(open));
-    chip.setAttribute('aria-label', `${steps.length ? `${done} of ${steps.length} steps done` : 'Steps'}, ${task.text}`);
+    chip.setAttribute('aria-label', `${steps.length ? `${done} of ${plural(steps.length, 'step')} done` : 'Steps'}, ${task.text}`);
   }
   return chip;
 }
@@ -563,7 +563,7 @@ function rowEl(task, index, openTasks) {
     card.classList.add('editing');
     const area = el('textarea', 'edit-text');
     area.value = task.text; area.maxLength = 2000; area.rows = 1; area.dataset.fk = 'e:' + task.id;
-    area.setAttribute('aria-label', 'Edit thought'); area.setAttribute('enterkeyhint', 'done');
+    area.setAttribute('aria-label', 'Edit task'); area.setAttribute('enterkeyhint', 'done');
     const tools = el('div', 'edit-tools');
     const tool = (cls, name, text, key, disabled) => {
       const b = el('button', cls); b.type = 'button'; b.dataset.fk = key + ':' + task.id; b.disabled = !!disabled;
@@ -805,7 +805,7 @@ function renderToday(due = dueSummary()) {
   tile.querySelector('.today-names').textContent = soonest.slice(0, 2).map(t => t.text).join(' · ') + (soonest.length > 2 ? ` · +${soonest.length - 2}` : '');
   tile.toggleAttribute('data-late', !!due.overdue);
 }
-// The app's icon on the home screen shows how many things are due today or overdue (where the system allows it).
+// The app's icon on the home screen shows how many tasks are due today or overdue (where the system allows it).
 let shownBadge = -1;
 function updateBadge() {
   if (!('setAppBadge' in navigator)) return;
@@ -2958,7 +2958,7 @@ $('quick-form').addEventListener('submit', event => {
     addTyped(quickListId, input.value, quickWhen.take(), { top: true, throws: true });
     quickCount += 1;
     input.value = '';
-    writeCount($('quick-status'), `Added ${plural(quickCount, 'thought')}. Keep going, or tap Done.`, { roll: true });
+    writeCount($('quick-status'), `Added ${plural(quickCount, 'task')}. Keep going, or tap Done.`, { roll: true });
     ring(input);
     sound.play('add'); buzz(8);
     render({ flip: false, focus: 'none' });
@@ -3491,7 +3491,7 @@ function offerLocalMove() {
   if (local.problem) return;
   const tasks = local.state.lists.reduce((n, l) => n + l.tasks.length, 0), cleared = sweptOf(local.state);
   // (tasks cleared are not copied: the account counts only sweeps it has seen itself, so nobody can hand it a number)
-  $('migrate-text').textContent = `This browser has ${plural(local.state.lists.length, 'list')} with ${plural(tasks, 'item')} saved from before you signed in. Copy them into your account? They are added beside what is already there, and the originals stay in this browser.${cleared ? ` Your ${clearedWords(cleared)} stay with this browser too; your account keeps its own count for rewards.` : ''}`;
+  $('migrate-text').textContent = `This browser has ${plural(local.state.lists.length, 'list')} with ${plural(tasks, 'task')} saved from before you signed in. Copy them into your account? They are added beside what is already there, and the originals stay in this browser.${cleared ? ` Your ${clearedWords(cleared)} stay with this browser too; your account keeps its own count for rewards.` : ''}`;
   $('migrate').hidden = false;
   $('migrate-open').hidden = true;
   if (!settingsDialog.open) { renderAccount(); openSheet(settingsDialog); }
@@ -4424,7 +4424,7 @@ function showUnlock(rungs) {
   $('unlock-kicker').textContent = one ? 'Unlocked' : '';               // (several: the title says it)
   $('unlock-title').textContent = one ? one.name : `${rungs.length} rewards unlocked`;
   $('unlock-text').textContent = one ? UNLOCK_WORDS[one.kind] : 'Use them now, or choose later under Rewards.';
-  $('unlock-at').textContent = `You've cleared ${fmt(sweptOf(state))} tasks.`;
+  $('unlock-at').textContent = `You've cleared ${fmt(sweptOf(state))} ${sweptOf(state) === 1 ? 'task' : 'tasks'}.`;
   $('unlock-use').textContent = one ? 'Use it now' : 'Use them now';
   $('unlock-list').replaceChildren(...rungs.map(rung => {
     const li = el('li');
@@ -4952,7 +4952,7 @@ $('paste-form').addEventListener('submit', event => {
   const lines = [...$('paste-items').children].map(li => li.firstChild.value.trim()).filter(Boolean);
   if (!lines.length) { $('paste-error').textContent = 'Nothing to add yet.'; return; }
   const ops = [...lines].reverse().map(line => ({ type: 'add_item', listId: list.id, id: crypto.randomUUID(), text: line.slice(0, 2000), top: true }));
-  try { act(ops, { toast: `Added ${plural(lines.length, 'thought')}`, undo: true, throws: true }); }
+  try { act(ops, { toast: `Added ${plural(lines.length, 'task')}`, undo: true, throws: true }); }
   catch (error) { $('paste-error').textContent = error.message; render(); return; }
   pasteDialog.close();
   sound.play('add'); buzz(8);
@@ -5125,7 +5125,7 @@ function renderStage() {
     return li;
   }));
   $('focus-done-text').hidden = !finished;
-  $('focus-done-text').textContent = total === 1 ? 'The one thing you picked is finished.' : `All ${total === 2 ? 'two' : 'three'} of the things you picked are finished.`;
+  $('focus-done-text').textContent = total === 1 ? 'The one task you picked is finished.' : `All ${total === 2 ? 'two' : 'three'} of the tasks you picked are finished.`;
   $('focus-end').hidden = $('focus-hide').hidden = finished;
   $('focus-again').hidden = !finished;
 }

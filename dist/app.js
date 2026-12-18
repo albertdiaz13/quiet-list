@@ -3184,7 +3184,9 @@ $('open-settings').addEventListener('click', () => {
   $('cards-' + cardChoice()).checked = true;
   $('size-' + (SIZES.includes(prefs.size) ? prefs.size : 'm')).checked = true;
   syncSurfaceControls();
-  paintLocks();
+  // the padlocks are rebuilt, so only when what they show can have changed (most openings: nothing has)
+  const locks = `${sweptOf(state)} ${themeChoice()} ${sound.pack} ${JSON.stringify(prefs.kept ?? null)}`;
+  if (settingsDialog.locks !== locks) { settingsDialog.locks = locks; paintLocks(); }
   paintLook();
   $('open-trash').textContent = `Recently deleted (${trashOf(state).length})`;
   renderAccount();
@@ -3304,7 +3306,8 @@ function paintLook() {
     if (lock && lock.hidden === locked) lock.hidden = !locked;
   }
   const name = (list, id) => list.find(([key]) => key === id)[1];
-  $('fine-sum').textContent = `${name(THEMES, themeChoice())} · ${name(CARD_STYLES, cardChoice())} · ${surfaceChoice() === 'glass' ? `Frosted glass ${glassLevel()}%` : 'Solid'}`;
+  const sum = `${name(THEMES, themeChoice())} · ${name(CARD_STYLES, cardChoice())} · ${surfaceChoice() === 'glass' ? `Frosted glass ${glassLevel()}%` : 'Solid'}`;
+  if ($('fine-sum').textContent !== sum) $('fine-sum').textContent = sum;
 }
 $('look-choice').addEventListener('change', event => {
   const look = LOOKS.find(l => l.id === event.target.value);

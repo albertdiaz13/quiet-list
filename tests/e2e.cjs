@@ -4703,7 +4703,7 @@ const grandfathered = async page => {
   assert.equal((await states()).supernova, 'use');
   await page.evaluate(() => document.getElementById('rewards-dialog').close()); await page.waitForTimeout(300);
   await page.click('#open-settings'); await page.waitForTimeout(450);
-  assert.deepEqual(await page.$$eval('#theme-choice label[data-locked] input, #sounds-choice label[data-locked] input', list => list.map(i => i.value)), ['arcade', 'blossom', 'moonstone'], 'kept ones wear no lock');
+  assert.deepEqual(await page.$$eval('#theme-choice label[data-locked] input, #sounds-choice label[data-locked] input', list => list.map(i => i.value).sort()), ['arcade', 'blossom', 'moonstone'], 'kept ones wear no lock');
   await fineTune(page);
   await page.check('#theme-jewel', { force: true }); await page.waitForTimeout(150);
   await page.check('#theme-gilt', { force: true }); await page.waitForTimeout(150);

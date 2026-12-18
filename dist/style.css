@@ -1838,11 +1838,15 @@ dialog.sheet.leaving { z-index: 60; pointer-events: none; }
    warm; leaving, the light comes back first and the colour after it. (The element itself never fades: its opacity
    would bring back the colour and the light together.) */
 .moment-scrim {
-  position: absolute; inset: 0; background-color: var(--scrim);
+  position: absolute; inset: 0; background-color: var(--moment-scrim, var(--scrim));
   -webkit-backdrop-filter: saturate(0.2); backdrop-filter: saturate(0.2);
   animation: scrim-drain var(--t-quick) var(--ease-out) backwards, scrim-dim var(--t-enter) ease-out backwards;
   transition: background-color var(--t-quick) ease-out, -webkit-backdrop-filter var(--t-quick) ease-out, backdrop-filter var(--t-quick) ease-out;      /* (turned round while leaving) */
 }
+/* A pale warm room drained and turned down goes dusty: Blossom's mauve and Sunset's rose read as dust and rust. So
+   these two dim toward their own evening instead, a clear plum and a dusk indigo, the way the sky goes after both. */
+:root[data-theme="blossom"] { --moment-scrim: oklch(0.25 0.065 318 / 0.4); }
+:root[data-theme="sunset"] { --moment-scrim: oklch(0.25 0.07 282 / 0.42); }
 @keyframes scrim-drain { from { -webkit-backdrop-filter: saturate(1); backdrop-filter: saturate(1); } }
 @keyframes scrim-dim { from { background-color: transparent; } }
 /* While a card is up, what loops behind it holds still: drained and dimmed it is hardly seen, and every frame it
@@ -1856,7 +1860,7 @@ dialog.sheet.leaving { z-index: 60; pointer-events: none; }
 /* A clean sweep turns the room down further than a sheet does (the noise turned down), and one pass of light crosses
    it: the broom, once. The room stays that way if an unlock card follows. */
 #moment.clean .moment-scrim { overflow: hidden; }
-#moment.clean .moment-scrim::before { content: ""; position: absolute; inset: 0; background: var(--scrim); animation: scrim-in var(--t-enter) ease-out backwards; transition: opacity var(--t-quick) ease-out; }
+#moment.clean .moment-scrim::before { content: ""; position: absolute; inset: 0; background: var(--moment-scrim, var(--scrim)); animation: scrim-in var(--t-enter) ease-out backwards; transition: opacity var(--t-quick) ease-out; }
 #moment[data-face="sweep"] .moment-scrim::after {         /* a narrow band, so the layer that travels is small */
   content: ""; position: absolute; top: -10%; bottom: -10%; left: -70%; width: 60%; pointer-events: none;
   background: linear-gradient(90deg, transparent, oklch(1 0 0 / 0.17) 50%, transparent);

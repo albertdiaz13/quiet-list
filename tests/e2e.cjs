@@ -5617,6 +5617,14 @@ const bvWashes = async page => {
   }
   const hues = Object.values(rooms).map(r => bvOklch(r.accent).h);
   assert.equal(new Set(hues).size, 3, 'Light, Sunset and Blossom each have their own accent');
+  // and on Light's Lists screen a butter list's light is white, not khaki, where it is seen: the corner it glows from
+  await bvTheme(page, 'light');
+  await bvGo(page, '#list-bv-warm'); await page.waitForSelector('#open .row'); await page.waitForTimeout(300);
+  await bvGo(page, '#overview'); await page.waitForSelector('#lists .tile-row'); await page.waitForTimeout(800);
+  for (const [x, y] of [[6, 6], [6, 120], [200, 4]]) {
+    const seen = await bvPixel(page, x, y), [r, g, b] = [1, 3, 5].map(i => parseInt(seen.slice(i, i + 2), 16));
+    assert.ok(b >= Math.min(r, g) - 10, `Light, a butter list current: the room at ${x},${y} has no khaki cast (${seen})`);
+  }
 };
 
 // A theme change lands in one piece: no colour transition replays it, and the veil over it starts thin.

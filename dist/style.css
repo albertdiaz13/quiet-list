@@ -119,6 +119,14 @@
   color-scheme: light;
 }
 :root[data-theme="light"][data-surface="glass"] { --glow-strength: 0.9; }
+/* A yellow list's light thinned over Light's violet porcelain goes khaki, so in Light's glow and drift the yellows
+   (marigold to lime) give white light rather than pigment, as the dark rooms' washes do; other lists keep their colour. */
+:root[data-theme="light"], :root[data-theme="light"] .hue, :root[data-theme="light"] :where(#list) { --glow-lc: 0.88 calc(0.07 * (1 - 0.9 * max(0, cos((var(--h) - 100) * 2deg)))); }
+:root[data-theme="light"] #home {
+  --drift-1: oklch(0.88 calc(0.07 * (1 - 0.9 * max(0, cos((var(--a1, 292) - 100) * 2deg)))) var(--a1, 292) / 0.5);
+  --drift-2: oklch(0.88 calc(0.07 * (1 - 0.9 * max(0, cos((var(--a2, 200) - 100) * 2deg)))) var(--a2, 200) / 0.42);
+  --drift-3: oklch(0.88 calc(0.07 * (1 - 0.9 * max(0, cos((var(--a3, 12) - 100) * 2deg)))) var(--a3, 12) / 0.38);
+}
 :root:is([data-theme="light"], [data-theme="sunset"], [data-theme="blossom"], [data-theme="moonstone"]) { --glint: oklch(1 0 0 / 0.75); }      /* light passing over a pale card is white, never grey */
 @supports (transition-timing-function: linear(0, 1)) { :root {
   --spring-snap: linear(0, 0.024 3%, 0.104 6.8%, 0.198 10%, 0.534 20.5%, 0.711 27.3%, 0.833 33.5%, 0.92 40.3%, 0.981 48.5%, 1.01 58.5%, 1.015 69.5%, 1);

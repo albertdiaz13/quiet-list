@@ -84,6 +84,7 @@ export async function api(method, path, body, headers = {}) {
 export function createAccountSync({ storage, onChange, onStatus, onSignedOut = () => {} }) {
   let username = null, base = null, version = 0, queue = [];
   let held = false, sending = false, online = true, signedOut = false, retry = 0;
+  let sent = Promise.resolve();            // settles when the request in flight (if any) has been answered
   // Sends in a row that did not get through, and the moment before which the server is not sent to again after it
   // answered "busy" or failed (only a request someone makes on purpose goes sooner).
   let failures = 0, pauseUntil = 0;
@@ -125,23 +126,25 @@ export function createAccountSync({ storage, onChange, onStatus, onSignedOut = (
     if (sending || held || !queue.length || !active() || signedOut) return;
     if (!eager && Date.now() < pauseUntil) { later(pauseUntil - Date.now()); return; }
     sending = true; report();
+    let answered;
+    sent = new Promise(resolve => { answered = resolve; });
     const batch = queue.slice(0, 100);
-    const sent = new Set(batch.map(entry => entry.opId));
+    const ids = new Set(batch.map(entry => entry.opId));
     let missed = null;                       // why it did not get through: the server's answer, or {} for no answer at all
     try {
       const result = await api('POST', '/api/ops', { ops: batch }, whose());
       reached(true);
       if (result.status === 401) refused(result.data);
       else if (result.ok && result.data?.doc) {
-        queue = queue.filter(entry => !sent.has(entry.opId));
+        queue = queue.filter(entry => !ids.has(entry.opId));
         base = result.data.doc; version = result.data.version;
         persist(); onChange();
       } else if (result.status >= 400 && result.status < 500 && ![408, 409, 429].includes(result.status)) {
-        queue = queue.filter(entry => !sent.has(entry.opId));   // the server will never accept these; do not wedge the queue
+        queue = queue.filter(entry => !ids.has(entry.opId));   // the server will never accept these; do not wedge the queue
         persist(); onChange();
       } else missed = result;                                    // busy, or failing: these are tried again, later
     } catch { reached(false); missed = {}; }
-    sending = false; report();
+    sending = false; answered(); report();
     const more = queue.length && !held && !signedOut;
     if (missed) {
       const wait = retryDelay(++failures, missed.retryAfter);
@@ -202,8 +205,26 @@ export function createAccountSync({ storage, onChange, onStatus, onSignedOut = (
       clearTimeout(retry);
       retry = setTimeout(flush, 250);
     },
-    mark: () => queue.length,
-    rewind(length) { queue.length = Math.min(queue.length, length); persist(); report(); },
+    // Undo's bookmark: the last change waiting when it was offered. Changes before it may be confirmed (and leave the
+    // queue) while the offer is on screen, so a position would point at the wrong change; an id does not. Once the
+    // bookmark itself has been sent, everything still waiting came after it.
+    mark: () => queue.at(-1)?.opId ?? null,
+    rewind(mark) {
+      queue.length = mark == null ? 0 : queue.findIndex(entry => entry.opId === mark) + 1;
+      persist(); report();
+    },
+    // Sends everything waiting, Undo's offer included, and waits for the answers (a request already in flight
+    // too). Resolves with how many changes are still waiting: 0 unless the server could not be reached or refused.
+    async settle() {
+      held = false;
+      for (let round = 0; round < 50 && queue.length && active() && !signedOut; round++) {
+        if (sending) { await sent; continue; }
+        const before = queue.length;
+        await flush({ eager: true });
+        if (queue.length >= before) break;                     // it did not get through: say so rather than wait
+      }
+      return queue.length;
+    },
     // While an Undo offer is on screen nothing is sent, so undoing is just forgetting the change.
     hold(value) { held = value; if (!held) flush(); },
     stop({ forget = false } = {}) {

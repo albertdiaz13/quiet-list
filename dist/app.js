@@ -3510,7 +3510,7 @@ const accountTools = createAccountTools({
   status: settingsStatus,
   ownLists: backupDoc,
   localLists: () => (localListsExist() ? store.load() : null),
-  settle: async () => { await sync.flush(); return sync.pending(); },
+  settle: () => { hideToast(); return sync.settle(); },
   keepReminders() { if (prefs.pushOn && pushReady() && Notification.permission === 'granted') ensureReminders(); },
   // Signed in again after a forgotten password.
   async enter(username) {
@@ -3571,9 +3571,19 @@ $('login-form').addEventListener('submit', async event => {
     error.textContent = 'Could not reach the server. Check the connection and try again.';
   } finally { submit.disabled = false; submit.textContent = signingUp ? 'Create account' : 'Sign in'; }
 });
+// Said when changes made here could not be sent, so letting go of the account now would lose them.
+function notReached(waiting, next) {
+  return `${plural(waiting, 'change')} ${waiting === 1 ? 'has' : 'have'} not reached your account yet. ${next} Signing out now would lose ${waiting === 1 ? 'it' : 'them'}.`;
+}
 $('logout').addEventListener('click', async () => {
-  await sync.flush();
-  if (sync.pending()) { settingsStatus(`${plural(sync.pending(), 'change')} have not reached your account yet. Reconnect, then sign out, or they would be lost.`); return; }
+  // Changes still on their way (and what an Undo offer was holding back) are sent first, and their answers waited for.
+  const logout = $('logout');
+  if (logout.disabled) return;
+  hideToast();
+  if (sync.pending()) settingsStatus(`Sending ${plural(sync.pending(), 'change')} to your account first…`);
+  logout.disabled = true;
+  const waiting = await sync.settle().finally(() => { logout.disabled = false; });
+  if (waiting) { settingsStatus(notReached(waiting, 'Check the connection, then sign out again.')); return; }
   // This device stops getting the account's reminders.
   try {
     const subscription = pushReady() ? await navigator.serviceWorker.ready.then(r => r.pushManager.getSubscription()) : null;

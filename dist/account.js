@@ -256,7 +256,7 @@ export function createAccountTools(app) {
       const me = signedInAs();
       if (!me) return;
       const waiting = await app.settle();
-      if (waiting) return fail(`${waiting} change${waiting === 1 ? ' has' : 's have'} not reached your account yet. Reconnect, then try again, or they would be lost.`);
+      if (waiting) return fail(`${waiting} change${waiting === 1 ? ' has' : 's have'} not reached your account yet. Reconnect, then try again, or ${waiting === 1 ? 'it' : 'they'} would be lost.`);
       if (!(await post('/api/account/signout-all', undefined, me))) return;
       await app.leave();
       aside.drop();                 // the server answered as this account just now, so no earlier deletion went through

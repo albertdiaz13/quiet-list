@@ -5,7 +5,7 @@ import test, { mock } from 'node:test';
 import assert from 'node:assert/strict';
 import { pollDelay, createPoller, createAccountSync, retryDelay, POLL_ACTIVE_MS, POLL_IDLE_MS, ACTIVE_FOR_MS, RETRY_FIRST_MS, RETRY_MOST_MS } from '../dist/sync.js';
 import { listsToKeep, createAside, APP_VERSION } from '../dist/account.js';
-import { validate, sample, LIMITS } from '../dist/model.js';
+import { validate, sample, LIMITS, applyOp } from '../dist/model.js';
 
 test('poll schedule: 8 seconds while someone is active, 30 after a quiet minute, nothing while hidden or offline', () => {
   assert.equal(POLL_ACTIVE_MS, 8000);
@@ -236,6 +236,50 @@ test('sync names the account it holds, and a session that turns out to be someon
   for (let i = 0; i < 20 && sync.pending(); i++) await new Promise(resolve => setImmediate(resolve));      // begin() sends without waiting
   assert.deepEqual(sent.slice(before).map(r => [r.path, r.user]), [['/api/state', 'ada'], ['/api/ops', 'ada']]);
   assert.equal(sync.pending(), 0);
+  sync.stop();
+});
+
+test('on a slow connection, Undo takes back everything it offered, and settling waits for changes already on their way', async t => {
+  globalThis.window = new EventTarget();
+  globalThis.document = Object.assign(new EventTarget(), { visibilityState: 'visible' });
+  t.after(() => { delete globalThis.window; delete globalThis.document; });
+  const memory = new Map();
+  const storage = { getItem: key => (memory.has(key) ? memory.get(key) : null), setItem: (key, value) => { memory.set(key, String(value)); }, removeItem: key => { memory.delete(key); } };
+  let server = doc([list('ada-1', 'Ada\'s list', [['t-1', 'Keep me']])]), version = 2;
+  const gates = [];                          // each send waits here until the test lets it through: a slow connection
+  t.mock.method(globalThis, 'fetch', async (path, init) => {
+    const reply = body => new Response(JSON.stringify(body), { status: 200, headers: { 'content-type': 'application/json' } });
+    if (path === '/api/state') return reply({ version, doc: server });
+    await new Promise(resolve => gates.push(resolve));
+    for (const { op } of JSON.parse(init.body).ops) applyOp(server, op);
+    return reply({ version: ++version, doc: server, results: [] });
+  });
+  const tick = async () => { for (let i = 0; i < 6; i++) await new Promise(resolve => setImmediate(resolve)); };
+  const sync = createAccountSync({ storage, onChange: () => {}, onStatus: () => {} });
+  assert.equal(await sync.begin('ada'), true);
+  // a first change is on its way when the person deletes a task with Undo on offer
+  sync.record([{ type: 'add_item', listId: 'ada-1', id: 't-2', text: 'Sent first' }]);
+  sync.flush(); await tick();
+  assert.equal(gates.length, 1, '(the first change is in flight)');
+  const mark = sync.mark();
+  sync.record([{ type: 'delete_item', listId: 'ada-1', itemId: 't-1' }]);
+  sync.hold(true);
+  gates.shift()(); await tick();              // the first change is confirmed while the offer is on screen
+  assert.equal(sync.pending(), 1, '(the delete waits behind the offer)');
+  sync.rewind(mark);
+  assert.equal(sync.pending(), 0, 'Undo forgets the delete it offered, even though the queue moved under it');
+  assert.deepEqual(sync.current().lists[0].tasks.map(task => task.text), ['Keep me', 'Sent first']);
+  sync.hold(false);
+  // settling (signing out) waits for a change that is already on its way, instead of calling it lost
+  sync.record([{ type: 'add_item', listId: 'ada-1', id: 't-3', text: 'On its way' }]);
+  sync.flush(); await tick();
+  let waiting = null;
+  sync.settle().then(left => { waiting = left; });
+  await tick();
+  assert.equal(waiting, null, 'it waits for the answer');
+  gates.shift()(); await tick();
+  assert.equal(waiting, 0, 'and then nothing is waiting');
+  assert.ok(server.lists[0].tasks.some(task => task.text === 'On its way'));
   sync.stop();
 });
 

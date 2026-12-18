@@ -961,7 +961,19 @@ legend b { color: var(--ink); font-weight: 800; }
 .slider-row input { width: 100%; height: 44px; margin: 0; accent-color: var(--accent); cursor: pointer; }
 .slider-row.off { opacity: 0.45; }
 details { margin-top: 18px; }
-summary { min-height: 44px; display: flex; align-items: center; cursor: pointer; font-weight: 700; color: var(--muted); border-radius: 10px; }
+summary {
+  min-height: 44px; display: flex; align-items: center; gap: 10px; margin: 0 -10px; padding: 0 10px; list-style: none; cursor: pointer;
+  font-weight: 700; color: var(--ink); border-radius: 12px; transition: background-color var(--t-quick);
+}
+summary::-webkit-details-marker { display: none; }
+/* a disclosure, said the way the done toggle says it: a chevron that turns down as it opens */
+summary::before {
+  content: ""; flex: none; width: 7px; height: 7px; margin: 0 2px 0 3px; border: solid var(--muted); border-width: 0 2.4px 2.4px 0;
+  transform: rotate(-45deg); transition: transform var(--t-quick) var(--ease-out);
+}
+details[open] > summary::before { transform: rotate(45deg) translate(-2px, -2px); }
+summary:is(:active, [data-pressed]) { background: oklch(var(--ink-lc) var(--h) / 0.08); transition-duration: var(--t-press); }
+@media (hover: hover) and (pointer: fine) { summary:hover { background: oklch(var(--ink-lc) var(--h) / 0.08); } }
 .keys { display: grid; grid-template-columns: auto 1fr; gap: 8px 14px; font-size: 0.875rem; line-height: 1.5; padding: 4px 0 8px; }
 .keys dt { font-weight: 700; }
 .keys dd { color: var(--muted); }

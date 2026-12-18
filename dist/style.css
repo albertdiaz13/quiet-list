@@ -1869,8 +1869,8 @@ dialog.sheet.leaving { z-index: 60; pointer-events: none; }
 }
 /* A pale warm room drained and turned down goes dusty: Blossom's mauve and Sunset's rose read as dust and rust. So
    these two dim toward their own evening instead, a clear plum and a dusk indigo, the way the sky goes after both. */
-:root[data-theme="blossom"] { --moment-scrim: oklch(0.25 0.065 318 / 0.4); }
-:root[data-theme="sunset"] { --moment-scrim: oklch(0.25 0.07 282 / 0.42); }
+:root[data-theme="blossom"] { --moment-scrim: oklch(0.26 0.12 318 / 0.4); }
+:root[data-theme="sunset"] { --moment-scrim: oklch(0.25 0.11 282 / 0.42); }
 @keyframes scrim-drain { from { -webkit-backdrop-filter: saturate(1); backdrop-filter: saturate(1); } }
 @keyframes scrim-dim { from { background-color: transparent; } }
 /* While a card is up, what loops behind it holds still: drained and dimmed it is hardly seen, and every frame it

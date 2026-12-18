@@ -5701,8 +5701,11 @@ const bvMarks = async page => {
     await bvTheme(page, theme);
     await bvGo(page, '#list-bv-done'); await page.waitForSelector('#clear-done'); await page.waitForTimeout(400);
     await page.tap('#clear-done'); await page.waitForSelector('#moment .moment-scrim'); await page.waitForTimeout(500);
-    const dim = bvOklch(await page.evaluate(() => getComputedStyle(document.querySelector('#moment .moment-scrim')).backgroundColor));
-    assert.ok(dim && dim.h > 270 && dim.h < 330 && dim.c >= 0.05, `${theme}: the room dims to a clear evening colour (${JSON.stringify(dim)})`);
+    for (const [x, y] of [[4, 520], [386, 420]]) {        // what is seen beside the card, through the drained room, not the scrim's own colour
+      const seen = await bvPixel(page, x, y);
+      const dim = bvOklch(await page.evaluate(hex => { const probe = document.createElement('i'); probe.style.color = `oklch(from ${hex} l c h)`; document.body.append(probe); const seen = getComputedStyle(probe).color; probe.remove(); return seen; }, seen));
+      assert.ok(dim && dim.h > 270 && dim.h < 335 && dim.c >= 0.06, `${theme}: the room dims to a clear evening colour, seen at ${x},${y} (${seen}: ${JSON.stringify(dim)})`);
+    }
     await page.keyboard.press('Control+z'); await page.waitForTimeout(600);
   }
 };

@@ -34,6 +34,7 @@
   --on-tile-lc: 0.99 0.008;
   --danger: oklch(0.72 0.17 22);
   --on-danger: oklch(0.16 0.04 22);
+  --flame: oklch(0.72 0.2 45);      /* the streak's flame, in the chip and in Rewards */
   --edge-lc: 1 0; --edge-a: 0.1;               /* hairline around a surface */
   --shine: oklch(1 0 0 / 0.07);
   --glow-strength: 0.3;
@@ -92,8 +93,8 @@
   --frost: blur(calc(12px + var(--glass) * 16px)) saturate(1.5);
   --glow-strength: 0.5;             /* a little more light in the room, so the glass has something to hold */
 }
-:root[data-theme="light"] {
-  --room-hue: initial; --glow-1: initial; --glow-2: initial; --drift-1: initial; --drift-2: initial; --drift-3: initial;
+:root[data-theme="light"] {        /* Light: porcelain with violet ink, its own room whatever the list (a warm list once turned it khaki); the list's colour is in its light */
+  --room-hue: 290; --accent-h: 290; --glow-1: initial; --glow-2: initial; --drift-1: initial; --drift-2: initial; --drift-3: initial;
   --bg-lc: 0.962 0.012;
   --glow-lc: 0.88 0.07;
   --surface-lc: 0.992 0.004;
@@ -118,6 +119,14 @@
   color-scheme: light;
 }
 :root[data-theme="light"][data-surface="glass"] { --glow-strength: 0.9; }
+/* A yellow list's light thinned over Light's violet porcelain goes khaki, so in Light's glow and drift the yellows
+   (marigold to lime) give white light rather than pigment, as the dark rooms' washes do; other lists keep their colour. */
+:root[data-theme="light"], :root[data-theme="light"] .hue, :root[data-theme="light"] :where(#list) { --glow-lc: 0.88 calc(0.07 * (1 - 0.9 * max(0, cos((var(--h) - 100) * 2deg)))); }
+:root[data-theme="light"] #home {
+  --drift-1: oklch(0.88 calc(0.07 * (1 - 0.9 * max(0, cos((var(--a1, 292) - 100) * 2deg)))) var(--a1, 292) / 0.5);
+  --drift-2: oklch(0.88 calc(0.07 * (1 - 0.9 * max(0, cos((var(--a2, 200) - 100) * 2deg)))) var(--a2, 200) / 0.42);
+  --drift-3: oklch(0.88 calc(0.07 * (1 - 0.9 * max(0, cos((var(--a3, 12) - 100) * 2deg)))) var(--a3, 12) / 0.38);
+}
 :root:is([data-theme="light"], [data-theme="sunset"], [data-theme="blossom"], [data-theme="moonstone"]) { --glint: oklch(1 0 0 / 0.75); }      /* light passing over a pale card is white, never grey */
 @supports (transition-timing-function: linear(0, 1)) { :root {
   --spring-snap: linear(0, 0.024 3%, 0.104 6.8%, 0.198 10%, 0.534 20.5%, 0.711 27.3%, 0.833 33.5%, 0.92 40.3%, 0.981 48.5%, 1.01 58.5%, 1.015 69.5%, 1);
@@ -198,8 +207,8 @@
   --lift: inset 0 1px 0 var(--shine), 0 22px 44px -12px oklch(0 0 0 / 0.9), 0 0 0 1px oklch(0.86 0.115 88 / 0.3);
   --scrim: oklch(0 0 0 / 0.72); --pa-floor: 0.9;      /* black stays black: no sepia from the lists behind a sheet */
 }
-:root[data-theme="sunset"] {          /* Sunset Lacquer: warm dusk, bright and glossy */
-  --room-hue: initial; --glow-1: initial; --glow-2: initial; --drift-1: initial; --drift-2: initial; --drift-3: initial;
+:root[data-theme="sunset"] {          /* Sunset Lacquer: warm dusk, bright and glossy, with lacquer-red marks; its own room whatever the list */
+  --room-hue: 45; --accent-h: 25; --glow-1: initial; --glow-2: initial; --drift-1: initial; --drift-2: initial; --drift-3: initial;
   --bg-lc: 0.94 0.035; --glow-lc: 0.84 0.1; --surface-lc: 0.992 0.006; --surface-hi-lc: 1 0; --surface-lo-lc: 0.975 0.012;
   --sunk-lc: 0.92 0.028; --line-lc: 0.8 0.05; --ink-lc: 0.2 0.04; --muted-lc: 0.4 0.045;
   --accent-lc: 0.45 0.19; --on-accent-lc: 0.99 0.008;
@@ -232,6 +241,7 @@
   --on-tile: oklch(clamp(0.2, calc((0.62 - var(--tint-l)) * 1000), 0.99) calc(var(--tint-c) * 0.3) var(--h));
   --jewel: linear-gradient(160deg, var(--tile), var(--tile2));
   --jewel-glow: oklch(var(--tint-l) var(--tint-c) var(--h) / 0.35);         /* coloured light cast below a mark; always used with an offset */
+  --bar-top: var(--tile);           /* what an open list's header shows under the status bar: the phone's toolbar and status bar take it */
   /* the same surfaces, as the material chosen in Settings */
   --card: oklch(var(--surface-lc) var(--room-hue, var(--h)) / var(--sa));
   --chrome: oklch(var(--surface-hi-lc) var(--room-hue, var(--h)) / var(--ca));
@@ -242,6 +252,14 @@
     radial-gradient(90% 46% at 108% 104%, var(--glow-2, oklch(var(--glow-lc) calc(var(--h) + 36) / calc(var(--glow-strength) * 0.5))), transparent 68%),
     var(--bg);
 }
+/* What a chosen thing is washed with on the dark rooms (a Today chip, a due preset, a Repeat choice, a search match).
+   A warm colour thinned over a dark room is brown, khaki or olive, so the warmer the list's hue the more the wash
+   turns to light rather than pigment (as Black Gold's does); the colour stays in the rim. Cool hues keep theirs. */
+:root:is([data-theme="jewel"], [data-theme="noir"], [data-theme="neon"], [data-theme="aurora"], [data-theme="deepsea"]),
+:root:is([data-theme="jewel"], [data-theme="noir"], [data-theme="neon"], [data-theme="aurora"], [data-theme="deepsea"]) :is(.hue, :where(#list)) {
+  --fill-lc: 0.87 calc(var(--fill-c, 0.12) * (1 - 0.85 * max(0, cos((var(--accent-h, var(--h)) - 85) * 1deg))));
+}
+:root[data-theme="neon"] { --fill-c: 0.2; }
 :root[data-theme="aurora"], :root[data-theme="aurora"] .hue, :root[data-theme="aurora"] :where(#list) {
   --room:
     radial-gradient(120% 55% at 0% 0%, oklch(0.55 0.14 165 / 0.36), transparent 62%),
@@ -296,7 +314,7 @@
 :root[data-theme="sunset"], :root[data-theme="sunset"] .hue, :root[data-theme="sunset"] :where(#list) {
   --room:
     radial-gradient(110% 50% at 10% -6%, oklch(var(--glow-lc) var(--h) / var(--glow-strength)), transparent 60%),
-    linear-gradient(172deg, oklch(0.955 0.045 75), oklch(0.91 0.065 35) 48%, oklch(0.87 0.075 345));
+    linear-gradient(172deg, oklch(0.955 0.045 78), oklch(0.915 0.068 48) 48%, oklch(0.875 0.08 22));      /* gold to apricot to coral: a dusk, never Blossom's pink */
 }
 /* Deep Sea: every card is lit from above, as things are under water, and a list's header floats on the
    water with a line of cyan light where it meets it. */
@@ -346,9 +364,14 @@
 :root[data-theme="gilt"] #home::before { display: none; }       /* nothing drifts in a black room; the one light is still */
 :root[data-theme="gilt"] :is(:is(#list, .pane.ghost) > .bar, .morph-plate) {
   --ink: oklch(var(--ink-lc) var(--room-hue)); --muted: oklch(var(--muted-lc) var(--room-hue)); color: var(--ink);
-  background: linear-gradient(180deg, oklch(0.21 0.014 88), oklch(0.11 0.007 88) 58%, oklch(0.075 0.004 88));
-  box-shadow: inset 0 -1.5px 0 oklch(0.86 0.115 88 / 0.8), 0 16px 34px -20px oklch(var(--tint-l) var(--tint-c) var(--h) / 0.9);
+  /* lacquer that is nearly the room's own black, edged by one hairline of gold that catches the light in the middle
+     and fades before the corners (a full rim drawn round the curve read as a heavy bowl); no coloured haze below it */
+  background:
+    linear-gradient(90deg, transparent 6%, oklch(0.86 0.115 88 / 0.5) 24%, oklch(0.93 0.1 92) 50%, oklch(0.86 0.115 88 / 0.5) 76%, transparent 94%) bottom / 100% 1px no-repeat,
+    linear-gradient(180deg, oklch(0.165 0.011 88), oklch(0.095 0.006 88) 58%, oklch(0.06 0.003 88));
+  box-shadow: 0 14px 26px -20px oklch(0.86 0.115 88 / 0.32);
 }
+:root[data-theme="gilt"] :where(#list) { --bar-top: oklch(0.165 0.011 88); }
 :root[data-theme="gilt"] :is(#list, .pane.ghost) > .bar .title { color: oklch(0.9 0.1 90); }
 :root[data-theme="gilt"] :is(#list, .pane.ghost) > .bar .title:not(.has-icon)::before { box-shadow: inset 0 1px 0 oklch(1 0 0 / 0.35), 0 0 12px 1px var(--jewel-glow); }
 :root[data-theme="gilt"] :is(#list, .pane.ghost) > .bar .dock-btn.primary { background: var(--jewel); color: var(--on-tile); }
@@ -391,6 +414,18 @@ body {
 body::after {
   content: ""; position: fixed; inset: 0; z-index: 50; pointer-events: none; opacity: calc(var(--grain) * 0.6);
   background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='160' height='160'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.9' numOctaves='2' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='160' height='160' filter='url(%23n)'/%3E%3C/svg%3E");
+}
+/* The iPhone home-screen app keeps white status-bar words whatever is under them (the style it was added with stays).
+   Under a pale top (script: paleTop) a band of that colour turned down lies behind them, as a darker shade of a
+   toolbar does, so they read. Only there: an Android installed app and the App Store app pick dark words themselves,
+   and where the top inset is 0 the band is not there at all. */
+@supports (-webkit-touch-callout: none) {
+  @media (display-mode: standalone) {
+    :root[data-pale-top]:not([data-native]) :is(body, dialog.stage)::before {
+      content: ""; position: fixed; top: 0; left: 0; right: 0; height: var(--sat); z-index: 49; pointer-events: none;
+      background: linear-gradient(var(--bar-band) 70%, transparent);
+    }
+  }
 }
 ::selection { background: oklch(var(--fill-lc, var(--accent-lc)) var(--accent-h, var(--h)) / 0.35); color: var(--ink); }
 input, textarea { caret-color: var(--accent); }
@@ -495,7 +530,7 @@ kbd { font: 600 0.8em var(--font-body); padding: 1px 6px; border-radius: 6px; ba
 @keyframes chip-in { from { opacity: 0; transform: translateY(-6px) scale(0.9); } 40% { opacity: 1; } }
 .pulse-chip svg { width: 17px; height: 17px; }
 .pulse-chip.done svg { color: var(--accent); }
-.pulse-chip.streak svg { color: oklch(0.72 0.2 45); transform-origin: 50% 90%; animation: flicker 2.4s ease-in-out 2; }
+.pulse-chip.streak svg { color: var(--flame); transform-origin: 50% 90%; animation: flicker 2.4s ease-in-out 2; }
 .pulse-chip.streak[data-hot="1"] { background: oklch(0.7 0.18 45 / 0.16); border-color: oklch(0.72 0.18 45 / 0.4); }
 .pulse-chip.streak[data-hot="2"] { background: linear-gradient(100deg, oklch(0.7 0.2 35 / 0.24), oklch(0.75 0.18 75 / 0.24)); border-color: oklch(0.75 0.18 55 / 0.55); box-shadow: 0 0 16px -4px oklch(0.72 0.2 45 / 0.6); }
 /* the streak chip opens Rewards, where the week is: pressed like the count beside it, with the same full-size target */
@@ -527,6 +562,12 @@ button.pulse-chip.streak:is(:active, [data-pressed]) { transform: scale(var(--pr
 .brand { flex: 1; display: flex; align-items: center; gap: 10px;
   font: 700 1.375rem/1 var(--font-display); letter-spacing: -0.02em; }
 .mark { width: 32px; height: 32px; }
+/* The mark is light catching metal: on a pale room its cream highlight would vanish into the room, so there the
+   metal is the same gold running to rose, a few steps deeper, and it keeps its shape against pearl and porcelain. */
+:root:is([data-theme="light"], [data-theme="sunset"], [data-theme="blossom"], [data-theme="moonstone"]) #g-metal stop:nth-child(1) { stop-color: #ffbe45; }
+:root:is([data-theme="light"], [data-theme="sunset"], [data-theme="blossom"], [data-theme="moonstone"]) #g-metal stop:nth-child(2) { stop-color: #fb9a2f; }
+:root:is([data-theme="light"], [data-theme="sunset"], [data-theme="blossom"], [data-theme="moonstone"]) #g-metal stop:nth-child(3) { stop-color: #f26a4f; }
+:root:is([data-theme="light"], [data-theme="sunset"], [data-theme="blossom"], [data-theme="moonstone"]) #g-metal stop:nth-child(4) { stop-color: #e2458a; }
 .tiles { display: grid; gap: 8px; }
 .tile-row { position: relative; border-radius: var(--r-tile); }
 .tile {
@@ -619,6 +660,11 @@ button.pulse-chip.streak:is(:active, [data-pressed]) { transform: scale(var(--pr
 .title.has-icon { padding-left: 1.45em; }
 .title.has-icon::before { content: attr(data-icon); width: auto; height: auto; top: 0; margin: 0; background: none; box-shadow: none; font-size: 0.92em; line-height: 1.2; }
 .title.has-icon.pop::before { animation: icon-pop var(--t-pop) var(--spring-pop); }        /* only when the icon was just chosen, never when a list merely comes into view */
+/* An open list's header is its colour already, so a dot of that colour there says nothing (and could not be seen):
+   without an icon the title and its count start at the edge. Black Gold keeps the dot, one of its three small lights. */
+:root:not([data-theme="gilt"]) :is(#list, .pane.ghost) > .bar .title:not(.has-icon) { padding-left: 0; }
+:root:not([data-theme="gilt"]) :is(#list, .pane.ghost) > .bar .title:not(.has-icon)::before { content: none; }
+:root:not([data-theme="gilt"]) :is(#list, .pane.ghost) > .bar .title:not(.has-icon) + .count { padding-left: 0; }
 @keyframes icon-pop { from { transform: scale(0.5) rotate(-25deg); } }
 .count { display: flex; align-items: center; gap: 6px; padding-left: 22px; font-size: 0.875rem; font-weight: 500; color: var(--muted); margin-top: 3px; font-variant-numeric: tabular-nums; }
 .count svg { width: 16px; height: 16px; }
@@ -975,7 +1021,19 @@ legend b { color: var(--ink); font-weight: 800; }
 .slider-row input { width: 100%; height: 44px; margin: 0; accent-color: var(--accent); cursor: pointer; }
 .slider-row.off { opacity: 0.45; }
 details { margin-top: 18px; }
-summary { min-height: 44px; display: flex; align-items: center; cursor: pointer; font-weight: 700; color: var(--muted); border-radius: 10px; }
+summary {
+  min-height: 44px; display: flex; align-items: center; gap: 10px; margin: 0 -10px; padding: 0 10px; list-style: none; cursor: pointer;
+  font-weight: 700; color: var(--ink); border-radius: 12px; transition: background-color var(--t-quick);
+}
+summary::-webkit-details-marker { display: none; }
+/* a disclosure, said the way the done toggle says it: a chevron that turns down as it opens */
+summary::before {
+  content: ""; flex: none; width: 7px; height: 7px; margin: 0 2px 0 3px; border: solid var(--muted); border-width: 0 2.4px 2.4px 0;
+  transform: rotate(-45deg); transition: transform var(--t-quick) var(--ease-out);
+}
+details[open] > summary::before { transform: rotate(45deg) translate(-2px, -2px); }
+summary:is(:active, [data-pressed]) { background: oklch(var(--ink-lc) var(--h) / 0.08); transition-duration: var(--t-press); }
+@media (hover: hover) and (pointer: fine) { summary:hover { background: oklch(var(--ink-lc) var(--h) / 0.08); } }
 
 /* ---------- Settings, grouped: Look, Sound and feel, Lists, Reminders, Account and sync, Advanced, About ---------- */
 /* A group's own parts (Manage account, Backup, Assistants) are labelled quietly under its title. */
@@ -994,6 +1052,7 @@ summary { min-height: 44px; display: flex; align-items: center; cursor: pointer;
 #advanced-title .disclose { min-height: 44px; font: inherit; }
 #about summary { justify-content: space-between; list-style: none; }      /* (the help in About opens the same way, with the same chevron) */
 #about summary::-webkit-details-marker { display: none; }
+#about summary::before { content: none; }       /* (in Settings the chevron sits at the right, in line with Fine-tune's and Privacy's) */
 #about summary::after { content: ""; width: 8px; height: 8px; margin-right: 23px; border: solid currentColor; border-width: 0 2.4px 2.4px 0; transform: rotate(-45deg); }
 /* A chevron on a plain row (Advanced, the help in About) sits in line with those inside the row cards below it
    (Fine-tune, Privacy): a card's border and padding (17px) plus the chevron's own 6px. */
@@ -1599,6 +1658,12 @@ dialog.stage::backdrop { background: var(--bg); animation: scrim-in var(--t-quic
 .pane > .morph-plate { z-index: 2; }                                  /* over the rows, which rise in or fade out beneath it, */
 .pane.morphing > .bar { z-index: 3; }                                 /* and under the header's own words and buttons */
 .pane > .morph-room { inset: 0; background: var(--room); }
+/* Where the toolbar is drawn above the page (Android, an installed desktop window) it is the room's ground: the
+   room's light comes in just below it rather than meeting it at a seam. (On iPhone the page runs under the bar.) */
+@supports not (-webkit-touch-callout: none) {
+  .pane > .morph-room, dialog.stage { background: linear-gradient(var(--bg), transparent 32px), var(--room); }
+  #home > .bar { background: linear-gradient(var(--bg), transparent 32px); }      /* (over the drifting light too) */
+}
 .pane > .morph-plate { left: 0; top: 0; padding: 0; margin: 0; transform-origin: 0 0; will-change: transform; overflow: hidden; }      /* (the header's paint, not its spacing) */
 /* the tile's own paint over the plate at the tile's end of the move: where a theme paints the two differently
    (Black Gold), the colour is carried across rather than cut */
@@ -1736,6 +1801,7 @@ fieldset:has(> .segmented) { container-type: inline-size; }
 @media (max-width: 899.98px) { #app[data-view="list"] #home::before { animation-play-state: paused; } }
 body.sheet-up #home::before { animation-play-state: paused; }
 /* A new look dissolves in from the old room's colour (script: swapLook). It lets every touch through. */
+:root.relooking, :root.relooking *, :root.relooking ::before, :root.relooking ::after { transition: none !important; }      /* a theme landing (swapLook) */
 .look-veil { position: fixed; inset: 0; width: auto; height: auto; max-width: none; max-height: none; margin: 0; padding: 0; border: 0; pointer-events: none; }
 /* copies that stand in for a moment: a card closing up (row-copy), a tile or the Today tile leaving (leaving-copy) */
 .row-copy, .leaving-copy { z-index: 4; pointer-events: none; list-style: none; }
@@ -1931,11 +1997,15 @@ dialog.sheet.leaving { z-index: 60; pointer-events: none; }
    warm; leaving, the light comes back first and the colour after it. (The element itself never fades: its opacity
    would bring back the colour and the light together.) */
 .moment-scrim {
-  position: absolute; inset: 0; background-color: var(--scrim);
+  position: absolute; inset: 0; background-color: var(--moment-scrim, var(--scrim));
   -webkit-backdrop-filter: saturate(0.2); backdrop-filter: saturate(0.2);
   animation: scrim-drain var(--t-quick) var(--ease-out) backwards, scrim-dim var(--t-enter) ease-out backwards;
   transition: background-color var(--t-quick) ease-out, -webkit-backdrop-filter var(--t-quick) ease-out, backdrop-filter var(--t-quick) ease-out;      /* (turned round while leaving) */
 }
+/* A pale warm room drained and turned down goes dusty: Blossom's mauve and Sunset's rose read as dust and rust. So
+   these two dim toward their own evening instead, a clear plum and a dusk indigo, the way the sky goes after both. */
+:root[data-theme="blossom"] { --moment-scrim: oklch(0.26 0.12 318 / 0.4); }
+:root[data-theme="sunset"] { --moment-scrim: oklch(0.25 0.11 282 / 0.42); }
 @keyframes scrim-drain { from { -webkit-backdrop-filter: saturate(1); backdrop-filter: saturate(1); } }
 @keyframes scrim-dim { from { background-color: transparent; } }
 /* While a card is up, what loops behind it holds still: drained and dimmed it is hardly seen, and every frame it
@@ -1949,7 +2019,7 @@ dialog.sheet.leaving { z-index: 60; pointer-events: none; }
 /* A clean sweep turns the room down further than a sheet does (the noise turned down), and one pass of light crosses
    it: the broom, once. The room stays that way if an unlock card follows. */
 #moment.clean .moment-scrim { overflow: hidden; }
-#moment.clean .moment-scrim::before { content: ""; position: absolute; inset: 0; background: var(--scrim); animation: scrim-in var(--t-enter) ease-out backwards; transition: opacity var(--t-quick) ease-out; }
+#moment.clean .moment-scrim::before { content: ""; position: absolute; inset: 0; background: var(--moment-scrim, var(--scrim)); animation: scrim-in var(--t-enter) ease-out backwards; transition: opacity var(--t-quick) ease-out; }
 #moment[data-face="sweep"] .moment-scrim::after {         /* a narrow band, so the layer that travels is small */
   content: ""; position: absolute; top: -10%; bottom: -10%; left: -70%; width: 60%; pointer-events: none;
   background: linear-gradient(90deg, transparent, oklch(1 0 0 / 0.17) 50%, transparent);
@@ -2116,6 +2186,7 @@ dialog.sheet.leaving { z-index: 60; pointer-events: none; }
   .rw-dots i:nth-child(5) { animation-delay: 0.58s; } .rw-dots i:nth-child(6) { animation-delay: 0.64s; } .rw-dots i:nth-child(7) { animation-delay: 0.7s; }
 }
 @keyframes dot-in { from { opacity: 0; transform: scale(0.6); } }
+.rw-stats svg:has(use[href="#i-flame"]) { color: var(--flame); }        /* the streak's flame is one colour wherever it burns */
 /* the path: every reward in order, joined by a line that is lit as far as the count has come */
 .rw-path { margin: 0 -6px; }
 .rung { position: relative; display: grid; grid-template-columns: 44px minmax(0, 1fr) auto; align-items: center; column-gap: 12px; min-height: 70px; padding: 0 6px; }

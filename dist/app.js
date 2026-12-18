@@ -92,7 +92,7 @@ function applyTheme() {
 }
 // What the page looks like right now, kept for the next launch: boot.js puts it back before anything is drawn.
 // (Not while a theme is on preview from Rewards: a reload then starts in the theme that is chosen.)
-function rememberLook(room) {
+function rememberLook(room, top = room) {
   if (trying) return;
   const root = document.documentElement, style = root.style;
   let look = {};
@@ -102,6 +102,7 @@ function rememberLook(room) {
   if (room) {
     look.room = room;
     look.rooms = { ...(look.rooms && typeof look.rooms === 'object' ? look.rooms : {}), [root.dataset.theme]: room };     // (one for each look: Match phone moves between two)
+    look.top = top;                    // the status bar's colour as it was left (the app reopens on the same screen)
   }
   try { storage.setItem(LOOK_KEY, JSON.stringify(look)); } catch { /* cosmetic only */ }
 }
@@ -915,7 +916,12 @@ function paintChrome(landing = false) {
   // The Lists screen has its own copy, refreshed only while it is on show, so opening a list
   // does not recolour the screen being left before the new one has covered it.
   if (homeOnShow()) tint(home, list?.color);
-  const look = `${list?.color}|${document.documentElement.dataset.theme}`;
+  recolourBar();
+}
+// The status bar follows what is over the top of the screen, so it is asked again whenever that changes: a list,
+// a theme, a screen, and a sheet, the Focus stage or a moment's card coming up or going.
+function recolourBar() {
+  const look = `${current()?.color}|${document.documentElement.dataset.theme}|${headerOnTop()}|${barCover()}`;
   if (look !== chromeShows) { chromeShows = look; afterPaint(paintBrowserChrome); }      // it reads computed styles: never inside the frame that answers a touch
 }
 // The screen that is not on show is redrawn when nothing else is going on, so it is never what a tap waits for.
@@ -942,18 +948,62 @@ function render({ flip = true, focus = null, landing = false, ...glide } = {}) {
   if ((staleHome || staleList) && !catchingUp) catchingUp = whenIdle(catchUp);
 }
 
-// Tints the phone's status bar / browser toolbar to match the open list.
+// Tints the phone's status bar / browser toolbar with the colour right under it: the room's ground on the Lists
+// screen, the list's own header when a list is open on a phone (a butter header gets a butter toolbar, and the
+// iPhone shell dark words on it). The room's ground is what boot.js paints the page with before the stylesheet.
 const themeMeta = document.querySelector('meta[name="theme-color"]');
 const paint = document.createElement('canvas').getContext('2d', { willReadFrequently: true });
+const headerOnTop = () => !wide.matches && view === 'list';
+// What lies over the header or the room up there: the Focus stage (its own room), then the dimming behind each open
+// sheet, then a moment's dimming (a clean sweep's twice). A butter toolbar over the dark stage, or dark status-bar
+// words over a dimmed header, would be unreadable. (Looked up by id: this runs before those parts are set up.)
+function barCover() {
+  const moment = document.getElementById('moment');
+  const up = moment && !moment.hidden && !moment.classList.contains('leaving');
+  return `${document.getElementById('focus-dialog')?.open ? 'stage' : ''}${document.querySelectorAll('dialog.sheet[open]').length}${up ? (moment.classList.contains('clean') ? 'clean' : 'card') : ''}`;
+}
+// The colour seen where `layers` (bottom first, the upper ones see-through) lie one over the other.
+function hexOf(...layers) {
+  paint.clearRect(0, 0, 1, 1);
+  for (const color of layers) {
+    paint.fillStyle = '#000';
+    paint.fillStyle = color;
+    paint.fillRect(0, 0, 1, 1);
+  }
+  return '#' + [...paint.getImageData(0, 0, 1, 1).data].slice(0, 3).map(v => v.toString(16).padStart(2, '0')).join('');
+}
+const prop = (node, name) => getComputedStyle(node).getPropertyValue(name).trim();
 function paintBrowserChrome() {
   if (!themeMeta || !paint) return;
   try {
-    paint.fillStyle = getComputedStyle(document.documentElement).getPropertyValue('--bg').trim();
-    paint.fillRect(0, 0, 1, 1);
-    const [r, g, b] = paint.getImageData(0, 0, 1, 1).data;
-    themeMeta.content = '#' + [r, g, b].map(v => v.toString(16).padStart(2, '0')).join('');
-    rememberLook(themeMeta.content);
+    const ground = prop(document.documentElement, '--bg'), header = headerOnTop() ? prop(listPane, '--bar-top') : ground;
+    const room = hexOf(ground), top = hexOf(header);
+    const focus = document.getElementById('focus-dialog'), moment = document.getElementById('moment');
+    const layers = [focus?.open ? prop(focus, '--bg') : header, ...[...document.querySelectorAll('dialog.sheet[open]')].map(sheet => prop(sheet, '--scrim'))];
+    if (/card|clean/.test(barCover())) {
+      const dim = prop(moment, '--moment-scrim') || prop(moment, '--scrim');
+      layers.push(dim, ...moment.classList.contains('clean') ? [dim] : []);
+    }
+    const under = hexOf(...layers);
+    if (themeMeta.content !== under) themeMeta.content = under;
+    paleTop(under);
+    rememberLook(room, top);                      // (what the next launch opens on: the screen itself, nothing over it)
   } catch { /* cosmetic only */ }
+}
+// The iPhone home-screen app draws its status-bar words white whatever is under them (the style it was added with
+// is kept by the phone). Where that is pale, white words fall under 3:1, so style.css lays a band behind them
+// (data-pale-top, --bar-band): the same hue, deep and clear (Blossom's plum, Light's violet, Sunset's lacquer), never
+// grey, and a yellow turned toward honey rather than olive. White words on it read at about 5:1.
+function paleTop(under) {
+  const [r, g, b] = [1, 3, 5].map(i => parseInt(under.slice(i, i + 2), 16) / 255).map(v => v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4);
+  const pale = 1.05 / (0.2126 * r + 0.7152 * g + 0.0722 * b + 0.05) < 3, root = document.documentElement;
+  root.toggleAttribute('data-pale-top', pale);
+  if (!pale) return;
+  const [l, m, s] = [[0.4122214708, 0.5363325363, 0.0514459929], [0.2119034982, 0.6806995451, 0.1073969566], [0.0883024619, 0.2817188376, 0.6299787005]].map(([x, y, z]) => Math.cbrt(x * r + y * g + z * b));
+  const a = 1.9779984951 * l - 2.428592205 * m + 0.4505937099 * s, bb = 0.0259040371 * l + 0.7827717662 * m - 0.808675766 * s;
+  const hue = (Math.atan2(bb, a) * 180 / Math.PI + 360) % 360;
+  const band = `oklch(0.5 ${Math.min(0.12, Math.max(0.07, Math.hypot(a, bb))).toFixed(3)} ${(hue > 80 && hue < 130 ? 70 : hue).toFixed(1)})`;
+  if (root.style.getPropertyValue('--bar-band') !== band) root.style.setProperty('--bar-band', band);      // (it is inherited everywhere: set only on a change)
 }
 phoneIsLight.addEventListener('change', () => { applyTheme(); paintChrome(); });
 
@@ -2798,7 +2848,7 @@ function sheetArrive(dialog, from = null) {
 // The room's slow drift rests behind a sheet (style.css: body.sheet-up). A class set here rather than a
 // body:has() rule in the stylesheet: with that rule every small change anywhere on the page (a spark, a word
 // read out) made the engine restyle every text and box on the page.
-function restRoom() { document.body.classList.toggle('sheet-up', !!document.querySelector('dialog.sheet[open]')); }
+function restRoom() { document.body.classList.toggle('sheet-up', !!document.querySelector('dialog.sheet[open]')); recolourBar(); }
 function openSheet(dialog, { cue = 'sheet' } = {}) {
   if (dialog.open) return;
   syncViewport();
@@ -3560,17 +3610,24 @@ for (const button of [$('fine-tune'), $('advanced-toggle')]) button.addEventList
 });
 // A change of theme is seen arriving rather than cut: the new look is applied at once (so every control under the
 // finger is live), and a veil of the old room's colour, laid over everything including the open sheet, dissolves
-// into it. Dark to light is a short rise in brightness, never one frame of full light. (A captured transition was
-// tried here: while it runs, taps are lost, so it is not used.) With Reduce Motion, or without a top layer, it cuts.
+// into it. Dark to light is a short rise in brightness, never one frame of full light; the veil starts thin enough
+// that the screen under it is already there (from 0.9 the first frame was a blank wall of the old colour). Under it
+// the new look lands in one piece: the small colour transitions that would replay it as a second wave are held off
+// for that frame. (A captured transition was tried here: while it runs, taps are lost, so it is not used.) With
+// Reduce Motion, or without a top layer, it is a clean cut: the same hold, no veil (Reduce Motion's short colour
+// fades would otherwise replay the change element by element, light text on a sheet already turned light).
 function swapLook(apply) {
-  if (calm.matches || !HTMLElement.prototype.showPopover) { apply(); return; }
-  const was = getComputedStyle(document.documentElement).backgroundColor;
+  const root = document.documentElement, was = getComputedStyle(root).backgroundColor;
+  root.classList.add('relooking');
   apply();
+  getComputedStyle(root).color;                      // the new look is styled now, while nothing transitions
+  root.classList.remove('relooking');
+  if (calm.matches || !HTMLElement.prototype.showPopover) return;
   const veil = el('div', 'look-veil');
   veil.popover = 'manual'; veil.setAttribute('aria-hidden', 'true'); veil.style.background = was;
   document.body.append(veil);
   try { veil.showPopover(); } catch { veil.remove(); return; }
-  afterMotion(veil.animate([{ opacity: 0.9 }, { opacity: 0 }], { duration: 360, easing: MOTION.out, fill: 'forwards' }), () => veil.remove());
+  afterMotion(veil.animate([{ opacity: 0.6 }, { opacity: 0 }], { duration: MOTION.move + 40, easing: MOTION.out, fill: 'forwards' }), () => veil.remove());
 }
 // A backup holds your own lists: not a list someone shares with you, not sharing markers, not pending suggestions.
 function backupDoc() {
@@ -4613,6 +4670,7 @@ function openMoment(card, { clean = false } = {}) {
     app.classList.add('moment-up');
   }
   applyView();
+  recolourBar();
   holdBack();
   momentEl.dataset.openedAt = String(performance.now());
 }
@@ -4636,6 +4694,7 @@ function leaveMoment() {
   if (!momentUp()) return;
   momentEl.classList.add('leaving');
   applyView();
+  recolourBar();
   giveBackFocus();
   clearTimeout(momentLeave);
   momentLeave = setTimeout(() => {

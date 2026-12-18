@@ -2791,7 +2791,7 @@ const pagingHeader = async page => {
     const pane = document.querySelector(sel), bar = pane.querySelector('.bar'), frame = bar.getBoundingClientRect();
     const scale = frame.width / bar.offsetWidth;                                             // a travelling pane is drawn a little smaller
     const lag = new DOMMatrixReadOnly(getComputedStyle(pane.querySelector('.bar-title')).transform).m41;   // the title trails its pane while it travels
-    const rel = (node, dx = 0) => { const r = node.getBoundingClientRect(); return [(r.left - frame.left) / scale - dx, (r.top - frame.top) / scale, r.width / scale, r.height / scale].map(v => Math.round(v * 2) / 2); };
+    const rel = (node, dx = 0) => { const r = node.getBoundingClientRect(); return [(r.left - frame.left) / scale - dx, (r.top - frame.top) / scale, r.width / scale, r.height / scale].map(v => Math.round(Math.round(v * 100) / 50) / 2); };   // (to the hundredth first: a quarter pixel divided by the scale is 186.7499…, not a different place)
     const part = name => pane.querySelector(name);
     return { words: part('.title').textContent + ' / ' + part('.count').textContent, icon: getComputedStyle(part('.title'), '::before').content, size: [bar.offsetWidth, bar.offsetHeight],
       title: rel(part('.title'), lag), count: rel(part('.count'), lag), progress: rel(part('.progress')), fill: rel(part('.progress i')), back: rel(part('.back-btn')), add: rel(part('.dock-btn.primary')),
@@ -4116,22 +4116,25 @@ const storePages = async page => {
   const overflow = () => page.evaluate(() => document.documentElement.scrollWidth - innerWidth);
   // the install manifest has what a store listing and an Android wrapper read, and its colours are the default theme's own ground
   const installed = await page.evaluate(async () => {
-    const probe = document.createElement('canvas').getContext('2d');
+    const probe = document.createElement('canvas').getContext('2d', { willReadFrequently: true });
     probe.fillStyle = getComputedStyle(document.documentElement).getPropertyValue('--bg').trim(); probe.fillRect(0, 0, 1, 1);
     const ground = '#' + [...probe.getImageData(0, 0, 1, 1).data].slice(0, 3).map(v => v.toString(16).padStart(2, '0')).join('');
-    return { ground, theme: document.documentElement.dataset.theme, meta: document.querySelector('meta[name=theme-color]').content, manifest: await (await fetch(document.querySelector('link[rel=manifest]').href)).json() };
+    probe.fillStyle = getComputedStyle(document.getElementById('list')).getPropertyValue('--bar-top').trim(); probe.fillRect(0, 0, 1, 1);
+    const header = '#' + [...probe.getImageData(0, 0, 1, 1).data].slice(0, 3).map(v => v.toString(16).padStart(2, '0')).join('');
+    return { ground, header, theme: document.documentElement.dataset.theme, meta: document.querySelector('meta[name=theme-color]').content, manifest: await (await fetch(document.querySelector('link[rel=manifest]').href)).json() };
   });
   assert.equal(installed.theme, 'jewel');
   const { manifest } = installed;
   assert.equal(manifest.theme_color, installed.ground, 'theme colour is the default theme\'s ground');
   assert.equal(manifest.background_color, installed.ground, 'so the splash screen and the first frame are one colour');
-  assert.equal(installed.meta, installed.ground);
+  assert.equal(installed.meta, installed.header, 'with a list open, the phone\'s toolbar is its header\'s colour');
   assert.deepEqual([manifest.id, manifest.start_url, manifest.scope, manifest.display, manifest.orientation], ['./', './', './', 'standalone', 'portrait']);
   assert.ok(manifest.name === 'Quiet List' && manifest.short_name.length <= 12 && manifest.description.length >= 20 && manifest.description.length <= 132);
   assert.ok(manifest.icons.some(i => i.purpose === 'maskable' && i.sizes === '512x512') && manifest.icons.some(i => !i.purpose && i.sizes === '512x512') && manifest.icons.some(i => i.sizes === '192x192'));
   assert.ok(manifest.shortcuts.length >= 1 && manifest.shortcuts.every(s => s.name && s.url && s.icons?.length));
   // from Settings › About, in the same window, with a visible way back that returns to About
   await page.tap('#back'); await page.waitForTimeout(400);
+  assert.equal(await page.evaluate(() => document.querySelector('meta[name=theme-color]').content), installed.ground, 'and on the Lists screen, the room\'s ground');
   await page.tap('#open-settings'); await page.waitForTimeout(450);
   await page.evaluate(() => { const b = document.getElementById('settings-body'); b.scrollTop = b.scrollHeight; });
   await page.tap('#about-privacy');
@@ -4183,11 +4186,11 @@ const storePages = async page => {
   // every line of every page keeps its contrast, in the dark look and the light one (measured from the pixels, screen by screen)
   await page.setViewportSize({ width: 390, height: 844 });
   const lowest = { ratio: 99, where: '' }, faint = [];
-  for (const theme of ['jewel', 'light']) {
+  for (const theme of ['jewel', 'light', 'blossom', 'moonstone']) {           // (Blossom and Moonstone have their own look on these pages)
     await page.evaluate(theme => localStorage.setItem('quiet-list-ui', JSON.stringify({ ...JSON.parse(localStorage.getItem('quiet-list-ui') || '{}'), theme })), theme);
     for (const file of ['privacy.html', 'support.html', 'delete-account.html']) {
       await page.goto(`${base}/${file}`); await page.waitForSelector('h1'); await page.waitForTimeout(250);
-      assert.equal(await page.getAttribute('html', 'data-theme'), theme === 'light' ? 'light' : null);
+      assert.equal(await page.getAttribute('html', 'data-theme'), theme === 'jewel' ? null : theme);
       const height = await page.evaluate(() => document.documentElement.scrollHeight);
       let measured = 0;
       for (let y = 0; y < height; y += 640) {
@@ -6480,6 +6483,217 @@ const bpRewardsPath = async page => {
   }
 };
 
+/* ---------- [bv] round 8 visual fixes ---------- */
+// Lists of one warm, one cool and one pale colour, every theme earned, the first list with no icon.
+const bvLooks = () => earned({ version: 2, lists: [
+  { id: 'bv-warm', name: 'Groceries', color: 'butter', rev: 1, tasks: [{ id: 'bv-1', text: 'Pick up the parcel', done: false, rev: 1, due: { date: new Date(Date.now() - new Date().getTimezoneOffset() * 60000).toISOString().slice(0, 10) } }, { id: 'bv-6', text: 'Book the dentist', done: false, rev: 1 }, { id: 'bv-2', text: 'Water the ferns', done: true, rev: 1 }] },
+  { id: 'bv-cool', name: 'Weekend', color: 'cobalt', icon: '🌿', rev: 1, tasks: [{ id: 'bv-3', text: 'Hike', done: false, rev: 1, due: { date: new Date(Date.now() - new Date().getTimezoneOffset() * 60000).toISOString().slice(0, 10) } }] },
+  { id: 'bv-done', name: 'Errands', color: 'coral', rev: 1, tasks: [{ id: 'bv-4', text: 'Post the letter', done: true, rev: 1 }, { id: 'bv-5', text: 'Return the books', done: true, rev: 1 }] },
+] });
+const bvTheme = (page, theme) => { page.bvTheme = theme; return page.evaluate(theme => { localStorage.setItem('quiet-list-ui', JSON.stringify({ ...JSON.parse(localStorage.getItem('quiet-list-ui') || '{}'), theme })); }, theme); };
+// A fresh boot on a screen, in the theme last asked for: a hash-only move keeps the old look, and opening a list saves
+// the app's own preferences over the new theme, so the theme is written again just before the reload.
+const bvGo = async (page, hash) => { await page.goto(base + '/' + hash); if (page.bvTheme) await bvTheme(page, page.bvTheme); await page.reload(); };
+const bvHex = (page, value) => page.evaluate(value => {
+  const probe = document.createElement('canvas').getContext('2d', { willReadFrequently: true });
+  probe.fillStyle = value; probe.fillRect(0, 0, 1, 1);
+  return '#' + [...probe.getImageData(0, 0, 1, 1).data].slice(0, 3).map(v => v.toString(16).padStart(2, '0')).join('');
+}, value);
+const bvMeta = page => page.evaluate(() => document.querySelector('meta[name=theme-color]').content);
+// The colour on screen at one point (a one-pixel shot: whatever its row filter, the bytes after it are the colour).
+const bvPixel = async (page, x, y) => {
+  const png = await page.screenshot({ clip: { x, y, width: 1, height: 1 }, scale: 'css' }), parts = [];
+  for (let at = 8; at < png.length; at += 12 + png.readUInt32BE(at)) if (png.toString('ascii', at + 4, at + 8) === 'IDAT') parts.push(png.subarray(at + 8, at + 8 + png.readUInt32BE(at)));
+  return '#' + [...require('node:zlib').inflateSync(Buffer.concat(parts)).subarray(1, 4)].map(v => v.toString(16).padStart(2, '0')).join('');
+};
+// Light or dark status-bar words, the way the App Store app's bridge picks them: whichever reads better on the colour.
+const bvLum = hex => { const l = [1, 3, 5].map(i => parseInt(hex.slice(i, i + 2), 16) / 255).map(v => v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4); return 0.2126 * l[0] + 0.7152 * l[1] + 0.0722 * l[2]; };
+const bvWords = hex => 1.05 / (bvLum(hex) + 0.05) >= (bvLum(hex) + 0.05) / 0.05 ? 'light' : 'dark';
+const bvOklch = text => { const m = /oklch\(([\d.]+)%? ([\d.]+) ([\d.]+)/.exec(text); return m ? { l: +m[1], c: +m[2], h: +m[3] } : null; };
+
+// The status bar / toolbar colour is what is right under it: the room on the Lists screen, the header in a list.
+const bvStatusBar = async page => {
+  for (const theme of ['jewel', 'light', 'gilt', 'blossom']) {
+    await bvTheme(page, theme);
+    await bvGo(page, '#overview'); await page.waitForSelector('#lists .tile-row'); await page.waitForTimeout(500);
+    const room = await bvHex(page, await page.evaluate(() => getComputedStyle(document.documentElement).getPropertyValue('--bg').trim()));
+    assert.equal(await bvMeta(page), room, `${theme}: on the Lists screen the toolbar is the room's ground`);
+    for (const x of [4, 195]) {            // and the room's light comes in below it, so the two meet without a seam
+      const seen = await bvPixel(page, x, 1);
+      assert.ok([1, 3, 5].every(i => Math.abs(parseInt(seen.slice(i, i + 2), 16) - parseInt(room.slice(i, i + 2), 16)) < 20), `${theme}: the Lists screen's top edge at ${x} meets the toolbar (${seen} under ${room})`);
+    }
+    await page.tap('#lists .tile-row[data-id="bv-warm"] .tile-open'); await page.waitForTimeout(800);
+    const header = await bvHex(page, await page.evaluate(() => getComputedStyle(document.getElementById('list')).getPropertyValue('--bar-top').trim()));
+    assert.equal(await bvMeta(page), header, `${theme}: in a list the toolbar is the header's colour`);
+    if (theme === 'gilt') assert.ok(parseInt(header.slice(1, 3), 16) < 60, 'Black Gold: its header is black lacquer, so is the toolbar');
+    else assert.ok(parseInt(header.slice(1, 3), 16) > 200 && parseInt(header.slice(3, 5), 16) > 200, `${theme}: a butter header gives a butter toolbar (${header})`);
+    await page.tap('#back'); await page.waitForTimeout(700);
+    assert.equal(await bvMeta(page), room, `${theme}: and back on the Lists screen, the room again`);
+  }
+  // reopening on a list puts the header's colour on the status bar before the app has drawn
+  await page.tap('#lists .tile-row[data-id="bv-warm"] .tile-open'); await page.waitForTimeout(800);
+  const header = await bvMeta(page);
+  await page.reload(); await page.waitForSelector('#open .row');
+  assert.equal(await bvMeta(page), header);
+  // whatever comes over the header takes the bar with it: a sheet's dimming, the Focus stage. The words stay readable.
+  for (const [theme, list, task] of [['jewel', 'bv-warm', 'bv-1'], ['blossom', 'bv-cool', 'bv-3']]) {
+    await bvTheme(page, theme);
+    await bvGo(page, '#list-' + list); await page.waitForSelector('#open .row .due-chip'); await page.waitForTimeout(600);
+    const under = async what => {
+      const meta = await bvMeta(page), seen = await bvPixel(page, 195, 2);
+      assert.equal(bvWords(meta), bvWords(seen), `${theme}, ${what}: the status bar's words suit what is under them (bar ${meta}, screen ${seen})`);
+      assert.ok([1, 3, 5].every(i => Math.abs(parseInt(meta.slice(i, i + 2), 16) - parseInt(seen.slice(i, i + 2), 16)) < 48), `${theme}, ${what}: the toolbar is close to the screen under it (bar ${meta}, screen ${seen})`);
+      return meta;
+    };
+    const bare = await under('an open list');
+    await page.tap(`#open .row[data-id="${task}"] .due-chip`); await page.waitForTimeout(900);
+    assert.notEqual(await under('the date sheet up'), bare, `${theme}: a sheet dims the bar along with the header`);
+    await page.keyboard.press('Escape'); await page.waitForTimeout(900);
+    assert.equal(await under('the sheet gone'), bare);
+    await page.click('#focus-open'); await page.waitForTimeout(900);
+    await under('the Focus picker up');
+    await page.evaluate(() => { for (const more of document.querySelectorAll('#focus-pick-list details')) more.open = true; });
+    for (let i = 0; i < 3; i++) { await page.locator('#focus-pick-list input[type=checkbox]:not(:checked):not(:disabled)').first().evaluate(box => box.click()); await page.waitForTimeout(120); }
+    await page.click('#focus-start'); await page.waitForTimeout(1000);
+    await under('the Focus stage up');
+    await page.click('#focus-end'); await page.waitForTimeout(1000);
+    assert.equal(await under('back from Focus'), bare);
+  }
+  // The iPhone home-screen app's words are always white: under a pale top they get a band of that hue, deep and clear.
+  assert.ok(await page.evaluate(() => [...document.styleSheets].some(sheet => [...sheet.cssRules].some(rule => /data-pale-top/.test(rule.cssText) && /display-mode: standalone/.test(rule.cssText)))), 'the band is drawn in the home-screen app only');
+  for (const [theme, hash, pale] of [['blossom', '#overview', true], ['light', '#overview', true], ['jewel', '#overview', false], ['jewel', '#list-bv-warm', true], ['blossom', '#list-bv-cool', false]]) {
+    await bvTheme(page, theme);
+    await bvGo(page, hash); await page.waitForSelector('#app[data-view]'); await page.waitForTimeout(700);
+    const [marked, band] = await page.evaluate(() => [document.documentElement.hasAttribute('data-pale-top'), getComputedStyle(document.documentElement).getPropertyValue('--bar-band').trim()]);
+    assert.equal(marked, pale, `${theme} ${hash}: a band only where white words would not read (${await bvMeta(page)})`);
+    if (!pale) continue;
+    const hex = await bvHex(page, band), white = 1.05 / (bvLum(hex) + 0.05), tone = bvOklch(band);
+    assert.ok(white >= 4.5, `${theme} ${hash}: white words on the band read at ${white.toFixed(2)}:1 (${band})`);
+    assert.ok(tone.c >= 0.07 && !(tone.h > 80 && tone.h < 130), `${theme} ${hash}: the band is a clear colour, not grey or olive (${band})`);
+  }
+};
+
+// Washes of a warm list on the dark rooms are light, not pigment; a cool list keeps its colour; the pale rooms keep their own.
+const bvWashes = async page => {
+  const chip = id => page.evaluate(id => getComputedStyle(document.querySelector(`#open .row[data-id="${id}"] .due-chip`)).backgroundColor, id);
+  for (const theme of ['jewel', 'noir', 'aurora']) {
+    await bvTheme(page, theme);
+    await bvGo(page, '#list-bv-warm'); await page.waitForSelector('#open .row .due-chip'); await page.waitForTimeout(400);
+    const warm = bvOklch(await chip('bv-1'));
+    assert.ok(warm && warm.c < 0.03 && warm.l > 0.8, `${theme}: a butter list's Today chip is a light wash, not khaki (${await chip('bv-1')})`);
+    await bvGo(page, '#list-bv-cool'); await page.waitForSelector('#open .row .due-chip'); await page.waitForTimeout(400);
+    const cool = bvOklch(await chip('bv-3'));
+    if (theme === 'noir') assert.ok(cool && Math.abs(cool.h - warm.h) < 1 && cool.c < 0.03, `Noir's marks are its own gold whatever the list: a light champagne wash (${await chip('bv-3')})`);
+    else assert.ok(cool && cool.c > 0.08, `${theme}: a sapphire list's Today chip keeps its colour (${await chip('bv-3')})`);
+  }
+  // Light and Sunset keep their own room and accent whatever the list; Blossom, Light and Sunset are three rooms
+  const rooms = {};
+  for (const theme of ['light', 'sunset', 'blossom']) {
+    await bvTheme(page, theme);
+    for (const list of ['bv-warm', 'bv-cool']) {
+      await bvGo(page, '#list-' + list); await page.waitForSelector('#open .row'); await page.waitForTimeout(300);
+      const look = await page.evaluate(() => { const c = getComputedStyle(document.documentElement); return { bg: c.getPropertyValue('--bg').trim(), accent: c.getPropertyValue('--accent').trim() }; });
+      rooms[theme] ??= look;
+      assert.deepEqual(look, rooms[theme], `${theme}: the room and accent are the same with a butter list and a sapphire one`);
+    }
+    const accent = bvOklch(rooms[theme].accent);
+    assert.ok(!(accent.h > 60 && accent.h < 130), `${theme}: the accent is never olive or khaki (${rooms[theme].accent})`);
+  }
+  const hues = Object.values(rooms).map(r => bvOklch(r.accent).h);
+  assert.equal(new Set(hues).size, 3, 'Light, Sunset and Blossom each have their own accent');
+  // and on Light's Lists screen a butter list's light is white, not khaki, where it is seen: the corner it glows from
+  await bvTheme(page, 'light');
+  await bvGo(page, '#list-bv-warm'); await page.waitForSelector('#open .row'); await page.waitForTimeout(300);
+  await bvGo(page, '#overview'); await page.waitForSelector('#lists .tile-row'); await page.waitForTimeout(800);
+  for (const [x, y] of [[6, 6], [6, 120], [200, 4]]) {
+    const seen = await bvPixel(page, x, y), [r, g, b] = [1, 3, 5].map(i => parseInt(seen.slice(i, i + 2), 16));
+    assert.ok(b >= Math.min(r, g) - 10, `Light, a butter list current: the room at ${x},${y} has no khaki cast (${seen})`);
+  }
+};
+
+// A theme change lands in one piece: no colour transition replays it, and the veil over it starts thin.
+const bvThemeSwap = async page => {
+  await bvGo(page, '#overview'); await page.waitForSelector('#lists .tile-row'); await page.waitForTimeout(400);
+  await page.tap('#open-settings'); await page.waitForTimeout(700);
+  for (const to of ['light', 'gilt', 'jewel']) {
+    const card = page.locator(`#theme-choice input[value="${to}"]`);
+    await card.scrollIntoViewIfNeeded(); await page.waitForTimeout(250);
+    await card.tap({ force: true });
+    const after = await page.evaluate(() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(() => done({
+      colours: document.getAnimations().filter(a => a instanceof CSSTransition && !/transform|opacity/.test(a.transitionProperty)).map(a => a.transitionProperty),
+      veil: document.querySelector('.look-veil')?.getAnimations()[0]?.effect.getKeyframes()[0].opacity,
+      theme: document.documentElement.dataset.theme, relooking: document.documentElement.classList.contains('relooking'),
+    })))));
+    assert.deepEqual(after.colours, [], `to ${to}: no colour transitions replay the change under the veil`);
+    assert.ok(after.veil != null && Number(after.veil) <= 0.6, `to ${to}: the veil starts thin enough to see the screen through (${after.veil})`);
+    assert.equal(after.theme, to); assert.equal(after.relooking, false);
+    await page.waitForTimeout(500);
+    assert.equal(await page.locator('.look-veil').count(), 0, 'the veil is gone once it has faded');
+  }
+  // with Reduce Motion it is a clean cut: no veil, and Reduce Motion's short colour fades do not replay it either
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  for (const to of ['light', 'gilt', 'jewel']) {
+    const card = page.locator(`#theme-choice input[value="${to}"]`);
+    await card.scrollIntoViewIfNeeded(); await page.waitForTimeout(250);
+    await card.tap({ force: true });
+    const after = await page.evaluate(() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(() => done({
+      colours: document.getAnimations().filter(a => a instanceof CSSTransition && !/transform|opacity/.test(a.transitionProperty)).length,
+      veils: document.querySelectorAll('.look-veil').length, theme: document.documentElement.dataset.theme,
+    })))));
+    assert.deepEqual(after, { colours: 0, veils: 0, theme: to }, `Reduce Motion, to ${to}: one clean cut`);
+  }
+  await page.emulateMedia({ reducedMotion: 'no-preference' });
+};
+
+// Small marks: no invisible title dot, a disclosure that looks like one, one flame colour, a mark that holds on pearl,
+// and a clean sweep on Blossom and Sunset dimming to a clear evening colour.
+const bvMarks = async page => {
+  const title = () => page.evaluate(() => { const t = document.getElementById('title'); return { dot: getComputedStyle(t, '::before').content, pad: getComputedStyle(t).paddingLeft, count: getComputedStyle(document.getElementById('count')).paddingLeft }; });
+  await bvGo(page, '#list-bv-warm'); await page.waitForSelector('#open .row'); await page.waitForTimeout(400);
+  assert.deepEqual(await title(), { dot: 'none', pad: '0px', count: '0px' }, 'no icon: no dot in a header of the same colour, and nothing indented for it');
+  await bvGo(page, '#list-bv-cool'); await page.waitForSelector('#open .row'); await page.waitForTimeout(400);
+  assert.notEqual((await title()).dot, 'none', 'an icon still stands before its title');
+  await bvTheme(page, 'gilt');
+  await bvGo(page, '#list-bv-warm'); await page.waitForSelector('#open .row'); await page.waitForTimeout(400);
+  assert.notEqual((await title()).dot, 'none', 'Black Gold keeps the dot: one of its three small lights');
+  await bvTheme(page, 'jewel');
+  // the disclosure in Settings has a chevron that turns as it opens (at the right, in line with Fine-tune's)
+  await bvGo(page, '#overview'); await page.waitForSelector('#lists .tile-row'); await page.waitForTimeout(400);
+  await page.tap('#open-settings'); await page.waitForTimeout(700);
+  const summary = page.locator('#settings-dialog summary');
+  await summary.scrollIntoViewIfNeeded();
+  const chevron = () => page.evaluate(() => { const s = getComputedStyle(document.querySelector('#settings-dialog summary'), '::after'); return { shown: s.content !== 'none' && parseFloat(s.width) > 4, turn: s.transform }; });
+  const closed = await chevron();
+  await summary.tap(); await page.waitForTimeout(400);
+  const open = await chevron();
+  assert.ok(closed.shown && open.shown && closed.turn !== open.turn, 'Gestures and shortcuts has a chevron, and it turns as the section opens');
+  assert.ok((await summary.boundingBox()).height >= 44);
+  await page.keyboard.press('Escape'); await page.waitForTimeout(500);
+  // the flame is the streak's colour in Rewards as on the Lists screen
+  await page.tap('#open-rewards'); await page.waitForTimeout(700);
+  const flame = await page.evaluate(() => [getComputedStyle(document.querySelector('.rw-stats svg:has(use[href="#i-flame"])')).color, getComputedStyle(document.documentElement).getPropertyValue('--flame').trim()]);
+  assert.equal(flame[0], await page.evaluate(v => { const p = document.createElement('i'); p.style.color = v; document.body.append(p); const c = getComputedStyle(p).color; p.remove(); return c; }, flame[1]), 'the flame in Rewards is the streak chip\'s orange');
+  await page.keyboard.press('Escape'); await page.waitForTimeout(500);
+  // on the pale rooms the mark's metal starts deeper than cream
+  for (const theme of ['light', 'blossom']) {
+    await bvTheme(page, theme); await page.reload(); await page.waitForSelector('#lists .tile-row'); await page.waitForTimeout(300);
+    const rgb = await page.evaluate(() => getComputedStyle(document.querySelector('#g-metal stop')).stopColor);
+    assert.notEqual(rgb, 'rgb(255, 246, 224)', `${theme}: the mark's cream highlight is not used on a pale room`);
+  }
+  // a clean sweep on Blossom and Sunset dims to plum and dusk indigo, never mauve or rose
+  for (const theme of ['blossom', 'sunset']) {
+    await bvTheme(page, theme);
+    await bvGo(page, '#list-bv-done'); await page.waitForSelector('#clear-done'); await page.waitForTimeout(400);
+    await page.tap('#clear-done'); await page.waitForSelector('#moment .moment-scrim'); await page.waitForTimeout(500);
+    for (const [x, y] of [[4, 520], [386, 420]]) {        // what is seen beside the card, through the drained room, not the scrim's own colour
+      const seen = await bvPixel(page, x, y);
+      const dim = bvOklch(await page.evaluate(hex => { const probe = document.createElement('i'); probe.style.color = `oklch(from ${hex} l c h)`; document.body.append(probe); const seen = getComputedStyle(probe).color; probe.remove(); return seen; }, seen));
+      assert.ok(dim && dim.h > 270 && dim.h < 335 && dim.c >= 0.06, `${theme}: the room dims to a clear evening colour, seen at ${x},${y} (${seen}: ${JSON.stringify(dim)})`);
+    }
+    await page.keyboard.press('Control+z'); await page.waitForTimeout(600);
+  }
+};
+
 (async () => {
   const { startServer } = await import('../server/node.js');
   ({ sample } = await import('../dist/model.js'));
@@ -7171,6 +7385,11 @@ const bpRewardsPath = async page => {
     await run('[f6] Look on a 320px phone at the largest text size: swatches, names and padlocks fit and keep contrast in three looks', { ...devices['iPhone SE'], viewport: { width: 320, height: 568 }, fixture: rewardData({ stats: { swept: 40 } }) }, lookSmall);
     await run('[f6] A look preview never sticks: Fine-tune, the slider or the chosen look ends it, and screen readers hear the locks', { ...devices['iPhone 13'], viewport: { width: 390, height: 844 }, fixture: rewardData({ stats: { swept: 40 } }) }, lookNeverSticks);
   }
+  // round 8: visual fixes across themes
+  await run('[bv] The status bar and toolbar take the colour under them: the room, or an open list\'s header', { ...devices['iPhone 13'], fixture: bvLooks() }, bvStatusBar);
+  await run('[bv] Warm washes stay light on the dark themes; Light, Sunset and Blossom keep their own room and accent', { ...devices['iPhone 13'], fixture: bvLooks() }, bvWashes);
+  await run('[bv] A theme change lands in one piece under a thin veil, with no second wave', { ...devices['iPhone 13'], fixture: bvLooks() }, bvThemeSwap);
+  await run('[bv] Header dot, disclosure chevron, flame, brand mark and the clean-sweep dim on pale themes', { ...devices['iPhone 13'], reducedMotion: 'reduce', fixture: bvLooks() }, bvMarks);
   if (!process.env.ONLY || /account|sync/i.test(process.env.ONLY)) await accountFlows();
   running.server.close(); previewServer.close();
   for (const r of results) console.log(r.join('  '));

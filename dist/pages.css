@@ -1,4 +1,4 @@
-/* The Privacy, Support and Delete account pages: the app's Jewel look (and its Light one), for reading.
+/* The Privacy, Support and Delete account pages: the app's Jewel look (and its Light, Blossom and Moonstone ones), for reading.
    Self-contained, so these pages work without the app's own stylesheet. */
 @font-face {
   font-family: "Bricolage Grotesque"; font-style: normal; font-weight: 500 800; font-display: swap;
@@ -45,6 +45,45 @@
     radial-gradient(90% 46% at 108% 104%, oklch(0.88 0.07 336 / 0.3), transparent 68%);
   color-scheme: light;
 }
+:root[data-theme="blossom"] {         /* cherry-blossom pink on warm pearl, as in the app */
+  --bg: oklch(0.975 0.012 2);
+  --surface: oklch(0.996 0.003 2);
+  --sunk: oklch(0.952 0.011 2);
+  --ink: oklch(0.23 0.04 2);
+  --muted: oklch(0.42 0.04 2);
+  --accent: oklch(0.5 0.19 2);
+  --edge: oklch(0.62 0.17 2 / 0.3);
+  --bar: oklch(0.975 0.012 2 / 0.86);
+  --go: linear-gradient(160deg, oklch(0.53 0.19 4), oklch(0.47 0.19 352));
+  --on-go: oklch(0.99 0.008 2);
+  --danger: oklch(0.51 0.21 25);
+  --press: oklch(0.5 0.19 2 / 0.08);
+  --room:
+    radial-gradient(circle 88px at 92% 4%, oklch(0.88 0.09 356 / 0.44) 62%, transparent),
+    radial-gradient(circle 96px at -2% 84%, oklch(0.88 0.09 6 / 0.36) 62%, transparent),
+    linear-gradient(174deg, oklch(0.988 0.012 75), oklch(0.978 0.017 24) 46%, oklch(0.955 0.034 2));
+  color-scheme: light;
+}
+:root[data-theme="moonstone"] {       /* a silver-grey stone with blue and lilac light in it */
+  --bg: oklch(0.912 0.018 272);
+  --surface: oklch(0.993 0.004 272);
+  --sunk: oklch(0.935 0.014 272);
+  --ink: oklch(0.22 0.04 272);
+  --muted: oklch(0.4 0.04 272);
+  --accent: oklch(0.47 0.16 266);
+  --edge: oklch(0.45 0.1 262 / 0.15);
+  --bar: oklch(0.912 0.018 272 / 0.86);
+  --go: linear-gradient(160deg, oklch(0.5 0.16 258), oklch(0.45 0.16 290));
+  --on-go: oklch(0.99 0.008 272);
+  --danger: oklch(0.51 0.21 25);
+  --press: oklch(0.22 0.04 272 / 0.07);
+  --room:
+    radial-gradient(82% 38% at 14% 2%, oklch(0.85 0.1 240 / 0.85), transparent 72%),
+    radial-gradient(66% 34% at 98% 30%, oklch(0.86 0.09 306 / 0.6), transparent 72%),
+    radial-gradient(96% 40% at 78% 108%, oklch(0.88 0.08 192 / 0.7), transparent 70%);
+  color-scheme: light;
+}
+:root:is([data-theme="blossom"], [data-theme="moonstone"]) .card { box-shadow: inset 0 1px 0 oklch(1 0 0 / 0.9), 0 14px 30px -20px oklch(0.3 0.06 290 / 0.4); }
 *, *::before, *::after { box-sizing: border-box; }
 html { background: var(--bg); -webkit-text-size-adjust: 100%; scroll-padding-top: calc(var(--sat) + 72px); }
 body {
@@ -57,6 +96,20 @@ h1, h2, p, ul, ol { margin: 0; padding: 0; }
 a { color: var(--accent); text-underline-offset: 3px; }
 :focus-visible { outline: 3px solid var(--accent); outline-offset: 2px; border-radius: 6px; }
 ::selection { background: oklch(0.84 0.11 290 / 0.35); }
+
+/* The iPhone home-screen app keeps white status-bar words whatever is under them. On a pale page a band of the
+   page's own hue, deep and clear, lies behind them so they read (as in the app: style.css, paleTop). */
+:root[data-theme="light"] { --bar-band: oklch(0.5 0.07 291); }
+:root[data-theme="blossom"] { --bar-band: oklch(0.5 0.07 4); }
+:root[data-theme="moonstone"] { --bar-band: oklch(0.5 0.07 268); }
+@supports (-webkit-touch-callout: none) {
+  @media (display-mode: standalone) {
+    :root:is([data-theme="light"], [data-theme="blossom"], [data-theme="moonstone"]):not([data-native]) body::before {
+      content: ""; position: fixed; top: 0; left: 0; right: 0; height: var(--sat); z-index: 3; pointer-events: none;
+      background: linear-gradient(var(--bar-band) 70%, transparent);
+    }
+  }
+}
 
 /* The way back stays on screen while reading. */
 .top {

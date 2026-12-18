@@ -965,9 +965,12 @@ function reach(arrivingOnly = false) {
 // The Lists screen's address. It must not equal any element's id: browsers scroll to the element
 // whose id matches the address, which is what used to push the search field out of view.
 const HOME_HASH = 'overview';
+// Set through the history (the same entries, and Back still fires hashchange): set as a location, the browser looked
+// for an element to scroll to on the tap itself, a few milliseconds on a long list.
 function setHash(hash, replace) {
   try {
     if (location.hash === '#' + hash) return;
+    try { history[replace ? 'replaceState' : 'pushState'](null, '', '#' + hash); return; } catch { /* (a file opened from disk may refuse) */ }
     if (replace) location.replace('#' + hash); else location.hash = hash;
   } catch { /* sandboxed frames may refuse; the view has already changed */ }
 }

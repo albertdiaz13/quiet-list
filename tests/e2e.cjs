@@ -467,7 +467,7 @@ async function accountFlows() {
       const localBefore = await A.evaluate(() => localStorage.getItem('quiet-list-v1'));
       await signIn(A, { create: true });
       await A.waitForSelector('#migrate:not([hidden])');
-      assert.match(await A.textContent('#migrate-text'), /4 lists with 13 items/);
+      assert.match(await A.textContent('#migrate-text'), /4 lists with 13 tasks/);
       await A.click('#migrate-yes');
       await waitFor(async () => (await titles(A)).length === 5, 'copied lists appear');
       assert.deepEqual(await titles(A), ['Brain dump', 'Brain dump', 'Weekend', 'Someday', 'Gift ideas']);

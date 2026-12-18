@@ -34,6 +34,7 @@
   --on-tile-lc: 0.99 0.008;
   --danger: oklch(0.72 0.17 22);
   --on-danger: oklch(0.16 0.04 22);
+  --flame: oklch(0.72 0.2 45);      /* the streak's flame, in the chip and in Rewards */
   --edge-lc: 1 0; --edge-a: 0.1;               /* hairline around a surface */
   --shine: oklch(1 0 0 / 0.07);
   --glow-strength: 0.3;
@@ -504,7 +505,7 @@ kbd { font: 600 0.8em var(--font-body); padding: 1px 6px; border-radius: 6px; ba
 @keyframes chip-in { from { opacity: 0; transform: translateY(-6px) scale(0.9); } 40% { opacity: 1; } }
 .pulse-chip svg { width: 17px; height: 17px; }
 .pulse-chip.done svg { color: var(--accent); }
-.pulse-chip.streak svg { color: oklch(0.72 0.2 45); transform-origin: 50% 90%; animation: flicker 2.4s ease-in-out 2; }
+.pulse-chip.streak svg { color: var(--flame); transform-origin: 50% 90%; animation: flicker 2.4s ease-in-out 2; }
 .pulse-chip.streak[data-hot="1"] { background: oklch(0.7 0.18 45 / 0.16); border-color: oklch(0.72 0.18 45 / 0.4); }
 .pulse-chip.streak[data-hot="2"] { background: linear-gradient(100deg, oklch(0.7 0.2 35 / 0.24), oklch(0.75 0.18 75 / 0.24)); border-color: oklch(0.75 0.18 55 / 0.55); box-shadow: 0 0 16px -4px oklch(0.72 0.2 45 / 0.6); }
 @keyframes flicker { 0%, 100% { transform: scale(1) rotate(0); } 30% { transform: scale(1.08, 0.94) rotate(-3deg); } 60% { transform: scale(0.95, 1.07) rotate(2deg); } }
@@ -1980,6 +1981,7 @@ dialog.sheet.leaving { z-index: 60; pointer-events: none; }
 .rw-stats { display: grid; gap: 4px; margin-top: 10px; font-size: 0.875rem; font-weight: 600; color: var(--muted); }
 .rw-stats li { display: flex; align-items: center; gap: 8px; }
 .rw-stats svg { width: 18px; height: 18px; }
+.rw-stats svg:has(use[href="#i-flame"]) { color: var(--flame); }        /* the streak's flame is one colour wherever it burns */
 /* the path: every reward in order, joined by a line that is lit as far as the count has come */
 .rw-path { margin: 0 -6px; }
 .rung { position: relative; display: grid; grid-template-columns: 44px minmax(0, 1fr) auto; align-items: center; column-gap: 12px; min-height: 70px; padding: 0 6px; }

@@ -8348,6 +8348,46 @@ const bvMarks = async page => {
     await cdp.detach();
   });
 
+  // Back on a long list lets touches through to the Lists screen only once its rows have faded (so none of them is
+  // restyled mid-fold). A tap that comes sooner is for the Lists screen, already on show: it opens the tile under the
+  // finger, and never ticks, nor opens for editing, a task of the list folding away out of sight.
+  await run('[z-final-a] Back on a 300-task list, then a tap at once: it opens the tile under it, never a hidden task of the list folding away', { ...devices['iPhone 13'], fixture: longListData() }, async page => {
+    const SHORT = 'b0000000-0000-4000-8000-000000000302';
+    await page.evaluate(() => { document.getElementById('scroller').scrollTop = 6000; }); await page.waitForTimeout(500);
+    await page.tap('#back'); await page.waitForTimeout(900);
+    const tile = await center(page, `#lists .tile-row[data-id="${SHORT}"] .tile-open`);
+    const longTasks = () => page.evaluate(id => JSON.stringify(JSON.parse(localStorage.getItem('quiet-list-v1')).lists.find(l => l.id === id).tasks), LONG_LIST);
+    const before = await longTasks();
+    await page.evaluate(() => addEventListener('pointerdown', () => window.zDowns?.push(document.getElementById('list').className), true));
+    for (const on of ['circle', 'words']) {
+      await page.tap(`#lists .tile-row[data-id="${LONG_LIST}"] .tile-open`); await page.waitForTimeout(1200);
+      await page.evaluate(() => { document.getElementById('scroller').scrollTop = 6000; }); await page.waitForTimeout(500);
+      // the task drawn under the tile, at its circle or its words
+      const aim = await page.evaluate(({ y, on }) => {
+        const row = [...document.querySelectorAll('#open > .row')].find(r => { const b = r.getBoundingClientRect(); return b.top < y && b.bottom > y; });
+        const part = row.querySelector(on === 'circle' ? '.check' : 'button.text').getBoundingClientRect();
+        const x = on === 'circle' ? part.left + part.width / 2 : Math.max(200, part.left + 10);
+        return { x, y, task: document.elementFromPoint(x, y)?.closest('.row')?.querySelector('.t')?.textContent };
+      }, { y: tile.y, on });
+      assert.ok(aim.task, `a task of the long list is under the tile's place (${on})`);
+      await page.evaluate(() => { window.zDowns = []; });
+      const back = await center(page, '#back'), cdp = await page.context().newCDPSession(page);
+      const touch = (type, at) => cdp.send('Input.dispatchTouchEvent', { type, touchPoints: at ? [at] : [] });
+      await touch('touchStart', back); await page.waitForTimeout(20); await touch('touchEnd');
+      await touch('touchStart', { x: aim.x, y: aim.y }); await page.waitForTimeout(5); await touch('touchEnd');
+      await cdp.detach(); await page.waitForTimeout(1200);
+      const down = await page.evaluate(() => window.zDowns[1]);       // (as the second finger came down)
+      assert.match(down, /folding/, `the tap came while the list was still folding away (${down})`);
+      assert.doesNotMatch(down, /let-through/, `and before it had let touches through by itself (${down})`);
+      assert.equal(await page.textContent('#title'), 'Short list 1', `the tap opens the tile under it (${on})`);
+      assert.equal(await longTasks(), before, `"${aim.task}" is not ticked, nor changed in any way (${on})`);
+      assert.equal(await page.locator('.card.editing').count(), 0, 'nothing is being edited');
+      assert.equal(await page.isVisible('#toast'), false, 'and there is nothing to undo');
+      assert.equal(await page.evaluate(() => document.activeElement?.closest('#list') ? 'list' : document.activeElement?.tagName), 'list', 'focus is in the list that opened');
+      await page.tap('#back'); await page.waitForTimeout(900);
+    }
+  }, `/#list-${LONG_LIST}`);
+
   if (!process.env.ONLY || /account|sync/i.test(process.env.ONLY)) await accountFlows();
   running.server.close(); previewServer.close();
   for (const r of results) console.log(r.join('  '));

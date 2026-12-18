@@ -1755,7 +1755,8 @@ fieldset:has(> .repeat-picks) { container-type: inline-size; }
 .pane.morphing > .bar { background: none !important; box-shadow: none !important; }
 .pane.morphing.folding.let-through { pointer-events: none; }          /* going back: the Lists screen underneath already takes every touch */
 .pane.morphing.folding.set-aside #content { content-visibility: hidden; }      /* a long list's rows, once faded: not restyled by the line above (script: letThrough) */
-/* (set a frame after Back is tapped, script: runMorph: inherited, it restyles every row, and no second touch comes that soon) */
+/* (set a frame after Back is tapped, a long list's once its rows have faded, script: runMorph: inherited, it restyles every
+   row. A touch that comes sooner sets it at once, and never reaches the rows: script, the guard after Back's listeners) */
 .pane.under { transition: none !important; transform: none !important; opacity: 1 !important; visibility: visible !important; }
 .pane.morphing, .pane.under { isolation: isolate; }                  /* each pane keeps its own layers: nothing of the screen underneath shows over the plate */
 .pane.gone { transition: none !important; }

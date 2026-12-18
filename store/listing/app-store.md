@@ -174,8 +174,8 @@ Upload in this order. **App Store Connect → your app → 1.0 Prepare for Submi
 1. `01-finish-with-a-swipe.jpg` 2. `02-sweep-it-clean.jpg` 3. `03-earn-new-looks.jpg` **[rewards]**
 4. `04-type-it-its-dated.jpg` 5. `05-all-your-lists.jpg`
 
-The first three are what search results show. Frame 3 ("Earn new looks.") is made only from a build that has
-the Rewards sheet: until the reward branch is in, the folder holds four pictures and you upload those four.
+The first three are what search results show. All five are made from round 8, which has the Rewards sheet
+that frame 3 ("Earn new looks.") shows.
 Retake the whole set from the final build before uploading (`node tools/store-shots.mjs`, then look at every
 picture). If Apple's upload screen asks for one size only, give it the 6.9" set. Set the app to iPhone only in
 Xcode, or Apple will ask for iPad screenshots too.

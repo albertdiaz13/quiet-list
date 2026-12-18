@@ -126,8 +126,7 @@ All of them together bring the description to about 2,700 characters, well insid
 
 The icon and the feature graphic are drawn from the logo in `store/logo.txt`: choose the logo before you upload
 them (`store/README.md`, step 2). Google needs at least two phone screenshots before a closed test can start.
-Frame 3 ("Earn new looks.") is made only from a build with the Rewards sheet, so the folder holds four pictures
-until the reward branch is in, and five after it. The icon and the screenshots can be replaced at any time,
+All five frames are made from round 8, whose Rewards sheet frame 3 ("Earn new looks.") shows. The icon and the screenshots can be replaced at any time,
 including during the closed test: retake the set from the final build (`node tools/store-shots.mjs`) and
 upload it again. Leave the tablet and Chromebook slots empty.
 

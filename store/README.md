@@ -48,9 +48,9 @@ Read this first, because it changes how much time to allow.
 - **The name "Quiet List" has not been checked** against either store or any trademark register.
 - **Nobody has chosen the logo.** Settle is in place for now. Until step 2 is done, the committed screenshots
   show the app's old mark (the Q with a tick) beside a Settle store icon.
-- **The committed screenshots are from today's code**, before either branch: four frames, no "Earn new looks."
-  (frame 3 is made only from a build with the Rewards sheet), a Trophies button on the Lists screen. They are
-  for looking at, not for uploading: retake them from the final build (step 28).
+- **The committed screenshots are from round 8 as merged** (all five frames, "Earn new looks." included, 137
+  tasks cleared and six rewards earned), taken before the final visual polish and before a logo is chosen.
+  They are for looking at, not for uploading: retake them from the final build (step 28).
 - **The screenshots are made on whatever computer runs the script.** Made here, on Linux, the text is set in
   Inter and the emoji are Google's; made on a Mac, every set, the Android one included, shows Apple's.
 - **The iPhone app needs more engineering before it can be submitted** (`ios/README.md`, "Still to build"),

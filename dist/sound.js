@@ -212,8 +212,17 @@ export function createSound({ enabled = true, pack = 'classic' } = {}) {
       out.gain.value = 0.5;
       out.connect(limiter).connect(context.destination);
       context.addEventListener('statechange', report);
+      whenIdle(warm);
     } catch { context = null; }
     return context;
+  }
+  // What a pack's first cues would otherwise build on the tap that asks for them (its room and reverb, and the
+  // stretch of noise every breath reads from) is built once the engine is up and nothing else is going on: built
+  // inside a cue, it held a sheet's first frame back by a tenth of a second on a slow phone.
+  const whenIdle = run => (window.requestIdleCallback ? requestIdleCallback(run, { timeout: 1000 }) : setTimeout(run, 200));
+  function warm() {
+    if (!context || !on) return;
+    try { kit(current); noiseBuffer(); } catch { /* the first cue builds them instead */ }
   }
   // Every voice unhooks itself when it has finished, so nothing is left connected between cues.
   const once = (source, ...chain) => { source.onended = () => { source.disconnect(); for (const node of chain) node.disconnect(); }; };
@@ -235,16 +244,19 @@ export function createSound({ enabled = true, pack = 'classic' } = {}) {
     source.start(start); source.stop(start + hold + length + 0.02);
     once(source, gain);
   }
-  // A breath of filtered noise, for movement. All breaths read from one shared stretch of white noise.
-  function hiss(into, { at = 0, length = 0.14, from = 900, to = 2400, level = 0.08, q = 1.4, swell = 0.3, rate = 1 }) {
-    const start = context.currentTime + at;
+  function noiseBuffer() {
     if (!noise) {
       noise = context.createBuffer(1, context.sampleRate * 2, context.sampleRate);
       const data = noise.getChannelData(0);
       for (let i = 0; i < data.length; i++) data[i] = Math.random() * 2 - 1;
     }
+    return noise;
+  }
+  // A breath of filtered noise, for movement. All breaths read from one shared stretch of white noise.
+  function hiss(into, { at = 0, length = 0.14, from = 900, to = 2400, level = 0.08, q = 1.4, swell = 0.3, rate = 1 }) {
+    const start = context.currentTime + at, buffer = noiseBuffer();
     const source = context.createBufferSource(), filter = context.createBiquadFilter(), gain = context.createGain();
-    source.buffer = noise; source.loop = true; source.playbackRate.value = rate;
+    source.buffer = buffer; source.loop = true; source.playbackRate.value = rate;
     filter.type = 'bandpass'; filter.Q.value = q;
     filter.frequency.setValueAtTime(from, start);
     filter.frequency.exponentialRampToValueAtTime(to, start + length);
@@ -252,7 +264,7 @@ export function createSound({ enabled = true, pack = 'classic' } = {}) {
     gain.gain.exponentialRampToValueAtTime(level, start + length * swell);
     gain.gain.exponentialRampToValueAtTime(0.0001, start + length);
     source.connect(filter).connect(gain).connect(into);
-    source.start(start, Math.random() * noise.duration); source.stop(start + length);
+    source.start(start, Math.random() * buffer.duration); source.stop(start + length);
     once(source, filter, gain);
   }
   // A pack's room: its own level, an optional ceiling on the highs, and a little space around it (a
@@ -356,6 +368,6 @@ export function createSound({ enabled = true, pack = 'classic' } = {}) {
     },
     get pack() { return current; },
     // Chooses the pack every cue is played in from now on. An unknown name changes nothing. Returns the pack in use.
-    setPack(id) { if (VOICES[id]) current = id; return current; },
+    setPack(id) { if (VOICES[id] && id !== current) { current = id; if (context) whenIdle(warm); } return current; },
   };
 }

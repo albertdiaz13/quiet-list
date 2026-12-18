@@ -17,6 +17,7 @@ const PENTATONIC = [3, 5, 7, 10, 12, 15, 17, 19, 22, 24];   // C major pentatoni
 const CLIMB = [0, 2, 4, 7, 9, 12, 14, 16];                  // how far each step of a completion run is raised
 const SWEEP_RUN = [7, 12, 19, 24, 26, 31];                  // open fifths, then on up: sweeping more tasks plays more of it
 const IDLE = 30_000;                                        // the engine sleeps this long after the last cue
+const CUT = 0.09;                                           // seconds a cue cut short by the next on its line takes to fade
 
 export const SOUND_PACKS = [['classic', 'Classic'], ['glass', 'Glass'], ['wood', 'Wood'], ['arcade', 'Arcade'], ['hush', 'Hush']];
 
@@ -197,6 +198,8 @@ export function createSound({ enabled = true, pack = 'classic' } = {}) {
   let current = VOICES[pack] ? pack : 'classic';
   let context = null, out = null, noise = null, unlocked = false, idle = 0;
   const kits = new Map();          // pack id -> its cues, built the first time it is heard
+  const lines = new Map();         // line name -> the voices of the cue last played on it (see play)
+  let taking = null;               // while a cue on a line is being made: where its voices are noted
 
   const report = () => { document.documentElement.dataset.audio = !on ? 'off' : context ? context.state : 'idle'; };
 
@@ -234,6 +237,7 @@ export function createSound({ enabled = true, pack = 'classic' } = {}) {
     source.connect(gain).connect(into);
     source.start(start); source.stop(start + hold + length + 0.02);
     once(source, gain);
+    taking?.push({ source, gain, start });
   }
   // A breath of filtered noise, for movement. All breaths read from one shared stretch of white noise.
   function hiss(into, { at = 0, length = 0.14, from = 900, to = 2400, level = 0.08, q = 1.4, swell = 0.3, rate = 1 }) {
@@ -254,6 +258,7 @@ export function createSound({ enabled = true, pack = 'classic' } = {}) {
     source.connect(filter).connect(gain).connect(into);
     source.start(start, Math.random() * noise.duration); source.stop(start + length);
     once(source, filter, gain);
+    taking?.push({ source, gain, start });
   }
   // A pack's room: its own level, an optional ceiling on the highs, and a little space around it (a
   // generated reverb tail, or one slap-back echo). Built once per pack; with nothing playing it is silent.
@@ -317,16 +322,46 @@ export function createSound({ enabled = true, pack = 'classic' } = {}) {
   const tell = detail => document.dispatchEvent(new CustomEvent('quiet:cue', { detail }));
 
   let lastAt = -Infinity;          // when a cue was last asked for: lets a smaller cue give way to one that has just sounded
-  function play(name, detail) {
+  // `line`: a cue played on a line cuts short the one still sounding on it, with a quick fade (never a click), and
+  // drops the notes it had still to play. Previews tapped one after another start afresh instead of piling up chords.
+  function play(name, detail, { line } = {}) {
     lastAt = performance.now();
+    if (line) hush(line);
+    const voices = [];
+    taking = line ? voices : null;
     const played = SOUND_CUES.includes(name) && sounding(() => kit(current).cues[name](detail));
-    tell({ name, played, step: detail?.step, pack: current });
+    taking = null;
+    if (line && played) lines.set(line, voices);
+    tell({ name, played, step: detail?.step, pack: current, ...(line ? { line } : {}) });
     return played;
   }
+  function hush(line) {
+    const voices = lines.get(line);
+    lines.delete(line);
+    if (!voices || !context || context.state === 'closed') return;
+    const now = context.currentTime, gone = now + CUT;
+    for (const { source, gain, start } of voices) {
+      try {
+        // A note still to come never starts. (Its envelope is left alone: cut before it begins, a gain sits at 1,
+        // and a note due within the fade would burst in at full level with no attack.)
+        if (start >= now) { source.stop(start); continue; }
+        const level = gain.gain;
+        if (level.cancelAndHoldAtTime) level.cancelAndHoldAtTime(now);
+        else { level.cancelScheduledValues(now); level.setValueAtTime(Math.max(level.value, 0.0001), now); }
+        level.exponentialRampToValueAtTime(0.0001, gone);
+        source.stop(gone);
+      } catch { /* that voice had already ended */ }
+    }
+  }
   // A short phrase in any pack, so one that is not chosen (or not yet earned) can be heard. The pack in use stays as it is.
-  function demo(id) {
+  function demo(id, { line } = {}) {
+    if (line) hush(line);
+    const voices = [];
+    taking = line ? voices : null;
     const played = !!VOICES[id] && sounding(() => kit(id).demo());
-    tell({ name: 'demo', played, pack: id });
+    taking = null;
+    if (line && played) lines.set(line, voices);
+    tell({ name: 'demo', played, pack: id, ...(line ? { line } : {}) });
     return played;
   }
 
@@ -351,7 +386,7 @@ export function createSound({ enabled = true, pack = 'classic' } = {}) {
     setEnabled(value) {
       on = !!value;
       if (!on) clearTimeout(idle);
-      if (!on && context) { context.close().catch(() => {}); context = null; out = null; noise = null; kits.clear(); }
+      if (!on && context) { context.close().catch(() => {}); context = null; out = null; noise = null; kits.clear(); lines.clear(); }
       report();
     },
     get pack() { return current; },

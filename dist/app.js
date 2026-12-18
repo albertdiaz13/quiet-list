@@ -1176,13 +1176,51 @@ function route() {
 let usingKeyboard = false;
 addEventListener('keydown', () => { usingKeyboard = true; }, true);
 addEventListener('pointerdown', () => { usingKeyboard = false; }, true);
+// A double tap is one tap. Thumbs double-tap by habit, and the first tap of the pair opens, reveals or moves
+// something, so the second comes down on whatever has just arrived under the finger: the next task's circle, a
+// task in the list being opened, the editor's text, a fresh draft, a sheet's backdrop. A touch that lands soon after
+// a tap, close to it, on anything but the control that tap pressed is the echo of that tap: if it lifts as a tap it
+// is swallowed whole (no press, no focus, no click). It can still scroll or swipe, and the same control tapped twice
+// (a star, a stepper) still counts twice. A mouse double click keeps its own meaning.
+// The window runs from the last tap that counted, never from an echo, so only every other tap of a fast rhythm is
+// ever lost, never a run of them. When the touch lands on the same kind of control (the next task's circle, slid up
+// under the finger) it may well be the next beat of a rhythm, ticking tasks off one by one on one spot: there the
+// window is only as long as a double tap (lift to land, Android's own double-tap timeout), so a steady rhythm a
+// little slower than that all counts.
+const DOUBLE_TAP = { ms: 400, again: 300, px: 30 };
+let lastTap = null;              // { key, x, y, at } the last touch that lifted as a tap and counted
+let touchDown = null;            // { id, key, x, y, echo } the touch on the glass now
+let swallowTap = false;          // the touch now lifting is an echo
+const tapKey = node => {
+  const control = node?.closest?.('button, a, label, input, textarea, select, [role="button"], [role="switch"]');
+  return control ? `${control.closest('[data-id]')?.dataset.id ?? ''}|${control.tagName} ${control.id || control.className}` : null;     // row | kind; null (no control) never matches
+};
+addEventListener('pointerdown', event => {
+  touchDown = null;
+  if (event.pointerType === 'mouse') return;
+  const key = tapKey(event.target), kind = k => k?.slice(k.indexOf('|'));
+  const again = key !== null && kind(key) === kind(lastTap?.key);
+  const echo = !!lastTap && event.timeStamp - lastTap.at < (again ? DOUBLE_TAP.again : DOUBLE_TAP.ms)
+    && Math.hypot(event.clientX - lastTap.x, event.clientY - lastTap.y) < DOUBLE_TAP.px && (key === null || key !== lastTap.key);
+  touchDown = { id: event.pointerId, key, x: event.clientX, y: event.clientY, echo };
+}, true);
+addEventListener('pointerup', event => {
+  const down = touchDown;
+  touchDown = null;
+  if (down?.id !== event.pointerId || Math.hypot(event.clientX - down.x, event.clientY - down.y) > 10) return;
+  swallowTap = down.echo;
+  if (!down.echo) lastTap = { key: down.key, x: down.x, y: down.y, at: event.timeStamp };
+}, true);
+addEventListener('pointercancel', () => { touchDown = null; }, true);
+// Cancelling the lift is what stops the browser's own tap: its focus, its click and a double click.
+document.addEventListener('touchend', event => { if (swallowTap && event.cancelable) event.preventDefault(); swallowTap = false; }, { capture: true, passive: false });
 // Every control answers a finger as it lands, not when it lifts: the thing pressed is marked (data-pressed) and
 // the stylesheet gives it its pressed look. A touch that turns into a scroll or a swipe (8px of travel) lets go.
 let pressed = null;              // { node, x, y, id } while something is held
 const letGo = () => { pressed?.node.removeAttribute('data-pressed'); pressed = null; };
 addEventListener('pointerdown', event => {
   letGo();
-  const node = event.button ? null : event.target.closest?.('button, label, [role="switch"], [role="button"]');
+  const node = event.button || touchDown?.echo ? null : event.target.closest?.('button, label, [role="switch"], [role="button"]');
   if (!node || node.disabled || node.closest('[inert]')) return;
   node.setAttribute('data-pressed', '');
   pressed = { node, x: event.clientX, y: event.clientY, id: event.pointerId };
@@ -1631,7 +1669,9 @@ function watchItems(container, { scrollBox, itemSelector, onDrop, swipe, onSteps
       if (now !== armed) { armed = now; li.toggleAttribute('data-armed', armed); if (armed) { haptics.play(dx < 0 ? 'arm' : 'tick'); sound.play('arm'); } }
       if (canStep) {
         const inZone = dx <= -STEPS_AT && !armed;
-        if (inZone !== (li.dataset.zone === 'steps')) { if (inZone) { li.dataset.zone = 'steps'; haptics.play('tick'); } else delete li.dataset.zone; }
+        // the steps stop arms like every other stop: one tick per crossing, heard as well as felt (an iPhone cannot
+        // knock), so a left swipe ticks once for steps and again for delete, as a list's swipe does for sweep and delete
+        if (inZone !== (li.dataset.zone === 'steps')) { if (inZone) { li.dataset.zone = 'steps'; haptics.play('tick'); sound.play('arm'); } else delete li.dataset.zone; }
       }
     };
     const settle = () => {
@@ -2659,7 +2699,7 @@ listsEl.addEventListener('keydown', event => {
 // Light blooms under the finger while a list tile is pressed.
 listsEl.addEventListener('pointerdown', event => {
   const tile = event.target.closest('.tile');
-  if (!tile || event.target.closest('.handle')) return;
+  if (!tile || touchDown?.echo || event.target.closest('.handle')) return;
   const box = tile.getBoundingClientRect();
   tile.style.setProperty('--lx', `${event.clientX - box.left}px`);
   tile.style.setProperty('--ly', `${event.clientY - box.top}px`);
@@ -4162,18 +4202,48 @@ let momentFrom = null;               // what had focus when a card came up: it h
 let momentLeave = 0;                 // the card that is leaving is put away when its exit is over
 const later = (ms, run) => { const timer = setTimeout(run, ms); momentTimers.push(timer); return timer; };
 const counting = new WeakMap();         // node -> the frame of a count in progress (its own name: the preview puts every module in one script)
-// Counts a number up on screen. With Reduce Motion, or nothing to count, it is simply there.
-function roll(node, from, to, write, ms = 560) {
+// Counts a number up on screen. With Reduce Motion, or nothing to count, it is simply there. `landed` runs once, on
+// the frame the number first shows its new value (well before the count's last frame: it slows into it).
+function roll(node, from, to, write, ms = 560, landed = null) {
   cancelAnimationFrame(counting.get(node) ?? 0);
   counting.delete(node);
-  if (calm.matches || from === to) { node.textContent = write(to); return; }
+  if (calm.matches || from === to) { node.textContent = write(to); landed?.(); return; }
   const start = performance.now();
-  const step = now => {
-    const p = Math.min(1, (now - start) / ms);
-    node.textContent = write(Math.round(from + (to - from) * (1 - (1 - p) ** 3)));
+  const step = now => {                     // (a frame's time can fall a little before `start`: never a "-0", never one less)
+    const p = Math.min(1, Math.max(0, (now - start) / ms)), value = Math.round(from + (to - from) * (1 - (1 - p) ** 3));
+    node.textContent = write(value);
+    if (value === to && landed) { landed(); landed = null; }
     if (p < 1) counting.set(node, requestAnimationFrame(step)); else counting.delete(node);
   };
   counting.set(node, requestAnimationFrame(step));
+}
+// The line under a count says where things stand for the number beside it: where they stood while it still shows
+// the old total, and the news as the count lands. Then it turns over the way numbers roll, the old words going up
+// as the new ones come up from below, both in one place (never a blank line between them). With Reduce Motion it
+// simply changes. Whoever calls a turn off writes the line themselves (standNews).
+function turnNews(node, words, star) {
+  for (const running of node.getAnimations({ subtree: true })) running.cancel();
+  if (calm.matches) { sayNews(node, words, star); return; }
+  const stack = el('span', 'news-turn'), was = el('span'), now = el('span');
+  was.append(...node.childNodes); was.setAttribute('aria-hidden', 'true');
+  sayNews(now, words, star);
+  stack.append(was, now);
+  node.replaceChildren(stack);
+  const timing = { duration: MOTION.quick + 40, easing: MOTION.out, fill: 'both' };
+  was.animate([{ opacity: 1, transform: 'none' }, { opacity: 0, transform: 'translateY(-45%)' }], timing);
+  now.animate([{ opacity: 0, transform: 'translateY(45%)' }, { opacity: 1, transform: 'none' }], timing).finished.then(() => { if (stack.isConnected) sayNews(node, words, star); }, () => {});
+}
+const standNews = (node, words) => { for (const running of node.getAnimations({ subtree: true })) running.cancel(); sayNews(node, words, false); };
+// A line that will turn over keeps room for the longer of its two sayings from the start (as the number beside it
+// does: fitTotal), so what it sits in never jumps wider, or narrower, in the frame the news comes: only the words move.
+// (Read from the layout, which an entrance's transform does not change; call it while the line is on screen.)
+function roomForNews(node, words, star) {
+  node.style.minWidth = '';
+  const was = [...node.childNodes], before = node.offsetWidth;
+  sayNews(node, words, star);
+  const after = node.offsetWidth;
+  node.replaceChildren(...was);
+  node.style.minWidth = `${Math.max(before, after)}px`;
 }
 // Calls off whatever a celebration is showing or was about to show. Nothing still to come happens; what is on
 // show goes as it would anyway, only sooner (a card leaves, the pill steps out, a finale fades where it is).
@@ -4237,7 +4307,7 @@ function showTally(won, from, list) {
   const was = progressTo(won.before), now = progressTo(won.total), reached = won.unlocked.length > 0;
   const news = won.news.length ? unlockedWords(won.news) : won.star ? STAR_WORDS : toNext(won.total);
   const words = total => `${fmt(total)} cleared`, share = reached || won.star ? 1 : now.share;
-  sayNews($('tally-next'), news, won.star);
+  standNews($('tally-next'), toNext(won.before));               // (the news comes as the count lands)
   $('tally-plus').textContent = `+${fmt(won.count)}`;
   tallyPill.setAttribute('aria-label', `${clearedWords(won.total)}. ${sentence(news)} Open Rewards.`);
   announce(`${clearedWords(won.total)}. ${sentence(news)}`);          // (the toast says what was swept; this, what it came to)
@@ -4248,11 +4318,13 @@ function showTally(won, from, list) {
   $('tally-total').textContent = words(won.before);
   setShare(tallyPill, was.next === now.next ? was.share : 0);
   showSoft(tallyPill);
+  roomForNews($('tally-next'), news, won.star);
   document.dispatchEvent(new CustomEvent('quiet:moment', { detail: { kind: 'tally', count: won.count, total: won.total, star: won.star } }));
   const land = () => {
     tallyPill.classList.add('caught');
-    roll($('tally-total'), won.before, won.total, words);
+    roll($('tally-total'), won.before, won.total, words, 560, () => turnNews($('tally-next'), news, won.star));
     setShare(tallyPill, share);
+    if (won.news.length) later(COUNT + 400, () => showUnlock(won.news));      // once the news has been seen in the pill
   };
   if (calm.matches) land();                 // (with Reduce Motion nothing travels or counts: the new total is simply there)
   else {
@@ -4262,7 +4334,6 @@ function showTally(won, from, list) {
       y: frame.top + tallyPill.offsetTop + tallyPill.clientTop + ring.offsetTop + ring.offsetHeight / 2 };
     later(from ? flyPlus(`+${fmt(won.count)}`, list, from, to) : 140, land);
   }
-  if (won.news.length) later(1300, () => showUnlock(won.news));
   later(calm.matches ? 4200 : 3400, () => hideSoft(tallyPill));
 }
 // The "+N" of a sweep travels on an arc from where the done tasks were to the counter, in the swept list's own
@@ -4285,9 +4356,17 @@ function flyPlus(text, list, from, to) {
 // One of the two cards, over a dimmed screen. The toast (and its Undo) stays above the dimming, within reach.
 // While it is up, nothing behind it can be reached (applyView), and Back closes it. `clean`: a clean sweep's card,
 // over a room turned down further (an unlock card that follows it keeps that room).
+let handing = 0;                     // the card handing over to the next is put away when its exit is over
+const HAND = 280, HAND_CALM = 200;   // ms one card takes to hand over to the next (style.css: --t-hand)
 function openMoment(card, { clean = false } = {}) {
   const turning = momentUp();                                                       // one card follows the other: the dimming stays as it is
-  for (const other of [sweepCard, unlockCard]) other.hidden = other !== card;
+  const from = turning ? [sweepCard, unlockCard].find(other => other !== card && !other.hidden) : null;
+  clearTimeout(handing);
+  for (const other of [sweepCard, unlockCard]) { other.classList.remove('handing'); other.hidden = other !== card && other !== from; }
+  if (from) {                                // it settles back and blurs away while the next one rises in over it (stylesheet)
+    from.classList.add('handing');
+    handing = setTimeout(() => { from.hidden = true; from.classList.remove('handing'); }, (calm.matches ? HAND_CALM : HAND) + 40);
+  }
   momentEl.dataset.face = card === unlockCard ? 'unlock' : 'sweep';
   card.classList.toggle('turning', turning);
   if (!turning) {                            // (still leaving from a moment ago: it turns round from where it is)
@@ -4382,8 +4461,8 @@ function sendAway() {
 // leaves by itself, or at a touch.
 function showCleanSweep(list, won) {
   const was = progressTo(won.before), now = progressTo(won.total), reached = won.unlocked.length > 0;
-  const share = reached || won.star ? 1 : now.share;
-  sayNews($('sweep-next'), won.news.length ? unlockedWords(won.news) : won.star ? STAR_WORDS : toNext(won.total), won.star);
+  const share = reached || won.star ? 1 : now.share, news = won.news.length ? unlockedWords(won.news) : won.star ? STAR_WORDS : toNext(won.total);
+  standNews($('sweep-next'), toNext(won.before));               // (the news comes as the count lands)
   $('sweep-count').textContent = won.finish ? 'What you added is still on the list' : won.sweeps === 1 ? 'Your first clean sweep' : `${fmt(won.sweeps)} clean sweeps`;
   sweepCard.querySelector('.moment-title').textContent = won.finish ? 'You’ve got it' : 'Clean sweep';
   sweepCard.toggleAttribute('data-star', won.star);
@@ -4400,7 +4479,7 @@ function showCleanSweep(list, won) {
   };
   const land = () => {
     sweepCard.classList.add('landed');
-    roll($('sweep-total'), won.before, won.total, fmt, COUNT);
+    roll($('sweep-total'), won.before, won.total, fmt, COUNT, () => turnNews($('sweep-next'), news, won.star));
     setShare($('sweep-arc'), share);
     rollChip(won);
     // a light comes up behind the card
@@ -4413,7 +4492,7 @@ function showCleanSweep(list, won) {
   fitTotal($('sweep-total'), won.total); $('sweep-total').textContent = fmt(won.before);
   setShare($('sweep-arc'), was.next === now.next || reached ? was.share : 0);
   pendingUnlock = won.news.length ? won.news : null;
-  announce(`${won.finish ? 'Start here, done' : 'Clean sweep'}. ${clearedWords(won.count)}, ${fmt(won.total)} in all. ${sentence($('sweep-next').textContent)}`);
+  announce(`${won.finish ? 'Start here, done' : 'Clean sweep'}. ${clearedWords(won.count)}, ${fmt(won.total)} in all. ${sentence(news)}`);
   if (calm.matches) { open(); land(); } else { later(ENTER, open); later(CHORD, land); }
   offerShare(list, won, pendingUnlock ? 3400 : calm.matches ? 5200 : 4400);
 }
@@ -4658,13 +4737,13 @@ function previewReward(rung) {
   if (rung.kind === 'theme') {
     trying = { theme: rung.id, timer: setTimeout(stopTrying, TRY_MS) };
     swapLook(() => { applyTheme(); paintChrome(); });
-    sound.play('theme');
+    sound.play('theme', undefined, { line: 'preview' });
     tryNote(`Previewing ${rung.name}`, TRY_MS, true);
   } else if (rung.kind === 'sounds') {
-    sound.demo(rung.id);
+    sound.demo(rung.id, { line: 'preview' });
     tryNote(`Playing ${rung.name}`, 2000);
   } else {
-    sound.play('cleansweep');
+    sound.play('cleansweep', undefined, { line: 'preview' });      // (previews in a row: each cuts the last one's fanfare short)
     runFinale(rung.id, hueOf(current()), $('rewards-canvas'));
     tryNote(`Previewing ${rung.name}${calm.matches ? '. Reduce Motion is on, so it is not played.' : ''}`, calm.matches ? 4200 : 2800);
   }

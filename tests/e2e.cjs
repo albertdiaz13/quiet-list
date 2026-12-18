@@ -1607,7 +1607,8 @@ const frameTimes = async page => {
     await finger(page, [from, { x: 60, y: from.y }], { steps: 24 });
     await finger(page, [{ x: 80, y: from.y }, { x: 340, y: from.y }], { steps: 24 });
   }
-  for (let i = 0; i < 3; i++) { await page.tap('#open .row:nth-child(1) .check'); await page.waitForTimeout(250); }
+  // three ticks, 250ms apart: on rows 1, 2, 1, since two taps that quick on one spot are a double tap, which counts once
+  for (const n of [1, 2, 1]) { await page.tap(`#open .row:nth-child(${n}) .check`); await page.waitForTimeout(250); }
   const frames = await page.evaluate(() => { cancelAnimationFrame(window.__raf); return window.__frames.slice(5); });
   await cdp.send('Emulation.setCPUThrottlingRate', { rate: 1 });
   const sorted = [...frames].sort((a, b) => a - b);
@@ -4395,7 +4396,7 @@ const unlockOne = watched(async page => {
   await page.tap('#open .row:nth-child(1) .check'); await page.waitForTimeout(800);
   await heard(page);
   const toUnlock = async () => {       // a clean sweep from 226 to 232: past Deep Sea at 230. A touch on its card moves on to the unlock card.
-    await page.tap('#clear-done'); await page.waitForTimeout(900);
+    await page.tap('#clear-done'); await page.waitForTimeout(1200);      // (the news turns over as the count lands)
     assert.equal(await page.textContent('#sweep-next'), 'Deep Sea unlocked');
     assert.equal(await page.evaluate(() => getComputedStyle(document.getElementById('sweep-arc')).getPropertyValue('--p').trim()), '100', 'the ring closes on the reward');
     await page.tap('#sweep-card'); await page.waitForTimeout(600);
@@ -4437,9 +4438,9 @@ const unlockOne = watched(async page => {
 
 // 4. A first big sweep crosses several rewards: they arrive together on one card, after the pill (tasks were left open).
 const unlockMany = watched(async page => {
-  await page.tap('#clear-done'); await page.waitForTimeout(900);
+  await page.tap('#clear-done'); await page.waitForTimeout(1250);      // (the news turns over as the count lands)
   assert.deepEqual(await texts(page, 'tally-total', 'tally-next', 'tally-plus'), ['36 cleared', '3 rewards unlocked', '+36'], 'the pill says it as the card will');
-  await page.waitForTimeout(1100);
+  await page.waitForTimeout(750);
   const said = await heard(page);
   assert.deepEqual([said.moments, said.finales.at(-1)], [['tally', 'unlock'], 'fireworks'], 'the count-up, then one card; the new finale shows itself');
   assert.deepEqual([await page.isVisible('#unlock-card'), await page.isVisible('#tally')], [true, false]);
@@ -4743,7 +4744,7 @@ const starHorizon = watched(async page => {
   await page.tap('#toast-undo'); await page.waitForTimeout(400);
   await page.tap('#lists .tile-row:nth-child(1) .tile-open'); await page.waitForTimeout(500);
   for (let i = 0; i < 2; i++) { await page.tap('#open .row:nth-child(1) .check'); await page.waitForTimeout(700); }
-  await page.tap('#clear-done'); await page.waitForTimeout(1000);
+  await page.tap('#clear-done'); await page.waitForTimeout(1400);   // (the news turns over once the count has landed)
   assert.deepEqual(await texts(page, 'sweep-plus', 'sweep-total', 'sweep-next'), ['+8', '2,004', 'Another 500. A star for that.']);
   const onCard = await ringShare(page, '#sweep-total', '#sweep-card .moment-ring');
   assert.ok(onCard <= 0.66, `and inside the card's ring (${onCard.toFixed(2)})`);
@@ -4836,7 +4837,7 @@ const rewardsCalm = watched(async page => {
   assert.equal(await page.isVisible('#tally'), true);
   await page.tap('#toast-undo'); await page.waitForTimeout(250);
   // finishing the list: the invitation, without the pop
-  for (let i = 0; i < 3; i++) { await page.tap('#open .row:nth-child(1) .check'); await page.waitForTimeout(150); }
+  for (let i = 0; i < 3; i++) { await page.tap('#open .row:nth-child(1) .check'); await page.waitForTimeout(450); }   // (any quicker on one spot is a double tap)
   assert.deepEqual([await page.textContent('#empty-title'), await page.evaluate(() => document.getElementById('clear-done').hasAttribute('data-ready')), await moving(), await page.locator('.spark').count()], ['All done', true, 0, 0]);
   // the clean sweep: a still card
   await heard(page);
@@ -5909,6 +5910,207 @@ const f2Calm = async page => {
   }
 };
 
+// [bm] feel fixes. A double tap is one tap: the second tap of the pair lands on whatever the first brought under
+// the finger (the next task's circle, the list being opened, a fresh draft, a sheet's backdrop) and is swallowed;
+// the same control tapped twice still counts twice, and a steady rhythm of taps a little slower than a double tap
+// (ticking tasks off one by one on one spot) all count.
+const bmDoubleTap = async (page, selector, { gap = 150, point } = {}) => {
+  const { x, y } = point ?? await center(page, selector), p = { x, y }, cdp = await page.context().newCDPSession(page);
+  for (const pause of [gap, 0]) {
+    await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [p] }); await page.waitForTimeout(40);
+    await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] }); await page.waitForTimeout(pause);
+  }
+  await cdp.detach(); await page.waitForTimeout(900);
+};
+const bmFresh = async page => {
+  await page.evaluate(() => localStorage.clear()); await page.goto(page.url().split('#')[0]);
+  await page.waitForSelector('#open .row'); await page.waitForTimeout(450); await cues(page);
+};
+const bmDoubleTapFlow = async page => {
+  for (const gap of [90, 200, 280]) {
+    // (on a circle the window is a double tap's, shorter: the next circle may be the next beat of a rhythm)
+    if (gap < 250) {
+      await bmFresh(page);
+      const [first, second] = await page.$$eval('#open .row .t', n => n.slice(0, 2).map(x => x.textContent));
+      await bmDoubleTap(page, '#open .row:nth-child(1) .check', { gap });
+      const done = await page.$$eval('#done .row .t', n => n.map(x => x.textContent));
+      assert.ok(done.includes(first) && !done.includes(second), `${gap}ms: a double tap on a circle ticks that task only (${done})`);
+      assert.deepEqual(await cueNames(page), ['done'], `${gap}ms: one tick, one sound`);
+    }
+
+    await bmFresh(page);
+    const blank = await page.evaluate(() => { const r = document.querySelector('#tail').getBoundingClientRect(); return { x: 200, y: Math.min(r.top + 60, innerHeight - 60) }; });
+    await bmDoubleTap(page, null, { gap, point: blank });
+    assert.ok(await page.evaluate(() => !!document.querySelector('#open .draft') && document.activeElement.matches('.draft-text')), `${gap}ms: the draft opened by the first tap stays open and ready`);
+
+    // the editor opened by the first tap: its text and tools are left alone (the lowest task on screen, where the
+    // list scrolls the card's tools up under the finger)
+    await bmFresh(page);
+    await page.setViewportSize({ width: 390, height: 664 });
+    const low = await page.evaluate(() => { const rows = [...document.querySelectorAll('#open > .row')].filter(r => r.querySelector('.text').getBoundingClientRect().bottom < innerHeight - 8);
+      const b = rows.at(-1).querySelector('.text').getBoundingClientRect(); return { id: rows.at(-1).dataset.id, x: b.x + b.width / 2, y: b.y + b.height / 2 }; });
+    await bmDoubleTap(page, null, { gap, point: low });
+    assert.deepEqual(await page.evaluate(id => ({ editing: document.querySelector('.row .card.editing')?.closest('.row').dataset.id, starred: document.querySelector(`.row[data-id="${id}"]`)?.hasAttribute("data-star") }), low.id),
+      { editing: low.id, starred: false }, `${gap}ms: the task opens for editing and nothing in it is pressed`);
+    assert.ok(!(await cueNames(page)).includes('star'), `${gap}ms: no star`);
+    await page.setViewportSize({ width: 390, height: 844 });
+
+    await bmFresh(page);
+    await page.tap('#back'); await page.waitForTimeout(800); await cues(page);
+    await bmDoubleTap(page, '#lists .tile-row:nth-child(2) .tile-name', { gap });
+    assert.deepEqual(await page.evaluate(() => ({ editing: !!document.querySelector('.card.editing'), renaming: !!document.querySelector('#list-bar input, #lists input'), focus: document.activeElement.id })),
+      { editing: false, renaming: false, focus: 'title' }, `${gap}ms: the list opens; its task and its name are left alone`);
+    assert.deepEqual(await cueNames(page), ['open']);
+
+    await page.tap('#back'); await page.waitForTimeout(800); await cues(page);
+    for (const button of ['#open-settings', '#open-rewards']) {
+      await bmDoubleTap(page, button, { gap });
+      assert.ok(await page.evaluate(() => !!document.querySelector('dialog.sheet[open]')), `${gap}ms: ${button}'s sheet stays up`);
+      assert.deepEqual(await cueNames(page), ['sheet'], `${gap}ms: ${button}: one cue, no dismissal`);
+      await page.keyboard.press('Escape'); await page.waitForTimeout(700); await cues(page);
+    }
+  }
+  // the same control twice still counts twice, and a slower second tap is a tap of its own
+  await bmFresh(page);
+  const expanded = () => page.$eval('#done-toggle', b => b.getAttribute('aria-expanded'));
+  const before = await expanded();
+  await bmDoubleTap(page, '#done-toggle', { gap: 150 });
+  assert.equal(await expanded(), before, 'the Done toggle, tapped twice, opened and closed');
+  const [first, second] = await page.$$eval('#open .row .t', n => n.slice(0, 2).map(x => x.textContent));
+  await bmDoubleTap(page, '#open .row:nth-child(1) .check', { gap: 600 });
+  const done = await page.$$eval('#done .row .t', n => n.map(x => x.textContent));
+  assert.ok(done.includes(first) && done.includes(second), `a second tap 600ms on ticks the task that has settled under the finger (${done})`);
+  // a rhythm: five taps on the first circle, one every 350ms, tick five tasks (and the guard never swallows a run of
+  // them), with motion and with Reduce Motion, where the next task is in place almost at once
+  for (const motion of ['no-preference', 'reduce']) {
+    await page.emulateMedia({ reducedMotion: motion });
+    await bmFresh(page);
+    const open = await page.$$eval('#open .row .t', n => n.slice(0, 5).map(x => x.textContent));
+    const { x, y } = await center(page, '#open .row:nth-child(1) .check'), cdp = await page.context().newCDPSession(page);
+    for (let i = 0; i < 5; i++) {
+      await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x, y }] }); await page.waitForTimeout(40);
+      await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] }); await page.waitForTimeout(310);
+    }
+    await cdp.detach(); await page.waitForTimeout(900);
+    const ticked = await page.$$eval('#done .row .t', n => n.map(x => x.textContent));
+    assert.deepEqual(open.filter(t => ticked.includes(t)), open, `${motion}: five taps 350ms apart tick five tasks (${ticked})`);
+    assert.equal((await cueNames(page)).filter(n => n === 'done' || n === 'clear').length, 5, `${motion}: each tap is heard`);
+  }
+  await page.emulateMedia({ reducedMotion: 'no-preference' });
+};
+
+// [bm] A left swipe on a task ticks at each stop it crosses, heard as well as felt: once for steps, again for
+// delete, once more coming back to steps; letting go at the steps stop opens them. The Lists-screen search's
+// magnifier lights on focus and stays upright (the add field's plus still turns).
+const bmSwipeTicks = async page => {
+  const row = await center(page, '#open .row:nth-child(2) .text');
+  await cues(page);
+  const f = await hand(page);
+  await f.down(row); await f.to({ x: row.x - 60, y: row.y }, 8);
+  assert.equal(await page.getAttribute('#open .row:nth-child(2)', 'data-zone'), 'steps');
+  assert.deepEqual(await cues(page), ['arm'], 'the steps stop ticks once');
+  await f.to({ x: row.x - 66, y: row.y }, 4);
+  assert.deepEqual(await cues(page), [], 'and only once while the finger rests there');
+  await f.to({ x: row.x - 160, y: row.y }, 10);
+  assert.equal(await page.getAttribute('#open .row:nth-child(2)', 'data-armed'), '');
+  assert.deepEqual(await cues(page), ['arm'], 'the delete stop ticks again');
+  await f.to({ x: row.x - 60, y: row.y }, 10);
+  assert.equal(await page.getAttribute('#open .row:nth-child(2)', 'data-zone'), 'steps');
+  assert.deepEqual(await cues(page), ['arm'], 'back at the steps stop: one tick');
+  await f.up();
+  assert.ok(await page.evaluate(() => document.activeElement.classList.contains('step-new')), 'letting go there opens the steps');
+  await page.evaluate(() => document.activeElement.blur()); await page.waitForTimeout(300);
+
+  await page.tap('#back'); await page.waitForTimeout(800);
+  await page.tap('#search input'); await page.waitForTimeout(500);
+  assert.equal(await page.$eval('#search .capture-plus', n => getComputedStyle(n).transform), 'none', 'the magnifier stays upright');
+  assert.notEqual(await page.$eval('#search .capture-plus', n => getComputedStyle(n).color), await page.$eval('#search input', n => getComputedStyle(n, '::placeholder').color), 'and lights up');
+  await page.evaluate(() => document.activeElement.blur());
+  await page.tap('#lists .tile-row:nth-child(1) .tile-name'); await page.waitForTimeout(900);
+  await page.tap('#thought'); await page.waitForTimeout(500);
+  assert.notEqual(await page.$eval('#capture .capture-plus', n => getComputedStyle(n).transform), 'none', 'the add field\'s plus still turns');
+};
+
+// [bm] The clean-sweep card, frame by frame. It is not drawn on a room that has not begun to dim; the line under its count
+//      keeps the old words while the number climbs and turns to the news once it lands; and the unlock card that follows
+//      crossfades with it in one place, the two adding up to a whole card in every frame. With Reduce Motion: the card
+//      and its news at once, a short crossfade with no travel, and a sweep on the Lists screen warms its tile for a moment.
+const bmWatchCards = page => page.evaluate(() => {
+  window.__bm = []; const t0 = performance.now();
+  const look = () => {
+    const m = document.getElementById('moment');
+    const seen = id => { const n = document.getElementById(id), s = getComputedStyle(n); return m.hidden || n.hidden || s.visibility !== 'visible' ? 0 : +s.opacity; };
+    const color = m.hidden ? '' : getComputedStyle(m.querySelector('.moment-scrim')).backgroundColor;
+    window.__bm.push({ sweep: seen('sweep-card'), unlock: seen('unlock-card'), up: !m.hidden && !document.getElementById('unlock-card').hidden,
+      scrim: m.hidden ? 0 : /\/|rgba/.test(color) ? +color.match(/([\d.]+)\)$/)[1] : 1, moved: getComputedStyle(document.getElementById('unlock-card')).transform,
+      total: document.getElementById('sweep-total').textContent, next: document.getElementById('sweep-next').textContent });
+    if (performance.now() - t0 < 4300) requestAnimationFrame(look);
+  };
+  requestAnimationFrame(look);
+});
+const bmHandOver = (frames, least) => {
+  const from = frames.findIndex(f => f.up);
+  assert.ok(from > 0, 'the unlock card follows the clean-sweep card');
+  const gaps = frames.slice(from).filter(f => f.sweep + f.unlock < least);
+  assert.deepEqual(gaps, [], 'between them, a whole card in every frame');
+  assert.deepEqual([frames.at(-1).sweep, frames.at(-1).unlock], [0, 1], 'and then the unlock card alone');
+  return frames.slice(from);
+};
+const bmCardFlow = watched(async page => {
+  await page.tap('#open .row:nth-child(1) .check'); await page.waitForTimeout(900);
+  await bmWatchCards(page);
+  await page.tap('#clear-done'); await page.waitForTimeout(4500);       // 226 to 232: past Deep Sea at 230
+  const frames = await page.evaluate(() => window.__bm);
+  const first = frames.find(f => f.sweep > 0);
+  assert.ok(first.scrim >= 0.1, `the room has begun to dim before the card is drawn (${first.scrim})`);
+  const climbing = frames.filter(f => f.sweep > 0 && f.total !== '232');
+  assert.ok(climbing.length >= 3, `the count climbs (${climbing.length} frames)`);
+  assert.deepEqual([...new Set(climbing.map(f => f.next))], ['4 to Deep Sea'], 'while it climbs, the old words');
+  assert.deepEqual([...new Set(frames.filter(f => /unlocked/.test(f.next)).map(f => f.total))], ['232'], 'the news only once the count has landed');
+  const handing = bmHandOver(frames, 0.85);
+  const both = handing.filter(f => f.sweep > 0.1 && f.unlock > 0.1).length;
+  assert.ok(both >= 4, `both on screen at once for a moment, long enough to be seen: one becomes the other, not a cut (${both} frames)`);
+  assert.ok(handing.some(f => f.moved !== 'none'), 'the unlock card rises into place');
+});
+const bmCardCalm = watched(async page => {
+  await page.tap('#open .row:nth-child(1) .check'); await page.waitForTimeout(500);
+  await bmWatchCards(page);
+  await page.tap('#clear-done'); await page.waitForTimeout(3600);
+  const frames = await page.evaluate(() => window.__bm);
+  const first = frames.find(f => f.sweep > 0);
+  assert.deepEqual([first.total, first.next], ['232', 'Deep Sea unlocked'], 'the card comes with its number and its news in place');
+  const handing = bmHandOver(frames, 0.75);
+  assert.deepEqual([...new Set(handing.map(f => f.moved))], ['none'], 'nothing travels: a crossfade');
+  await page.tap('#unlock-later'); await page.waitForTimeout(400);
+  await page.tap('#back'); await page.waitForTimeout(800);
+  await page.focus('#lists .tile-row:nth-child(2) .tile-open');
+  await page.evaluate(() => { window.__glow = []; const t0 = performance.now(); const look = () => { const t = document.querySelector('#lists .tile-row:nth-child(2) .tile'); if (t?.classList.contains('swept')) window.__glow.push(+getComputedStyle(t, '::before').opacity); if (performance.now() - t0 < 1500) requestAnimationFrame(look); }; requestAnimationFrame(look); });
+  await page.keyboard.press('s'); await page.waitForTimeout(1600);
+  const glow = await page.evaluate(() => window.__glow);
+  assert.ok(glow.length >= 4 && Math.max(...glow) > 0.8, `a sweep on the Lists screen lights its tile (${glow.length} frames, up to ${Math.max(...glow, 0)})`);
+  assert.ok(glow.filter(o => o > 0.08 && o < 0.92).length >= 2, `and the light comes and goes softly, never a stripe switched on and off (${glow.map(o => o.toFixed(2))})`);
+});
+// [bm] The reward pill, frame by frame: it keeps one width from the moment it arrives (room for the longer of its two
+//      lines), so nothing in it jumps sideways when the news turns over; and its count only ever climbs.
+const bmPillFlow = watched(async page => {
+  await page.evaluate(() => {
+    window.__pill = []; const t0 = performance.now();
+    const look = () => {
+      const pill = document.getElementById('tally');
+      if (!pill.hidden && !pill.hasAttribute('data-off')) window.__pill.push({ width: pill.offsetWidth, total: document.getElementById('tally-total').textContent, next: document.getElementById('tally-next').textContent });
+      if (performance.now() - t0 < 2600) requestAnimationFrame(look);
+    };
+    requestAnimationFrame(look);
+  });
+  await page.tap('#clear-done'); await page.waitForTimeout(2700);       // 226 to 231: past Deep Sea at 230, three tasks still open
+  const frames = await page.evaluate(() => window.__pill);
+  assert.ok(frames.length >= 10, `the pill was seen (${frames.length} frames)`);
+  assert.deepEqual([...new Set(frames.map(f => f.width))].length, 1, `one width throughout (${[...new Set(frames.map(f => f.width))]})`);
+  assert.ok(frames.some(f => f.next === '4 to Deep Sea') && frames.at(-1).next === 'Deep Sea unlocked', 'and the news did turn over in it');
+  const counts = frames.map(f => Number(f.total.replace(/[^\d-]/g, '')));
+  assert.ok(counts.every((n, i) => n >= 226 && (i === 0 || n >= counts[i - 1])) && !frames.some(f => f.total.includes('-')), `the count only climbs (${[...new Set(counts)]})`);
+});
+
 (async () => {
   const { startServer } = await import('../server/node.js');
   ({ sample } = await import('../dist/model.js'));
@@ -6380,6 +6582,12 @@ const f2Calm = async page => {
   if (!process.env.ONLY || new RegExp(process.env.ONLY, 'i').test('[f1] Share-link arrival')) {
     await run('[f1] Share-link arrival: a new phone opens the invitation and lands in the shared list', { ...devices['Pixel 7'], firstRun: true }, shareLinkArrival, '/#join-' + await f1Invite());
   }
+  // [bm] feel fixes
+  await run('[bm] A left swipe ticks at the steps stop and again at delete; the search magnifier stays upright', { ...devices['iPhone 13'], viewport: { width: 390, height: 844 } }, bmSwipeTicks);
+  await run('[bm] A double tap is one tap: circles, drafts, a list opening, sheets; the same control twice and a steady rhythm still count', { ...devices['iPhone 13'], viewport: { width: 390, height: 844 } }, bmDoubleTapFlow);
+  await run('[bm] The clean-sweep card lands on a dimmed room, its news turns as the count lands, and it crossfades into the unlock card', { ...devices['iPhone 13'], viewport: { width: 390, height: 844 }, fixture: rewardData({ open: 1, done: 5, stats: { swept: 226, sweeps: 3 } }) }, bmCardFlow);
+  await run('[bm] Reduce Motion: the card comes with its news, hands over without travel, and a swept tile warms instead of a stripe', { ...devices['iPhone 13'], viewport: { width: 390, height: 844 }, reducedMotion: 'reduce', fixture: rewardData({ open: 1, done: 5, stats: { swept: 226, sweeps: 3 } }) }, bmCardCalm);
+  await run('[bm] The reward pill keeps one width while its news turns over, and its count only climbs', { ...devices['iPhone 13'], viewport: { width: 390, height: 844 }, fixture: rewardData({ open: 3, done: 5, stats: { swept: 226, sweeps: 3 } }) }, bmPillFlow);
   if (!process.env.ONLY || /account|sync/i.test(process.env.ONLY)) await accountFlows();
   running.server.close(); previewServer.close();
   for (const r of results) console.log(r.join('  '));

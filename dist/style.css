@@ -652,7 +652,8 @@ button.pulse-chip.streak:is(:active, [data-pressed]) { transform: scale(var(--pr
 }
 .capture:focus-within { border-color: var(--accent); background: var(--sunk); box-shadow: 0 0 0 4px oklch(var(--accent-lc) var(--accent-h, var(--h)) / 0.18); }
 .capture-plus { color: var(--muted); transition: color var(--t-quick), transform var(--t-move) var(--ease-out); }
-.capture:focus-within .capture-plus { color: var(--accent); transform: rotate(90deg); }
+.capture:focus-within .capture-plus { color: var(--accent); }
+.capture:not(.search):focus-within .capture-plus { transform: rotate(90deg); }      /* the add field's plus turns; search's magnifier only lights */
 .capture input { flex: 1; min-width: 0; height: 52px; border: 0; background: none; outline: none; padding: 0 8px; }
 .capture input::placeholder { color: var(--muted); opacity: 1; }
 .add-btn {
@@ -1733,8 +1734,11 @@ dialog.sheet.leaving { z-index: 60; pointer-events: none; }
 @keyframes swept { from { transform: translateX(-80%); } to { transform: translateX(80%); opacity: 0.2; } }
 
 @media (prefers-reduced-motion: reduce) {
-  .title.holding, .tile-name.holding, .rename-field, .renamed, .tile.swept::before { animation: none !important; }
+  .title.holding, .tile-name.holding, .rename-field, .renamed { animation: none !important; }
+  /* the light does not cross the tile: the whole card warms for a moment where it stands, and is clear again */
+  .tile.swept::before { background: oklch(1 0.03 90 / 0.26); animation: swept-calm 0.8s ease-out both !important; }
 }
+@keyframes swept-calm { from { opacity: 0; } 30% { opacity: 1; } to { opacity: 0; } }
 
 /* ================= round 8: rewards =================
    Tasks cleared, the moments a sweep earns (the count-up pill, the clean-sweep and unlock cards), the resting
@@ -1835,6 +1839,9 @@ dialog.sheet.leaving { z-index: 60; pointer-events: none; }
 .tally-words { display: grid; min-width: 0; line-height: 1.25; }
 #tally-total { font-size: 0.9375rem; font-weight: 800; font-variant-numeric: tabular-nums; }
 #tally-next { display: flex; align-items: center; gap: 5px; font-size: 0.8125rem; font-weight: 600; color: var(--muted); }
+.news-turn { display: inline-grid; }                                             /* the line of news turning over (script): old and new words in one place */
+.news-turn > span { grid-area: 1 / 1; display: inline-flex; align-items: center; gap: 5px; }
+.moment-next .news-turn { justify-items: center; }
 #tally[data-star] .ring-arc, .moment-card[data-star] .ring-arc { stroke: var(--gold); }
 .plus-fly { position: absolute; z-index: 21; width: 0; height: 0; pointer-events: none; }
 .plus-fly b {
@@ -1883,11 +1890,13 @@ dialog.sheet.leaving { z-index: 60; pointer-events: none; }
   animation: card-fade var(--t-quick) ease-out backwards, card-rise var(--t-enter) var(--ease-out) backwards;
   transition: opacity var(--t-quick) ease-out, transform var(--t-move) var(--ease-out);      /* (a card leaving can be turned round by the next one) */
 }
-/* The big one lands with a little weight, just after the dimming has begun. It is whole and opaque from its first
+/* The big one lands with a little weight once the room has visibly begun to dim: until then it is not drawn at all
+   (it used to stand there, whole, over an undimmed room for its first frames). It is whole and opaque from its first
    frame and only rises: a card that fades in shows the screen behind it through its words. */
-#sweep-card { animation: card-rise var(--t-pop) var(--spring-pop) 60ms backwards; }
+#sweep-card { animation: card-arrive var(--t-pop) var(--spring-pop) 90ms backwards; }
 @keyframes card-fade { from { opacity: 0; } }
 @keyframes card-rise { from { transform: translateY(24px) scale(0.92); } }
+@keyframes card-arrive { from { visibility: hidden; transform: translateY(24px) scale(0.92); } }
 /* On the chord a light comes up behind the card, as if the room's one lamp were on it: a soft white glow swells
    out from the card and settles, and stays while the card does. White, not the list's colour: a warm colour this dim
    would read as brown. (One layer, opacity and transform only; with Reduce Motion it is simply there.) */
@@ -1899,8 +1908,18 @@ dialog.sheet.leaving { z-index: 60; pointer-events: none; }
 .moment-bloom.on::before { opacity: 1; transform: none; animation: bloom 1.6s cubic-bezier(0.16, 1, 0.3, 1) backwards; }
 @keyframes bloom { from { opacity: 0; transform: scale(0.45); } 18% { opacity: 1; } }
 #moment:not([data-face="sweep"]) .moment-bloom, #moment.leaving .moment-bloom { opacity: 0; }
-.moment-card.turning { animation: card-turn var(--t-move) var(--ease-out) backwards; }               /* one card follows the other: it never shows the screen between them */
-@keyframes card-turn { from { transform: scale(0.955); } }
+/* One card follows the other (the clean sweep's card hands over to the unlock card): the two share one place; the
+   first settles back and blurs away as the next rises in over it with the same small weight, so the change is seen
+   and the room never shows between them. */
+#moment > .moment-card { grid-area: 1 / 1; }
+/* The handover has its own pace: long enough to be seen as one card becoming the other (not a cut), on an even curve
+   that both share, so their opacities add up to a whole card in every frame. (app.js: HAND) */
+#moment { --t-hand: 280ms; --ease-hand: cubic-bezier(0.4, 0, 0.2, 1); }
+#moment > .moment-card.handing { pointer-events: none; animation: card-hand var(--t-hand) var(--ease-hand) forwards; }
+@keyframes card-hand { to { opacity: 0; transform: translateY(-14px) scale(0.94); filter: blur(4px); } }
+@keyframes card-gone { to { opacity: 0; } }
+.moment-card.turning { animation: card-fade var(--t-hand) var(--ease-hand) backwards, card-rise var(--t-pop) var(--spring-pop) backwards; }   /* on the same curve as the one leaving: between them, never an empty frame */
+#unlock-card.turning[data-count="1"] .rw-swatch { animation-delay: 0s; }        /* a card handed over to arrives whole: its swatch comes with it */
 #moment.leaving { pointer-events: none; }
 #moment.leaving .moment-scrim {
   background-color: transparent; -webkit-backdrop-filter: saturate(1); backdrop-filter: saturate(1);
@@ -2095,6 +2114,9 @@ dialog.sheet.leaving { z-index: 60; pointer-events: none; }
   #trying-bar, .plus-fly { display: none !important; }
   #tally[data-off], .trying[data-off], #moment.leaving .moment-card { transform: none; }
   @starting-style { #moment { opacity: 0; } }          /* a card and its dimming fade in where they stand (and out: .leaving) */
+  #moment { --t-hand: 200ms; }
+  #moment > .moment-card.handing { animation: card-gone var(--t-hand) var(--ease-hand) forwards !important; }      /* one card follows the other: a crossfade */
+  #moment > .moment-card.turning { animation: card-fade var(--t-hand) var(--ease-hand) !important; }
   #toast[data-off] { transform: translate(-50%, 0); }
   #release-hint[data-off], #banner[data-off] { transform: translateX(-50%); }
 }

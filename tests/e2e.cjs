@@ -5713,6 +5713,18 @@ const motionAutoBoot = async page => {
     const tiles = await blLines(page, '.tile-name');
     assert.ok(tiles.length >= 4 && tiles.every(n => n <= 3), `tile names keep to three lines (${tiles})`);
     assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), 'no sideways scroll on All lists');
+
+    // The assistant's tidy-up toast quotes the long name short, too
+    await page.evaluate(() => {
+      const doc = JSON.parse(localStorage.getItem('quiet-list-v1')), first = doc.lists[0];
+      doc.proposals = [{ id: 'd0000000-0000-4000-8000-000000000001', kind: 'reorder', listId: first.id, order: first.tasks.map(t => t.id).reverse(), reason: 'Sample reason' }];
+      localStorage.setItem('quiet-list-v1', JSON.stringify(doc));
+    });
+    await page.reload(); await page.waitForSelector('#lists .tile-row'); await page.waitForTimeout(600);
+    if (await page.isVisible('#back')) { await page.tap('#back'); await page.waitForTimeout(800); }
+    await page.evaluate(() => document.getElementById('tidy-open').click()); await page.waitForTimeout(700);
+    await page.evaluate(() => document.querySelector('#tidy-list .tidy-yes').click()); await page.waitForTimeout(500);
+    assert.match(await page.textContent('#toast-text'), /^Reordered “\u2068Sample errands for the…\u2069”\.$/, 'the tidy toast shortens and isolates the name');
   });
   // [bl] Focus on the smallest phone: ordinary three-line tasks, while the session runs and once it is complete.
   const blFocus = done => {

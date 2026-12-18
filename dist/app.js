@@ -5255,8 +5255,8 @@ $('tidy-list').addEventListener('click', event => {
   if (!proposal) return;
   const accept = !!event.target.closest('.tidy-yes');
   if (!accept && !event.target.closest('.tidy-no')) return;
-  const listName = state.lists.find(l => l.id === proposal.listId)?.name ?? 'the list';
-  const text = proposal.kind === 'merge' ? `Merged in “${listName}”. The duplicates are in Recently deleted.` : `Reordered “${listName}”.`;
+  const listName = state.lists.find(l => l.id === proposal.listId)?.name, named = listName ? quoted(listName) : 'the list';
+  const text = proposal.kind === 'merge' ? `Merged in ${named}. The duplicates are in Recently deleted.` : `Reordered ${named}.`;
   if (!act({ type: 'resolve_proposal', proposalId: proposal.id, accept }, accept ? { toast: text, undo: true } : {})) return;
   sound.play(accept ? 'move' : 'tick');
   tidyUndo = accept ? { text, snapshot: undoSnapshot } : null;

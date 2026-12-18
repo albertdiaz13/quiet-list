@@ -6547,8 +6547,9 @@ const zSheetsComposited = async page => {
   assert.deepEqual(rewards.notComposited.filter(name => /DIALOG/.test(name)), [], 'Rewards rises on the compositor while its path is filled');
   assert.equal(await page.evaluate(() => Math.round(document.getElementById('rewards-dialog').getBoundingClientRect().bottom)), await page.evaluate(() => innerHeight));
 };
-// Back on a 300-task list, part-way down. Pressing it wakes the Lists screen while the finger is still down (a press
-// that comes to nothing lets it sleep again); once the rows have faded they are set aside, so letting touches through
+// Back on a 300-task list, part-way down. Pressing it wakes the Lists screen and passes over the rows a screen or more
+// away while the finger is still down (a press that comes to nothing lets it sleep again and draws them again), so the
+// frame that answers the tap paints only the near rows; once the rows have faded they are set aside, so letting touches through
 // restyles no row mid-fold, and the redraw of the screen left waits until the fold has landed. The place is kept.
 const zBackLongList = async page => {
   await page.evaluate(() => { document.getElementById('scroller').scrollTop = 6000; }); await page.waitForTimeout(500);
@@ -6556,11 +6557,17 @@ const zBackLongList = async page => {
   const homeShown = () => page.evaluate(() => getComputedStyle(document.getElementById('home')).contentVisibility);
   assert.equal(await homeShown(), 'hidden', 'the Lists screen sleeps while the list is open');
   const back = await center(page, '#back');
+  const farRows = () => page.evaluate(() => document.querySelectorAll('#open > .row.far, #done > .row.far').length);
+  assert.equal(await farRows(), 0);
   const press = await hand(page); await press.down(back); await page.waitForTimeout(150);
   assert.equal(await homeShown(), 'visible', 'a finger on Back wakes the Lists screen before it lifts');
+  const passedOver = await farRows();
+  assert.ok(passedOver > 200, `and the rows a screen or more away are passed over before it lifts (${passedOver})`);
   assert.equal(await page.getAttribute('#app', 'data-view'), 'list', '(and nothing else happens yet)');
-  await press.cancel(); await page.waitForTimeout(800);
+  await press.cancel(); await page.waitForTimeout(1400);
   assert.equal(await homeShown(), 'hidden', 'a press that comes to nothing lets it sleep again');
+  assert.ok(await farRows() < passedOver, 'and starts drawing the rows again (a few at a time, while nothing else is going on)');
+  assert.equal(await page.evaluate(() => document.getElementById('scroller').scrollTop), scrolled, 'where it was');
   await page.evaluate(() => {
     const pane = document.getElementById('list');
     window.__setAside = null;
@@ -7369,7 +7376,7 @@ const bvMarks = async page => {
   await run('[bp] Rewards rising: its path is filled as the sheet comes up, never seen empty; Reduce Motion all at once', { ...devices['iPhone 13'], fixture: longListData() }, bpRewardsPath, `/#list-${LONG_LIST}`);
   // [z-speed] tap-to-frame
   await run('[z-speed] Sheets rise, spring home and leave on the compositor; Rewards too while its path is filled', devices['iPhone 13'], zSheetsComposited);
-  await run('[z-speed] Back on a 300-task list: woken on the press, no row restyled mid-fold, the redraw after landing, the place kept', { ...devices['iPhone 13'], fixture: longListData() }, zBackLongList, `/#list-${LONG_LIST}`);
+  await run('[z-speed] Back on a 300-task list: woken and far rows passed over on the press, no row restyled mid-fold, the redraw after landing, the place kept', { ...devices['iPhone 13'], fixture: longListData() }, zBackLongList, `/#list-${LONG_LIST}`);
   await run('[z-speed] Rewards opened again: its path kept, nothing in view drawn blank as it rises at 4x, every reward read out and reachable', devices['iPhone 13'], zRewardsKept);
   await run('[z-speed] Settings at 4x: the groups below the first screen wait out the tap\'s frame, never in view undrawn, all drawn and read out once up', devices['iPhone 13'], zSettingsLater);
   // [f6] One Look and a shorter Settings: six ready-made looks (theme, task cards and surface in one tap), the fine

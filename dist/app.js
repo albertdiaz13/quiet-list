@@ -1036,10 +1036,14 @@ function applyView({ later = false } = {}) {
 // above all, which restyles everything behind it) then passes it by. It sleeps once it has finished leaving and
 // is no part of a move, and wakes as it is put on show, before anything about it is read.
 const offScreen = pane => !wide.matches && pane !== (view === 'home' ? home : listPane) && !pane.matches('.under, .morphing');
+// (What is still moving on it is asked once the next frame is on the screen: asked at once, in the tap that changes
+// screens, it made the browser restyle the page there and then, before that tap's own changes were made.)
 function sleepOffScreen() {
   for (const pane of [home, listPane]) {
     if (!offScreen(pane)) { pane.classList.remove('asleep'); continue; }
-    if (!pane.classList.contains('asleep')) Promise.allSettled(pane.getAnimations().map(move => move.finished)).then(() => pane.classList.toggle('asleep', offScreen(pane)));
+    if (!pane.classList.contains('asleep')) afterPaint(() => {
+      if (offScreen(pane)) Promise.allSettled(pane.getAnimations().map(move => move.finished)).then(() => pane.classList.toggle('asleep', offScreen(pane)));
+    });
   }
 }
 // A long list's rows a screen or more out of view are passed over by styling and layout (style.css: .row.far), at
@@ -2810,11 +2814,14 @@ scroller.addEventListener('scroll', () => { if (push?.active) push.frame ||= req
 $('back').addEventListener('click', () => { if (document.activeElement?.matches?.('input, textarea')) document.activeElement.blur(); sound.play('back'); showHome({ fold: true }); });
 $('back').addEventListener('mousedown', event => event.preventDefault());   // keeps the keyboard from bouncing before the pane leaves
 // A finger coming down on Back wakes the Lists screen out of sight (it is styled and laid out while the finger is still
-// down), so the frame that answers the tap does not wait for it. A press that comes to nothing lets it sleep again.
+// down), so the frame that answers the tap does not wait for it. On a long list, the rows a screen or more out of view
+// are passed over from then on (as they are once the rows have faded), so that frame paints only the rows near the
+// view. A press that comes to nothing lets the screen sleep again and draws the rows again.
 $('back').addEventListener('pointerdown', () => {
-  if (wide.matches || view !== 'list' || !home.classList.contains('asleep')) return;
-  home.classList.remove('asleep');
-  setTimeout(() => { if (view === 'list') sleepOffScreen(); }, 1000);
+  if (wide.matches || view !== 'list') return;
+  if (!calm.matches && current().tasks.length > 20) passOverFar()();
+  if (home.classList.contains('asleep')) home.classList.remove('asleep');
+  setTimeout(() => { if (view === 'list' && !morph) { sleepOffScreen(); drawFar(); } }, 1000);
 });
 $('pager').addEventListener('click', event => {
   const dot = event.target.closest('button');

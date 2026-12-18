@@ -8431,6 +8431,38 @@ const bvMarks = async page => {
     assert.deepEqual(await zfbFocus(page), { on: 'task', ring: true, outline: 'solid' }, 'saved with a real Enter: the task rings');
   });
 
+  // The toast is one solid pill when the look is Solid, and frosted as glass: a row passing under it never shows its
+  // words, circle or grip through. Measured on screen: the toast with the rows under it, and with them hidden.
+  await run('[z-final-b] The toast over a row: nothing of the row shows through, Solid or frosted glass, dark and pale themes', { ...devices['iPhone 13'], fixture: gestureData() }, async page => {
+    for (const [theme, surface, glass] of [['jewel', 'solid', 55], ['jewel', 'glass', 100], ['blossom', 'solid', 55], ['blossom', 'glass', 100], ['light', 'solid', 55]]) {
+      const look = `${theme}, ${surface}${surface === 'glass' ? ` ${glass}%` : ''}`;
+      await page.evaluate(look => localStorage.setItem('quiet-list-ui', JSON.stringify({ ...JSON.parse(localStorage.getItem('quiet-list-ui') || '{}'), ...look })), { theme, surface, glass });
+      await page.reload(); await page.waitForSelector('#open .row'); await page.waitForTimeout(600);
+      await page.tap('#open .row:nth-child(8) button.text'); await page.waitForTimeout(400);
+      await page.tap('.tool-star'); await page.waitForTimeout(700);
+      const box = await page.locator('#toast').boundingBox();
+      assert.ok(await page.evaluate(box => [...document.querySelectorAll('#open .row')].some(row => { const r = row.getBoundingClientRect(); return r.top < box.y + box.height - 14 && r.bottom > box.y + 14; }), box), `${look}: a row is under the toast`);
+      const style = await page.evaluate(() => { const t = getComputedStyle(document.getElementById('toast')); return { frost: t.backdropFilter, opacity: +t.opacity }; });
+      assert.equal(style.opacity, 1, `${look}: the toast has arrived`);
+      assert.equal(style.frost === 'none', surface === 'solid', `${look}: frosted only as glass (${style.frost})`);
+      const clip = { x: box.x + 14, y: box.y + 14, width: box.width - 28, height: box.height - 28 };
+      const over = (await page.screenshot({ clip, scale: 'css' })).toString('base64');
+      await page.evaluate(() => { document.getElementById('content').style.visibility = 'hidden'; }); await page.waitForTimeout(150);
+      const bare = (await page.screenshot({ clip, scale: 'css' })).toString('base64');
+      const through = await page.evaluate(async ([over, bare]) => {
+        const load = async png => { const img = new Image(); img.src = 'data:image/png;base64,' + png; await img.decode();
+          const ctx = document.createElement('canvas').getContext('2d', { willReadFrequently: true }); ctx.canvas.width = img.width; ctx.canvas.height = img.height; ctx.drawImage(img, 0, 0); return ctx.getImageData(0, 0, img.width, img.height).data; };
+        const [a, b] = [await load(over), await load(bare)];
+        let most = 0;
+        for (let i = 0; i < a.length; i += 4) most = Math.max(most, Math.abs(a[i] - b[i]), Math.abs(a[i + 1] - b[i + 1]), Math.abs(a[i + 2] - b[i + 2]));
+        return most;
+      }, [over, bare]);
+      assert.ok(through <= (surface === 'solid' ? 1 : 6), `${look}: the row under the toast shows through by ${through} (of 255)`);
+      await page.evaluate(() => { document.getElementById('content').style.visibility = ''; });
+      await page.tap('#toast-undo'); await page.waitForTimeout(400);
+    }
+  });
+
   if (!process.env.ONLY || /account|sync/i.test(process.env.ONLY)) await accountFlows();
   running.server.close(); previewServer.close();
   for (const r of results) console.log(r.join('  '));

@@ -5714,6 +5714,15 @@ const motionAutoBoot = async page => {
     assert.ok(tiles.length >= 4 && tiles.every(n => n <= 3), `tile names keep to three lines (${tiles})`);
     assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), 'no sideways scroll on All lists');
 
+    // Settings' Replace confirm: its two buttons share a row, or each takes a whole one, Replace last
+    const confirmPair = await page.evaluate(() => {
+      const d = document.getElementById('settings-dialog'); d.showModal(); document.getElementById('settings-confirm').hidden = false;
+      const [no, yes] = ['settings-confirm-no', 'settings-confirm-yes'].map(id => document.getElementById(id).getBoundingClientRect());
+      document.getElementById('settings-confirm').hidden = true; d.close();
+      return no.top === yes.top || (yes.top > no.top && Math.round(no.left) === Math.round(yes.left) && Math.round(no.right) === Math.round(yes.right));
+    });
+    assert.ok(confirmPair, 'Replace is never left alone under Cancel');
+
     // The assistant's tidy-up toast quotes the long name short, too
     await page.evaluate(() => {
       const doc = JSON.parse(localStorage.getItem('quiet-list-v1')), first = doc.lists[0];

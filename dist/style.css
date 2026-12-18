@@ -883,6 +883,9 @@ dialog.sheet::backdrop { background: var(--scrim); --dim: inherit; opacity: var(
 :is(.sheet-foot, .dialog-actions) button { white-space: nowrap; }
 .btn-pair { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; margin-left: auto; }
 .btn-pair > button { flex: 1 0 auto; }
+#settings-confirm .dialog-actions { width: fit-content; max-width: 100%; margin-left: auto; }      /* Settings' Replace confirm is a pair the same way, by style alone */
+#settings-confirm .dialog-actions > .spacer { display: none; }
+#settings-confirm .dialog-actions > button { flex: 1 0 auto; }
 :where(.sheet, .stage) h2 { font: 700 1.375rem/1.15 var(--font-display); letter-spacing: -0.02em; overflow-wrap: anywhere; }
 :where(.sheet) h3 { font: 700 1.0625rem/1.2 var(--font-display); letter-spacing: -0.01em; margin: 24px 0 10px; }
 :where(.sheet) section:first-child > h3 { margin-top: 6px; }

@@ -7559,16 +7559,23 @@ const bvMarks = async page => {
         const g = go.getBoundingClientRect(), c = cancel.getBoundingClientRect(), f = foot.getBoundingClientRect();
         // a danger button waiting the same way (Delete my account before its password) waits in the same well, not in full red
         const danger = Object.assign(document.createElement('button'), { className: 'solid-btn danger', disabled: true }); foot.append(danger);
-        const waits = ['backgroundColor', 'backgroundImage', 'color'].every(k => getComputedStyle(danger)[k] === style[k]); danger.remove();
-        return { disabled: go.disabled, filter: style.filter, image: style.backgroundImage, sameRow: Math.abs(g.top - c.top) < 2, waits, right: Math.round(f.right - g.right), at: [g.left + 6, g.top + g.height / 2, f.left + 6, f.top + 6] };
+        const waits = ['backgroundColor', 'color'].every(k => getComputedStyle(danger)[k] === style[k]) && getComputedStyle(danger).getPropertyValue('--ready') === '0'; danger.remove();
+        return { disabled: go.disabled, filter: style.filter, ready: style.getPropertyValue('--ready'), sameRow: Math.abs(g.top - c.top) < 2, waits, right: Math.round(f.right - g.right), at: [g.left + 6, g.top + g.height / 2, f.left + 6, f.top + 6] };
       });
-      assert.deepEqual([look.disabled, look.filter, look.image, look.sameRow, look.waits], [true, 'none', 'none', true, true], `${theme}: not the accent drained of colour, a waiting danger button the same well, and Cancel shares its row (${JSON.stringify(look)})`);
+      assert.deepEqual([look.disabled, look.filter, look.ready, look.sameRow, look.waits], [true, 'none', '0', true, true], `${theme}: not the accent drained of colour, a waiting danger button the same well, and Cancel shares its row (${JSON.stringify(look)})`);
       assert.ok(look.right <= 20, `${theme}: the pair keeps to the right (${look.right}px)`);
       const [button, footer] = [await zlOklch(page, await bvPixel(page, look.at[0], look.at[1])), await zlOklch(page, await bvPixel(page, look.at[2], look.at[3]))];
       assert.ok(Math.abs(button.l - footer.l) <= 0.12, `${theme}: a quiet well, close to the footer it sits on, not a mid-tone slab (${JSON.stringify({ button, footer })})`);
     }
+    // as it wakes, its colour blooms in over the well (frame by frame), rather than snapping on
+    const wake = await page.evaluate(async () => {
+      const go = document.getElementById('bring-go'), text = document.getElementById('bring-text'), seen = [];
+      text.value = 'Sample trip\n- [ ] Sample pack bags\n\n# Sample house\n- [ ] Sample fix tap'; text.dispatchEvent(new Event('input', { bubbles: true }));
+      for (const t0 = performance.now(); performance.now() - t0 < 500;) { await new Promise(r => requestAnimationFrame(r)); seen.push(+getComputedStyle(go).getPropertyValue('--ready')); }
+      return seen;
+    });
+    assert.ok(wake.some(v => v > 0.05 && v < 0.95) && wake.at(-1) === 1, `the button's colour fades in as it wakes (${wake.map(v => v.toFixed(2))})`);
     // looking it over, Back keeps its row beside the main button: the footer is one row and the preview keeps the height
-    await page.fill('#bring-text', 'Sample trip\n- [ ] Sample pack bags\n\n# Sample house\n- [ ] Sample fix tap');
     await page.evaluate(() => document.getElementById('bring-go').click()); await page.waitForSelector('#bring-back:not([hidden])'); await page.waitForTimeout(400);
     const row = await page.$$eval('#bring-dialog .sheet-foot button:not([hidden])', nodes => nodes.map(n => Math.round(n.getBoundingClientRect().top)));
     assert.ok(row.length >= 2 && new Set(row).size === 1, `Back and Bring in share one row at 320px and the largest text (${row})`);

@@ -27,7 +27,7 @@
   "appVersionCode": 1,
   "shortcuts": [
     {
-      "name": "Add to Brain dump",
+      "name": "Add a task",
       "shortName": "Add",
       "url": "https://your-domain.example/?shortcut=add",
       "chosenIconUrl": "https://your-domain.example/icons/icon-192.png"

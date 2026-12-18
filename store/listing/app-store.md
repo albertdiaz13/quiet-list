@@ -8,20 +8,20 @@ other languages yet.
 
 ## Read this before pasting anything
 
-The boxes describe the app **once two branches are merged and deployed** (`store/README.md`, "What this kit
-assumes"). Three marks show what depends on more than that:
+The boxes describe the app as round 8 has it (`store/README.md`, "What this kit assumes"): paste them once
+round 8 is deployed. Three marks show what that brings, and what depends on more than that:
 
-- **[accounts]** needs the store-readiness branch: accounts anyone can open, deleting the account from inside
-  the app, the privacy, support and delete-account pages.
-- **[rewards]** needs the reward branch: one number, "tasks cleared", that unlocks themes, sound packs and
-  finales, the clean sweep, and the Rewards sheet.
+- **[accounts]** comes with round 8 (store readiness): accounts anyone can open, deleting the account from
+  inside the app, the privacy, support and delete-account pages.
+- **[rewards]** comes with round 8 (rewards): one number, "tasks cleared", that unlocks themes, sound packs and
+  finales, the clean sweep, and the Rewards sheet. There are no trophies any more.
 - **[try first]** is not in any box. These lines depend on the phone itself, on a second person or on a real
   assistant app, and **none of them has been tried on a device**. They are listed under "Add after you have
   seen it work"; add each one only once you have seen it work on your own iPhone. Some also need a change to
   the app that is not built yet (`store/ios/README.md`, "Still to build").
 
-If you paste before a branch is in, use the fallback beside its mark, and come back when it is: the
-description can be changed with the next version, the promotional text at any time.
+Do not paste anything while the deployed site is older than round 8: it has none of the [accounts] pages, and
+its trophies are not what this text describes.
 
 ## App information
 
@@ -59,11 +59,7 @@ Can be changed at any time without a new review.
 A to-do list that gets quieter as you go. Swipe to finish, sweep the done pile away, and earn new themes and sounds as you clear. No account needed.
 ```
 
-148 characters. Fallback without **[rewards]** (130):
-
-```
-A to-do list that gets quieter as you go. Swipe a task to finish it, then sweep the done pile away in one pull. No account needed.
-```
+148 characters.
 
 ### Description (4000)
 
@@ -73,7 +69,7 @@ Quiet List is a to-do list that gets quieter as you go.
 Write down what is on your mind. Swipe a task to finish it. When the done pile has grown, sweep it away and watch the list go still. That is the whole idea, and it feels good every time.
 
 FINISH WITH A SWIPE
-• Swipe right to finish a task, left to delete it. Every delete can be undone.
+• Swipe right to finish a task, left for its steps or to delete it. Every delete can be undone.
 • Pull down to add. Hold and drag to reorder.
 • Every gesture also has a plain button, so nothing is hidden.
 
@@ -85,6 +81,7 @@ SWEEP IT CLEAN
 EARN NEW LOOKS
 • Every task you sweep counts. Reach the next total and something new is yours: a theme, a sound pack or a finale.
 • Nothing is random and nothing is for sale. Finish things, get nice things.
+• A gentle streak: one quiet day a week never breaks it.
 • Ten themes, from deep Jewel to Blossom and Black Gold, five sound packs, and a Quiet mode with no sound at all.
 
 TYPE IT, IT'S DATED
@@ -95,6 +92,7 @@ TYPE IT, IT'S DATED
 MADE FOR REAL LISTS
 • Lists in thirty colors, each with its own emoji and a ring that fills as you finish.
 • Paste a whole note and turn it into tasks.
+• Bring your lists from Microsoft To Do, Apple Reminders, Todoist or a CSV file, and look them over before they come in.
 • Break a task into up to three steps. Star what matters.
 • Focus: choose three tasks and see only those.
 • Can't decide? Let the dice pick one.
@@ -110,14 +108,12 @@ YOURS, AND PRIVATE
 No subscription.
 ```
 
-1,936 characters as written.
+2,131 characters as written.
 
-**If a branch is not in yet:**
+**If the iPhone build differs:**
 
-| Mark | Change |
+| Build | Change |
 | --- | --- |
-| **[rewards]** | Replace the first two lines under EARN NEW LOOKS with `• Clear lists to earn trophies and new finales: fireworks, petals, shooting stars and more.` (keep the third), and the second line under SWEEP IT CLEAN with `• Finish every task on a list and a finale plays.` |
-| **[accounts]** | Do not submit: Apple requires in-app account deletion from any app that lets people make an account. |
 | iPhone build signed out only (`store/ios/README.md`, step 4 of "Try these first") | Delete the second and fourth lines under YOURS, AND PRIVATE. |
 
 **Add after you have seen it work [try first]:** each line below, at the place given, once the condition is
@@ -137,7 +133,7 @@ IF YOU USE AN AI ASSISTANT
 • With an account, an assistant that supports custom connectors (MCP) can add, tidy or tick off tasks for you. You approve the connection first, it only ever sees your own lists, and you can disconnect it at any time.
 ```
 
-All of them together bring the description to about 2,350 characters, well inside the limit.
+All of them together bring the description to about 2,600 characters, well inside the limit.
 
 ### Keywords (100)
 
@@ -178,8 +174,8 @@ Upload in this order. **App Store Connect → your app → 1.0 Prepare for Submi
 1. `01-finish-with-a-swipe.jpg` 2. `02-sweep-it-clean.jpg` 3. `03-earn-new-looks.jpg` **[rewards]**
 4. `04-type-it-its-dated.jpg` 5. `05-all-your-lists.jpg`
 
-The first three are what search results show. Frame 3 ("Earn new looks.") is made only from a build that has
-the Rewards sheet: until the reward branch is in, the folder holds four pictures and you upload those four.
+The first three are what search results show. All five are made from round 8, which has the Rewards sheet
+that frame 3 ("Earn new looks.") shows.
 Retake the whole set from the final build before uploading (`node tools/store-shots.mjs`, then look at every
 picture). If Apple's upload screen asks for one size only, give it the 6.9" set. Set the app to iPhone only in
 Xcode, or Apple will ask for iPad screenshots too.

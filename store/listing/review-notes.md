@@ -14,7 +14,7 @@ a change not yet built. A reviewer who finds a claim that is not there trusts no
 Reviewers need an account that already has lists in it, on the live server.
 
 1. On your phone or computer open `https://YOUR-DOMAIN`, then Settings (the sliders button on the Lists screen)
-   → Account → Create an account.
+   → Account and sync → Create an account.
 2. Username: something plain such as `appreview`. Password: at least 12 characters, made for this purpose only.
 3. Write down the recovery code it shows; it is shown once.
 4. Add three or four lists with a few tasks, some finished, one with a date and time.
@@ -31,14 +31,14 @@ account, but they cannot try making one. Open sign-up before you submit, or say 
 Quiet List is a to-do list. Thank you for reviewing it.
 
 NO ACCOUNT IS NEEDED
-The app opens straight into the lists, with sample tasks. Everything works without signing in: add, swipe to finish, sweep, dates, themes, Focus. Lists are then kept on the phone only.
+The app opens straight into one short list, Start here, whose five tasks each teach one gesture (each also has a plain button). Everything works without signing in: add, swipe to finish, sweep, dates, themes, Focus. Lists are then kept on the phone only.
 
 THE DEMO ACCOUNT
-An account is optional and adds sync between devices. The sign-in details are in the Sign-In Information fields above. To sign in: Lists screen > sliders button (top right) > Account > Sign in.
+An account is optional and adds sync between devices. The sign-in details are in the Sign-In Information fields above. To sign in: Lists screen > sliders button (top right) > Account and sync > Sign in.
 To try creating an account: same screen > Create an account. It asks for a username and a password only, no email.
 
 ACCOUNT DELETION
-Signed in: sliders button > Account > Manage account > Delete account… > type the password > Delete my account. The account and everything stored with it are erased from our server at once. The same steps are at https://YOUR-DOMAIN/delete-account
+Signed in: sliders button > Account and sync > Manage account > Delete account… > type the password > Delete my account. The account and everything stored with it are erased from our server at once. The same steps are at https://YOUR-DOMAIN/delete-account
 
 WHAT IS NATIVE
 - The app's files are inside the app. It opens instantly and works fully offline (try Airplane Mode).
@@ -47,7 +47,7 @@ WHAT IS NATIVE
 There is no browser bar, and no link that leaves the app except the mail link on the Support page.
 
 THE ASSISTANT CONNECTION (third-party AI)
-Under Account > Assistants, a signed-in person can connect their own AI assistant through a standard connector address (MCP, with OAuth). Nothing is connected unless they set it up themselves, and it cannot start without our approval page, which says what the assistant will be able to do and lets them refuse write access. From then on the assistant can read, and if allowed change, that person's own lists; never a list someone else shared with them. It can be disconnected on the same screen. You do not need an assistant to review the app.
+Under Advanced > Assistants (shown once signed in), a person can connect their own AI assistant through a standard connector address (MCP, with OAuth). Nothing is connected unless they set it up themselves, and it cannot start without our approval page, which says what the assistant will be able to do and lets them refuse write access. From then on the assistant can read, and if allowed change, that person's own lists; never a list someone else shared with them. It can be disconnected on the same screen. You do not need an assistant to review the app.
 
 PRIVACY
 No ads, no analytics, no tracking, no third-party SDKs that collect data. Privacy policy: https://YOUR-DOMAIN/privacy (also in the app: sliders button > About > Privacy).
@@ -55,7 +55,7 @@ No ads, no analytics, no tracking, no third-party SDKs that collect data. Privac
 Contact: YOUR NAME, YOUR EMAIL, YOUR PHONE
 ```
 
-2,047 characters as written; the limit is 4,000.
+2,149 characters as written; the limit is 4,000.
 
 The three lines under WHAT IS NATIVE come with the shell as it is defined in `store/ios/`, but none has been
 seen on an iPhone: try each on yours (Airplane Mode; finish, reorder and sweep a task; the lists still there
@@ -95,7 +95,7 @@ build without replying; the research found replies that explain the native featu
 Username and password: the demo account. Any other information:
 
 ```
-No account is needed: the app opens into the lists and everything works signed out, with lists kept on the phone. This optional account adds sync between devices and sharing one list with one person. To sign in: Lists screen > sliders button (top right) > Account > Sign in. To delete an account: Account > Manage account > Delete account…
+No account is needed: the app opens into its first list, Start here, and everything works signed out, with lists kept on the phone. This optional account adds sync between devices and sharing one list with one person. To sign in: Lists screen > sliders button (top right) > Account and sync > Sign in. To delete an account: Account and sync > Manage account > Delete account…
 ```
 
 ## Google Play: if they ask whether it is only a website

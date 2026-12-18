@@ -21,6 +21,13 @@ only requests are for the app's own files and for three things that carry no lis
 - the name of the list and of the person who shared it, when someone opens an invitation link (`GET
   /api/invites/<code>`, `dist/app.js`, "joining a list someone shared").
 
+Three newer features also stay on the phone. Bring your lists reads the pasted text or chosen file on the
+device (`dist/importers.js` is pure and makes no request; the file is read with `file.arrayBuffer()` in
+`dist/app.js`); only the lists the person brings in are kept, like any list they make. The clean-sweep picture
+is drawn on a canvas on the device (`dist/share-card.js`, never given a task's words or a list's name) and goes
+only to the phone's own share sheet or a download the person starts. Haptics ask the browser's vibration or
+the iPhone shell's Taptic Engine by name (`dist/haptics.js`) and send nothing anywhere.
+
 With an account, the server keeps the following. The table names are the ones created at the top of
 `server/app.js` (`SCHEMA` to `SCHEMA_4`).
 
@@ -99,7 +106,7 @@ the shell uses (its second copy of the lists is kept in UserDefaults, reason CA9
 | Does your app collect or share any of the required user data types? | Yes | Section 1 |
 | Is all of the user data collected by your app encrypted in transit? | Yes | Served over HTTPS only; `strict-transport-security` in `baseHeaders()`, `server/app.js` |
 | Which methods of account creation does your app support? | Username and password | `POST /api/signup` |
-| Delete account URL | `https://YOUR-DOMAIN/delete-account` | `dist/delete-account.html`; in the app: Settings → Account → Manage account → Delete account… |
+| Delete account URL | `https://YOUR-DOMAIN/delete-account` | `dist/delete-account.html`; in the app: Settings → Account and sync → Manage account → Delete account… |
 | Can people ask for some data to be deleted without deleting the account? | Yes, same URL | Its section "Deleting only some things": delete a task or list, then Recently deleted → Empty now |
 
 ### Data types

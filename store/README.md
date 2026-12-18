@@ -8,17 +8,16 @@ Replace `YOUR-DOMAIN` everywhere with the address you buy in step 3.
 
 ## What this kit assumes
 
-It is written for the app as it will be once two branches are merged into the code you deploy:
+It is written for the app as round 8 has it, with both of these merged (`claude/round8-polish`); they reach
+the stores once round 8 is merged into `main` and deployed:
 
-| Branch | What it brings that the kit relies on | When this was written |
+| Branch | What it brings that the kit relies on | State |
 | --- | --- | --- |
-| `claude/r8-store` (store readiness) | deleting an account from inside the app, the recovery code, the `OPEN_SIGNUP` switch, the privacy, support and delete-account pages, `CONTACT_EMAIL`, `ASSET_LINKS` (`/.well-known/assetlinks.json`), the dark colour `#09081c` in the web manifest | work in progress, not merged |
-| `claude/r8-rewards` (rewards) | one number, "tasks cleared"; the clean sweep; the Rewards sheet in place of Trophies | work in progress, not merged |
+| `claude/r8-store` (store readiness) | deleting an account from inside the app, the recovery code, the `OPEN_SIGNUP` switch, the privacy, support and delete-account pages, `CONTACT_EMAIL`, `ASSET_LINKS` (`/.well-known/assetlinks.json`), the dark colour `#09081c` in the web manifest | merged in round 8, not yet deployed |
+| `claude/r8-rewards` (rewards) | one number, "tasks cleared"; the clean sweep; the Rewards sheet (there are no trophies any more) | merged in round 8, not yet deployed |
 
-On a tree without them, steps below point at things that do not exist yet (`dist/privacy.html`, Manage
-account, `OPEN_SIGNUP`), and `node tools/twa-manifest.mjs` reports the old colour `#120a24` against the
-`#09081c` in `store/android/twa-manifest.json`. That is expected until the merge: do not run its `--write`
-there. (Checked against the store-readiness branch's own manifest, the file matches today.)
+`node tools/twa-manifest.mjs` says the Android settings match the web manifest on this tree. A deployed site
+older than round 8 still has none of the above: do not send anything to a store from it.
 
 The listing files mark what depends on what: **[accounts]** (store readiness), **[rewards]**, and
 **[try first]** for anything that depends on a real phone, a second person or a real assistant app. The
@@ -29,7 +28,7 @@ being done at the same time changes no claim, only how things look: retake the s
 
 1. **Before anything is sent to Google or Apple** (step 21 at the latest): the build with account deletion and
    the three pages is deployed. `https://YOUR-DOMAIN/privacy`, `/support` and `/delete-account` each open a
-   page, not an error; signed in, the app's Settings → Account shows **Manage account**; and
+   page, not an error; signed in, the app's Settings → Account and sync shows **Manage account**; and
    `node tools/twa-manifest.mjs` says the Android settings match.
 2. **Before the final pictures and text** (step 28): the reward branch is deployed. The Lists screen has the
    Rewards button, and `node tools/store-shots.mjs` makes frame 3 instead of leaving it out. Text pasted before
@@ -49,9 +48,9 @@ Read this first, because it changes how much time to allow.
 - **The name "Quiet List" has not been checked** against either store or any trademark register.
 - **Nobody has chosen the logo.** Settle is in place for now. Until step 2 is done, the committed screenshots
   show the app's old mark (the Q with a tick) beside a Settle store icon.
-- **The committed screenshots are from today's code**, before either branch: four frames, no "Earn new looks."
-  (frame 3 is made only from a build with the Rewards sheet), a Trophies button on the Lists screen. They are
-  for looking at, not for uploading: retake them from the final build (step 28).
+- **The committed screenshots are from round 8 as merged** (all five frames, "Earn new looks." included, 137
+  tasks cleared and six rewards earned), taken before the final visual polish and before a logo is chosen.
+  They are for looking at, not for uploading: retake them from the final build (step 28).
 - **The screenshots are made on whatever computer runs the script.** Made here, on Linux, the text is set in
   Inter and the emoji are Google's; made on a Mac, every set, the Android one included, shows Apple's.
 - **The iPhone app needs more engineering before it can be submitted** (`ios/README.md`, "Still to build"),
@@ -98,7 +97,7 @@ needs the domain, and the Android app, both listings and every picture need the 
 | 10 | **(you)** Add your support email as the server's `CONTACT_EMAIL`. It appears on the privacy and support pages. | same Worker → Settings → Variables and Secrets → Add → type **Secret** |
 | 11 | **(you)** Put your name on the privacy page, where the stores look for who is responsible (below). Read its two sentences about backups while you are there. | `dist/privacy.html` |
 | 12 | **(you)** Make sure reminders can work: on `https://YOUR-DOMAIN`, Settings → Reminders. If it says they are not set up, the server is missing its notification key: add the Secret `VAPID_PRIVATE` as `README.md` explains ("Deploy", step 6). Also change `PUSH_SUBJECT` in `wrangler.toml` to `https://YOUR-DOMAIN`. Without the key, the reminders line stays out of the Play listing. | same place as step 10 |
-| 13 | **Gate 1:** open `https://YOUR-DOMAIN/privacy`, `/support` and `/delete-account` and check they read well; sign in and find Settings → Account → Manage account. | a browser |
+| 13 | **Gate 1:** open `https://YOUR-DOMAIN/privacy`, `/support` and `/delete-account` and check they read well; sign in and find Settings → Account and sync → Manage account. | a browser |
 | 14 | **(you)** Move to the paid plan (US$5 a month) before the public arrives. The free one stops answering after 100,000 requests in a day, for everyone at once. | Cloudflare dashboard → Workers & Pages → Plans |
 | 15 | **(you)** Let people create accounts: add `OPEN_SIGNUP` with the value `1`. Do it when you are ready for strangers, and before any reviewer or tester looks. | same place as step 10, type **Secret** |
 | 16 | **(you)** Make the demo account the reviewers will use. | `listing/review-notes.md`, top |

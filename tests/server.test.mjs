@@ -113,6 +113,35 @@ test('two devices on one account see each other\'s changes; retries do not dupli
   assert.deepEqual(mixed.body.results.map(r => r.ok), [false, false, true]);
 });
 
+test('a full account still sweeps and deletes: Recently deleted gives way, and only the lists themselves can be full', async () => {
+  const phone = await account('fullhouse');
+  const list = await firstList(phone);
+  const long = n => `Sample task ${n} `.padEnd(1990, 'x');
+  let n = 0, refusal = null;
+  while (!refusal && n < 2000) {
+    const sent = await phone.json('POST', '/api/ops', { ops: Array.from({ length: 60 }, () => op({ type: 'add_item', listId: list.id, id: randomUUID(), text: long(n++) })) });
+    refusal = sent.body.results.find(r => !r.ok)?.error;
+  }
+  assert.equal(refusal, 'Your lists are full. Sweep away some done tasks, or delete what you no longer need.');
+  let doc = (await phone.json('GET', '/api/state')).body.doc;
+  const done = doc.lists[0].tasks.slice(0, 100).map(t => t.id);
+  await phone.json('POST', '/api/ops', { ops: done.map(itemId => op({ type: 'update_item', listId: list.id, itemId, done: true })) });
+  // what the refusal advises works: the sweep goes through and counts, and the room it makes can be used at once
+  const swept = await phone.json('POST', '/api/ops', { ops: [op({ type: 'award_sweep', listId: list.id }), op({ type: 'clear_done', listId: list.id })] });
+  assert.deepEqual(swept.body.results.map(r => r.ok), [true, true]);
+  doc = swept.body.doc;
+  assert.equal(doc.lists[0].tasks.filter(t => t.done).length, 0);
+  assert.equal(doc.tally.swept, 100);
+  assert.ok(JSON.stringify(doc).length <= 900_000);
+  assert.ok(doc.trash.length > 0 && doc.trash.length < 100, 'the oldest of the sweep made room, the newest can still come back');
+  const added = await phone.json('POST', '/api/ops', { ops: Array.from({ length: 20 }, () => op({ type: 'add_item', listId: list.id, id: randomUUID(), text: long(n++) })) });
+  assert.ok(added.body.results.every(r => r.ok));
+  assert.ok(JSON.stringify(added.body.doc).length <= 900_000);
+  // deleting frees room the same way
+  const gone = await phone.json('POST', '/api/ops', { ops: [op({ type: 'delete_item', listId: list.id, itemId: added.body.doc.lists[0].tasks.at(-1).id })] });
+  assert.equal(gone.body.results[0].ok, true);
+});
+
 test('one account can never read or change another account\'s lists', async () => {
   const ana = await account('ana'), ben = await account('ben');
   const anaList = await firstList(ana);
@@ -262,6 +291,9 @@ test('OAuth refuses the usual attacks', async () => {
   // app names are shown on the consent page as text
   const reg = await (await fetch(base + '/oauth/register', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ client_name: '<script>alert(1)</script>', redirect_uris: ['https://a.example/cb'] }) })).json();
   assert.ok(!reg.client_name.includes('<'));
+  // the consent page says where to disconnect, as Settings names it, and what an assistant's sweep can never do
+  assert.match(flow.html, /under Settings › Advanced › Assistants/);
+  assert.match(flow.html, /add to your tasks cleared or streak/);
   // an access token is not a session, and a session is not an access token
   assert.equal((await fetch(base + '/api/state', { headers: { authorization: `Bearer ${flow.tokens.access_token}` } })).status, 401);
   assert.equal((await mcp(phone.cookie.split('=')[1], 'tools/list')).status, 401);
@@ -698,6 +730,21 @@ test('assistant lists: create, rename, recolour, icon, reorder, delete to Recent
   assert.equal((await tool(readOnly, 'list_recently_deleted')).isError, false, 'reading the bin is a read');
 });
 
+test('assistant at the list limit is told the choice is the owner\'s, not told to delete one', async () => {
+  const owner = await account('tools-hundred');
+  const t = await connectTools(owner);
+  const spare = (await ok(t, 'create_list', { name: 'Sample spare' })).created;
+  const trashId = (await ok(t, 'delete_list', { list_id: spare.id })).trash_id;
+  await owner.json('POST', '/api/ops', { ops: Array.from({ length: 99 }, (_, i) => op({ type: 'add_list', id: randomUUID(), name: `Sample ${i}`, color: 'sage' })) });
+  assert.equal((await view(owner)).doc.lists.length, 100);
+  const said = 'The owner already has 100 lists, the most there can be. Ask the owner whether to delete one; do not choose one yourself.';
+  assert.equal(await refusal(t, 'create_list', { name: 'One too many' }), said);
+  assert.equal(await refusal(t, 'restore_deleted', { trash_id: trashId }), said);
+  // the app itself keeps the plain advice for its owner
+  const direct = await owner.json('POST', '/api/ops', { ops: [op({ type: 'add_list', id: randomUUID(), name: 'One too many', color: 'sage' })] });
+  assert.equal(direct.body.results[0].error, 'You can have up to 100 lists. Delete one you no longer need first.');
+});
+
 test('assistant tasks: star pins to the top, move within and across lists, delete and restore, clear done', async () => {
   const owner = await account('tools-tasks');
   const t = await connectTools(owner);
@@ -747,11 +794,19 @@ test('assistant tasks: star pins to the top, move within and across lists, delet
   // clear done: only finished tasks, into Recently deleted
   await ok(t, 'complete_task', { list_id: other.id, task_id: a });
   await ok(t, 'complete_task', { list_id: other.id, task_id: c });
-  assert.equal((await ok(t, 'clear_done_tasks', { list_id: other.id })).cleared, 2);
+  assert.equal((await ok(t, 'clear_done_tasks', { list_id: other.id })).swept, 2);
   assert.deepEqual(await texts(other.id), ['Delta']);
   assert.deepEqual((await ok(t, 'list_recently_deleted')).deleted.map(e => e.text).sort(), ['Alpha', 'Charlie']);
-  assert.equal((await ok(t, 'clear_done_tasks', { list_id: other.id })).cleared, 0);
+  assert.equal((await ok(t, 'clear_done_tasks', { list_id: other.id })).swept, 0);
   assert.deepEqual([(await view(owner)).doc.stats, (await view(owner)).doc.tally], [undefined, undefined], 'nothing is earned and no streak counted through the assistant');
+  // a new task between two others, as the app's spread inserts one
+  const echo = (await ok(t, 'add_task', { list_id: other.id, text: 'Echo', position: 'bottom' })).added.id;
+  await ok(t, 'add_task', { list_id: other.id, text: 'Between', before_task_id: echo });
+  assert.deepEqual(await texts(other.id), ['Delta', 'Between', 'Echo']);
+  assert.match(await refusal(t, 'add_task', { list_id: other.id, text: 'Lost', before_task_id: 'ghost' }), /not a task on this list/);
+  assert.match(await refusal(t, 'add_task', { list_id: other.id, text: 'Lost', before_task_id: echo, position: 'top' }), /leave out position/);
+  assert.match(await refusal(t, 'add_task', { list_id: home.id, text: 'Lost', before_task_id: echo }), /not a task on this list/);
+  assert.deepEqual([await texts(), await texts(other.id)], [['Bravo'], ['Delta', 'Between', 'Echo']], 'refusals added nothing');
 });
 
 test('assistant steps: add up to three, tick, untick, reword and remove', async () => {

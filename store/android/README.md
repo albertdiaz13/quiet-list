@@ -191,7 +191,7 @@ cd ~/quiet-list-android && bubblewrap update --skipVersionUpgrade && bubblewrap 
 - Reminders: Settings → Reminders asks for the notification permission (Android 13 and later), "Send a test"
   arrives, and the notification's small icon is not a blank square. If it is, add the one-colour icon to the
   web manifest ("Before you start", above) and build again.
-- Long-press the icon: "Add to Brain dump" and "Open pinned list" open the right screens.
+- Long-press the icon: "Add a task" (Brain dump, or your first list) and "Open pinned list" open the right screens.
 - Two fingers spread between two tasks open a gap for a new one.
 - Open a list, tap the back arrow: the list's card should not wear an outline (the app's keyboard-focus ring
   showing after a touch, an app fault in `dist/style.css` `.tile :focus-visible`).

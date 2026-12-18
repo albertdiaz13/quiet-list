@@ -134,9 +134,11 @@ function sampleDoc() {
       list('Reading list', 'plum', '📚', [open('The one about octopuses'), open('That essay on slow mornings'), done('Finish the garden book')]),
       list('Gift ideas', 'pink', '🎁', [open('Tea sampler for the neighbours'), open('A puzzle with 1,000 pieces')]),
     ],
-    // 137 tasks cleared in nine clean sweeps, and a nine-day streak today (what the Rewards sheet and the Lists
-    // screen count). No `cleared`: that is the old count of finished lists, which the new rewards only carry over.
-    stats: { swept: 137, sweeps: 9, days: Object.fromEntries([4, 6, 3, 5, 2, 7, 4, 3, 5].map((n, back) => [day(-back), n])) },
+    // 137 tasks cleared in nine clean sweeps (`tally`, where the app keeps them: six rewards earned, 33 to Party
+    // poppers), and a nine-day streak today (`stats.days`). No `stats.cleared`: that is the old count of finished
+    // lists, which the new rewards only carry over.
+    tally: { swept: 137, sweeps: 9 },
+    stats: { days: Object.fromEntries([4, 6, 3, 5, 2, 7, 4, 3, 5].map((n, back) => [day(-back), n])) },
   };
 }
 

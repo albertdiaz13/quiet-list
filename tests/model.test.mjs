@@ -41,7 +41,10 @@ test('backup validates structure and rejects duplicate IDs', () => {
   const s = initial();
   addTask(s.lists[0], 'Hello');
   s.lists.push(structuredClone(s.lists[0]));
-  assert.throws(() => validate(s));
+  assert.throws(() => validate(s), /^Error: A list in this file cannot be read, so nothing was changed\.$/);
+  const broken = initial();
+  broken.lists[0].tasks.push({ id: 'x1', text: '', done: false });
+  assert.throws(() => validate(broken), /^Error: A task in this file cannot be read, so nothing was changed\.$/);
 });
 test('text is retained literally, not interpreted as HTML', () => {
   const s = initial();

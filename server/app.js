@@ -9,7 +9,7 @@
 // the user id from a verified session cookie or a verified bearer token, never from the request
 // body or URL. There is no query that spans owners.
 
-import { applyOp, validate, starter, cleanDue, nextDue, okIcon, trashOf, COLORS, REPEATS, STEP_MAX, STEP_TEXT, TRASH_DAYS, LIMITS } from '../dist/model.js';
+import { applyOp, validate, starter, cleanDue, nextDue, okIcon, trashOf, COLORS, REPEATS, STEP_MAX, STEP_TEXT, TRASH_DAYS, LIMITS, LISTS_FULL } from '../dist/model.js';
 import { sendPush, cleanSubscription } from './push.js';
 
 export const SCHEMA = `
@@ -50,7 +50,7 @@ const INVITE_DAYS = 7;
 // What the one invited person may do on a list shared with them: work with its tasks, nothing else.
 const MEMBER_OPS = new Set(['add_item', 'update_item', 'delete_item', 'move_item', 'clear_done', 'add_step', 'update_step', 'delete_step', 'set_due']);
 // Changes that can start, move or end a reminder.
-const REMINDER_OPS = new Set(['set_due', 'update_item', 'delete_item', 'delete_list', 'clear_done', 'replace_all', 'transfer_item', 'restore_trash', 'import_lists']);
+const REMINDER_OPS = new Set(['set_due', 'update_item', 'delete_item', 'delete_list', 'clear_done', 'replace_all', 'transfer_item', 'restore_trash', 'import_lists', 'import_tasks']);
 const MAX_DEVICES = 10;
 const REMINDER_LATE_MS = 6 * 3600 * 1000;      // a reminder more than this late (server was down) is dropped, not sent
 // Changes only the server itself may make; refused when they arrive from a browser.
@@ -60,6 +60,16 @@ const ACCESS_SECONDS = 3600;
 const REFRESH_DAYS = 60;
 const CODE_SECONDS = 300;
 const MAX_DOC_BYTES = 900_000;          // stays under the 1 MB row limit of the smallest hosts
+// A full account still takes changes that clear things away, or sweeping and deleting could never make room. A sweep's
+// marks may run a little over for the moment, since the swept tasks leave with the next change.
+const CLEARING_OPS = new Set(['award_sweep', 'clear_done', 'delete_item', 'delete_list', 'delete_step', 'empty_trash']);
+const CLEARING_GRACE = 60_000;
+const FULL = 'Your lists are full. Sweep away some done tasks, or delete what you no longer need.';
+// Advice meant for the owner, said to an assistant instead: what is in the way, and that the choice is the owner's.
+const FOR_ASSISTANT = new Map([
+  [LISTS_FULL, `The owner already has ${LIMITS.lists} lists, the most there can be. Ask the owner whether to delete one; do not choose one yourself.`],
+  [FULL, 'The owner\'s lists are full. Ask the owner whether to sweep away done tasks or delete something; do not choose anything yourself.'],
+]);
 const MAX_BODY_BYTES = 1_200_000;
 const MCP_VERSIONS = ['2025-11-25', '2025-06-18', '2025-03-26', '2024-11-05'];
 const OPEN_SIGNUPS_PER_HOUR = 5;        // new accounts from one address while sign-up is open to everyone
@@ -347,6 +357,15 @@ ul{margin:6px 0 0;padding-left:20px}code{word-break:break-all}.check{display:fle
   }
 
   /* ---------- the owner's lists ---------- */
+  // Recently deleted gives way to the lists themselves: on a full account its oldest entries go first, so a sweep or
+  // a delete frees room at once. Only when the lists alone are full is a change refused.
+  function makeRoom(trial, op) {
+    let size = JSON.stringify(trial).length;
+    if (size <= MAX_DOC_BYTES) return;
+    const trash = Array.isArray(trial.trash) ? trial.trash : [];
+    while (trash.length && size > MAX_DOC_BYTES) size -= JSON.stringify(trash.pop()).length + 1;
+    if (JSON.stringify(trial).length > MAX_DOC_BYTES + (CLEARING_OPS.has(op?.type) ? CLEARING_GRACE : 0)) throw Error(FULL);
+  }
   async function loadDoc(userId) {
     const row = await db.get('SELECT version, json, seen FROM docs WHERE user_id = ?', userId);
     if (!row) throw new HttpError(500, 'Account storage is missing.');
@@ -365,7 +384,7 @@ ul{margin:6px 0 0;padding-left:20px}code{word-break:break-all}.check{display:fle
           applyOp(trial, op, Date.now());
           for (const list of trial.lists) delete list.shared;            // a display marker, never stored
           validate(trial);
-          if (JSON.stringify(trial).length > MAX_DOC_BYTES) throw Error('Your lists are full. Sweep away some done tasks first.');
+          makeRoom(trial, op);
           current = trial; changed = true;
           if (opId) seen.push(opId);
           results.push({ opId, ok: true });
@@ -951,9 +970,9 @@ ul{margin:6px 0 0;padding-left:20px}code{word-break:break-all}.check{display:fle
       return page('Connect an assistant', `<h1>Connect ${escapeHtml(req.client.name)}?</h1>
 <p>Signed in as <b>${escapeHtml(user.username)}</b>.</p>
 <div class="box">It will be able to:<ul><li>See your lists and the tasks in them</li></ul>
-${wantsWrite ? '<label class="check"><input type="checkbox" name="allow_write" value="1" checked form="consent"> <span>Make changes: add, edit, complete, star, move and delete tasks and their steps, set dates and reminders; create, rename, recolour, reorder and delete lists; restore from Recently deleted; and suggest tidy-ups for you to approve</span></label>' : ''}</div>
-<p>Anything it deletes goes to Recently deleted, where you can restore it for ${TRASH_DAYS} days. It cannot empty Recently deleted, share a list or change who it is shared with, change lists someone else shared with you, change your account, or see your password.</p>
-<p>After you choose, you return to <code>${escapeHtml(hostOf(req.redirectUri))}</code>. Only continue if you started this from your own assistant just now. You can disconnect it later under Backup and account.</p>
+${wantsWrite ? '<label class="check"><input type="checkbox" name="allow_write" value="1" checked form="consent"> <span>Make changes: add, edit, complete, star, move, sweep and delete tasks and their steps, set dates and reminders; create, rename, recolour, reorder and delete lists; restore from Recently deleted; and suggest tidy-ups for you to approve</span></label>' : ''}</div>
+<p>Anything it deletes goes to Recently deleted, where you can restore it for ${TRASH_DAYS} days. It cannot empty Recently deleted, share a list or change who it is shared with, change lists someone else shared with you, add to your tasks cleared or streak, change your account, or see your password.</p>
+<p>After you choose, you return to <code>${escapeHtml(hostOf(req.redirectUri))}</code>. Only continue if you started this from your own assistant just now. You can disconnect it later in Quiet List, under Settings › Advanced › Assistants.</p>
 <form id="consent" method="post" action="/oauth/authorize">${hiddenFields(params)}<input type="hidden" name="csrf" value="${csrf}">
 <div class="row"><button class="no" name="decision" value="deny">Cancel</button><button class="go" name="decision" value="allow">Connect</button></div></form>`,
         { formAction: `'self' ${returnOrigin}` });
@@ -1049,8 +1068,9 @@ ${wantsWrite ? '<label class="check"><input type="checkbox" name="allow_write" v
       inputSchema: schema({ list_id: listIdField, include_done: { type: 'boolean', description: 'Also return finished tasks. Default false.' } }, ['list_id']), annotations: READ },
     { name: 'list_recently_deleted', scope: 'lists:read', title: 'Show recently deleted', description: `Returns the tasks and lists deleted in the last ${TRASH_DAYS} days, newest first, each with the trash_id that restore_deleted takes. ${AS_DATA}`,
       inputSchema: schema({}), annotations: READ },
-    { name: 'add_task', scope: 'lists:write', title: 'Add a task', description: 'Adds one task to a list. Most tasks are undated: only set a date, time, reminder or repeat when the owner asked for one.',
-      inputSchema: schema({ list_id: listIdField, text, ...dueFields, position: { type: 'string', enum: ['top', 'bottom'], description: 'Default top.' } }, ['list_id', 'text']), annotations: WRITE() },
+    { name: 'add_task', scope: 'lists:write', title: 'Add a task', description: 'Adds one task to a list: at the top (the default), at the bottom, or between two tasks with before_task_id, as the app inserts one. Most tasks are undated: only set a date, time, reminder or repeat when the owner asked for one.',
+      inputSchema: schema({ list_id: listIdField, text, ...dueFields, position: { type: 'string', enum: ['top', 'bottom'], description: 'Default top.' },
+        before_task_id: idField('Place the new task directly before this task on the same list (an id from get_list). Leave out position.') }, ['list_id', 'text']), annotations: WRITE() },
     { name: 'edit_task', scope: 'lists:write', title: 'Edit a task', description: 'Changes one task: its text, and/or its due date, time, reminder and repeat. Anything left out stays as it is; changing only due_date keeps the time, reminder and repeat.',
       inputSchema: schema({ list_id: listIdField, task_id: taskIdField, text, ...dueFields }, ['list_id', 'task_id']), annotations: WRITE({ idempotent: true }) },
     { name: 'complete_task', scope: 'lists:write', title: 'Mark a task done', description: 'Marks one task done, or not done again with done=false. Nothing is deleted. A repeating task (due.repeat) moves to its next date instead of closing.',
@@ -1205,7 +1225,11 @@ ${wantsWrite ? '<label class="check"><input type="checkbox" name="allow_write" v
         case 'add_task': {
           const id = crypto.randomUUID();
           const setDue = dueOp(a.list_id, id, null);            // checked before anything is added
-          let doc = await change({ type: 'add_item', listId: a.list_id, id, text: a.text, top: a.position !== 'bottom' });
+          if (a.before_task_id !== undefined) {
+            if (a.position !== undefined) throw Error('before_task_id places the task: leave out position.');
+            if (!ownList(await own(), a.list_id).tasks.some(t => t.id === a.before_task_id)) throw Error('before_task_id is not a task on this list. Use ids from get_list.');
+          }
+          let doc = await change({ type: 'add_item', listId: a.list_id, id, text: a.text, top: a.position !== 'bottom', ...(a.before_task_id ? { beforeId: a.before_task_id } : {}) });
           if (setDue?.due) doc = await change(setDue);
           return toolResult({ added: taskView(doc, a.list_id, id) });
         }
@@ -1275,7 +1299,7 @@ ${wantsWrite ? '<label class="check"><input type="checkbox" name="allow_write" v
           const list = ownList(await own(), a.list_id);
           const count = list.tasks.filter(t => t.done).length;
           if (count) await changeOwn([{ type: 'clear_done', listId: list.id }], [list.id]);
-          return toolResult({ cleared: count, ...(count ? { note: `Swept into Recently deleted. They can be restored for ${TRASH_DAYS} days. This earns no tasks cleared or rewards.` } : {}) });
+          return toolResult({ swept: count, ...(count ? { note: `Swept into Recently deleted. They can be restored for ${TRASH_DAYS} days. This earns no tasks cleared or rewards.` } : {}) });
         }
         case 'add_step': {
           const { list, task } = await ownTask();
@@ -1339,7 +1363,7 @@ ${wantsWrite ? '<label class="check"><input type="checkbox" name="allow_write" v
       }
     } catch (error) {
       if (error instanceof HttpError) throw error;
-      return toolResult({ error: error.message }, true);
+      return toolResult({ error: FOR_ASSISTANT.get(error.message) ?? error.message }, true);
     }
   }
   const toolResult = (data, isError = false) => ({ content: [{ type: 'text', text: JSON.stringify(data) }], structuredContent: data, isError });

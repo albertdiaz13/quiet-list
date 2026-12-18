@@ -751,7 +751,8 @@ function renderList({ landing = false } = {}) {
   }
   toggle.setAttribute('aria-expanded', String(doneOpen));
   doneEl.hidden = !doneOpen;
-  $('clear-done').setAttribute('aria-label', `Sweep ${plural(doneTasks.length, 'done task')}`);
+  // (named starting with the words it shows, so saying "Sweep clean" works for voice control too)
+  $('clear-done').setAttribute('aria-label', `${openTasks.length ? 'Sweep' : 'Sweep clean,'} ${plural(doneTasks.length, 'done task')}`);
   paintSweep($('clear-done'), !openTasks.length);
 
   const pager = $('pager');
@@ -3489,7 +3490,10 @@ function syncSurfaceControls() {
   $('glass-row').classList.toggle('off', !glass);
   $('glass-value').textContent = `${glassLevel()}%`;
 }
-$('surface-choice').addEventListener('change', event => { prefs.surface = event.target.value; savePrefs(); restyleAtOnce(() => { applyTheme(); syncSurfaceControls(); paintLook(); }); sound.play('tick'); });
+$('surface-choice').addEventListener('change', event => {
+  prefs.surface = event.target.value; savePrefs(); restyleAtOnce(() => { applyTheme(); syncSurfaceControls(); paintLook(); }); sound.play('tick');
+  settingsStatus(`Surface: ${prefs.surface === 'glass' ? 'Frosted glass' : 'Solid'}.`);
+});
 $('glass-level').addEventListener('input', event => { prefs.glass = Number(event.target.value); applyTheme(); syncSurfaceControls(); });
 $('glass-level').addEventListener('change', savePrefs);
 $('size-choice').addEventListener('change', event => { prefs.size = event.target.value; savePrefs(); applyTheme(); syncViewport(); sound.play('tick'); });
@@ -3500,6 +3504,7 @@ $('theme-choice').addEventListener('change', event => {
   // (the Look it leaves or comes back to takes or loses its ring with the rest, not in a fade after the veil)
   swapLook(() => { applyTheme(); paintChrome(); paintLook(); });
   sound.play('theme');
+  settingsStatus(`Theme: ${THEMES.find(([id]) => id === prefs.theme)[1]}.`);
 });
 
 // Look: ready-made looks, each a theme, a task card style and a surface that belong together, put on with one tap.
@@ -3601,6 +3606,7 @@ function endPreviewForFine(event) {
   if (!trying?.look) return;
   stopTrying(false);
   endLookPreview();
+  settingsStatus('');                                // (the preview's words go with it; the change says what it did)
   if (event.target.name === 'theme' && canUse('theme', event.target.value)) return;
   swapLook(() => { applyTheme(); paintChrome(); });
 }
@@ -4493,7 +4499,8 @@ function tallyChip(fresh = false) {
   if (stars && !gold) { gold = el('span', 'tally-stars'); gold.append(icon('i-star'), el('span', '')); chip.append(gold); }
   if (gold && !stars) gold.remove();
   else if (gold) gold.lastElementChild.textContent = fmt(stars);
-  chip.setAttribute('aria-label', `Rewards: ${clearedWords(total)}, ${toNext(total)}${stars ? `, ${plural(stars, 'gold star')}` : ''}`);
+  const named = total ? `${chipWords(total)}. Rewards: ${toNext(total)}` : `Rewards: ${clearedWords(total)}, ${toNext(total)}`;  // its shown words first
+  chip.setAttribute('aria-label', `${named}${stars ? `, ${plural(stars, 'gold star')}` : ''}`);
   return chip;
 }
 let bannerTimer = 0;
@@ -4839,6 +4846,9 @@ function showCleanSweep(list, won) {
   };
   const land = () => {
     sweepCard.classList.add('landed');
+    // Swept from the keyboard, what had focus is behind the card now, out of reach: the card takes it (once it is in
+    // view), so it is read out and Tab goes on to its button. It still leaves in its own time; focus then goes back.
+    if (usingKeyboard && !momentEl.contains(document.activeElement)) sweepCard.focus({ preventScroll: true });
     roll($('sweep-total'), won.before, won.total, fmt, COUNT, () => turnNews($('sweep-next'), news, won.star));
     setShare($('sweep-arc'), share);
     rollChip(won);
@@ -5149,6 +5159,8 @@ function paintLocks() {
     const label = radio.closest('label'), rung = rungOf(kind, radio.value), locked = !canUse(kind, radio.value);
     label.toggleAttribute('data-locked', locked);
     label.querySelector('.lock-at')?.remove();
+    // named as a locked ready-made look is: "Arcade, locked. 300 tasks cleared unlocks it"
+    if (locked) radio.setAttribute('aria-label', `${rung.name}, locked. ${fmt(rung.at)} tasks cleared unlocks it`); else radio.removeAttribute('aria-label');
     if (!locked) continue;
     const tag = el('span', 'lock-at'); tag.append(icon('i-lock'), el('span', '', fmt(rung.at)), el('span', 'sr', ' tasks cleared unlocks it'));
     label.querySelector('.theme-card, .pack-card').append(tag);
@@ -5526,7 +5538,9 @@ function bringStep(step, { instant = false, back = false } = {}) {
     { duration: calm.matches ? 120 : MOTION.move, easing: MOTION.out });
 }
 // Signed in, the account holds so much (the server refuses more), so an import is planned to fit what is left.
-const bringRoom = () => (account ? ACCOUNT_BYTES_MAX - JSON.stringify(state).length - 4096 : Infinity);
+// Recently deleted is not counted: on a full account the server lets its oldest entries go to make room.
+const listsWeight = doc => JSON.stringify({ ...doc, trash: [] }).length;
+const bringRoom = () => (account ? ACCOUNT_BYTES_MAX - listsWeight(state) - 4096 : Infinity);
 const bringPlan = () => planImport(state, bringing.lists, { merge: bringMerge, room: bringing.room });
 function syncBringGo() {
   const go = $('bring-go');
@@ -5602,7 +5616,7 @@ function syncBring() {
   if (behind.length) left.push(`Left behind: ${behind.length > 1 ? `${behind.slice(0, -1).join(', ')} and ${behind.at(-1)}` : behind[0]}. Their tasks come across without them.`);
   const single = plan.cut === 1;
   if (plan.cut) left.push(`${plural(plan.cut, 'task')} ${single ? 'does' : 'do'} not fit${{
-    account: ': your account is nearly full. Clear some done tasks first, or bring in a smaller file.',
+    account: ': your account is nearly full. Sweep away some done tasks first, or bring in a smaller file.',
     list: ': a list holds 10,000 tasks at most.',
     size: ` in one go. Bring ${single ? 'it' : 'them'} in from a smaller file.`,
   }[plan.why]}`);
@@ -5660,7 +5674,7 @@ $('bring-form').addEventListener('submit', event => {
   const plan = bringPlan();
   try {                                                                                              // all of it, or none of it
     const trial = structuredClone(state); for (const op of plan.ops) applyOp(trial, op);
-    if (account && JSON.stringify(trial).length > ACCOUNT_BYTES_MAX) throw Error('That is more than your account can hold. Clear some done tasks first, or bring in a smaller file.');
+    if (account && listsWeight(trial) > ACCOUNT_BYTES_MAX) throw Error('That is more than your account can hold. Sweep away some done tasks first, or bring in a smaller file.');
   } catch (error) { $('bring-left').hidden = false; $('bring-left').textContent = error.message; refuse(); return; }
   const fresh = plan.added.filter(a => !a.merged && a.tasks), tasks = plan.added.reduce((n, a) => n + a.tasks, 0);
   // Settings and this sheet step aside first, so the lists can be seen arriving with the Undo on show

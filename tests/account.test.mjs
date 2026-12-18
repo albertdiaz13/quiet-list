@@ -1062,3 +1062,24 @@ test('the privacy, support and delete pages are served signed out, under the sam
   assert.ok(!/makes a new code \(it asks for your password\)/.test(support), 'no advice that needs the forgotten password');
   assert.equal((await fetch(base + '/no-such-page')).status, 404);
 });
+
+test('the help pages name what the app has now: every Settings path is one a person can follow, and nothing gone is promised', async () => {
+  const app = await readFile(new URL('../dist/index.html', import.meta.url), 'utf8');
+  const words = html => html.replace(/<[^>]+>/g, '').replace(/&nbsp;/g, ' ').replace(/\s+/g, ' ').trim();
+  // Settings' groups (h3) and what is inside them (h4 headings, buttons and rows), as a person sees them.
+  const groups = [...app.matchAll(/<h3 id="[a-z-]+-title"[^>]*>(.*?)<\/h3>/g)].map(m => words(m[1]));
+  const inside = new Set([...app.matchAll(/<(?:h4|button|summary)\b[^>]*>(.*?)<\/(?:h4|button|summary)>/g)].map(m => words(m[1].replace(/<small>.*?<\/small>/, ''))));
+  for (const name of ['privacy', 'support', 'delete-account', 'moving-from-microsoft-to-do']) {
+    const page = await readFile(new URL(`../dist/${name}.html`, import.meta.url), 'utf8');
+    assert.equal(/troph/i.test(page), false, `${name}: trophies are gone from the app`);
+    for (const [, path] of page.matchAll(/<span class="path">(?:Settings&nbsp;› )?(.*?)<\/span>/g)) {
+      const [first, ...rest] = path.split('&nbsp;› ').map(words);
+      if (!rest.length) { assert.ok(groups.includes(first) || inside.has(first), `${name}: "${first}" is in Settings`); continue; }
+      assert.ok(groups.includes(first), `${name}: "${first}" is a group in Settings (${groups.join(', ')})`);
+      for (const step of rest) assert.ok(inside.has(step), `${name}: "${step}" (under ${first}) is in Settings`);
+    }
+  }
+  // What happens only on the device is said where people look for it.
+  const privacy = await readFile(new URL('../dist/privacy.html', import.meta.url), 'utf8');
+  for (const fact of [/Bring your lists<\/span> reads the file or text you give it right there; the file is never uploaded/, /never a task or a list’s name/]) assert.match(privacy, fact);
+});

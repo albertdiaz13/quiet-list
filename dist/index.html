@@ -166,7 +166,7 @@
   <div id="moment" hidden>
     <div class="moment-scrim"></div>
     <div class="moment-bloom" aria-hidden="true"></div>
-    <section id="sweep-card" class="moment-card" aria-label="Clean sweep" hidden>
+    <section id="sweep-card" class="moment-card" aria-label="Clean sweep" tabindex="-1" hidden>
       <button id="sweep-share" type="button" class="icon-btn share-btn" aria-label="Share"><svg aria-hidden="true"><use href="#i-share"/></svg></button>
       <div class="moment-ring">
         <svg class="ring" viewBox="0 0 120 120" aria-hidden="true"><circle class="ring-track" cx="60" cy="60" r="52" pathLength="100"/><circle id="sweep-arc" class="ring-arc" cx="60" cy="60" r="52" pathLength="100"/></svg>
@@ -222,8 +222,8 @@
           <button type="button" id="paste-open" class="row-btn">Smart paste: turn a note into tasks</button>
         </div>
         <div class="setting">
-          <span id="pin-label">Pin for the home-screen shortcut<small>On Android, long-press the app icon and choose “Open pinned list”.</small></span>
-          <button type="button" id="pin-toggle" class="switch" role="switch" aria-checked="false" aria-labelledby="pin-label"></button>
+          <span id="pin-label"><span id="pin-name">Pin for the home-screen shortcut</span><small id="pin-desc">On Android, long-press the app icon and choose “Open pinned list”.</small></span>
+          <button type="button" id="pin-toggle" class="switch" role="switch" aria-checked="false" aria-labelledby="pin-name" aria-describedby="pin-desc"></button>
         </div>
         <section id="share" aria-labelledby="share-title">
           <h3 id="share-title">Sharing</h3>
@@ -341,8 +341,8 @@
         </div>
       </fieldset>
       <div class="setting">
-        <span id="due-remind-label">Remind me<small id="due-remind-note">A notification at that time.</small></span>
-        <button type="button" id="due-remind" class="switch" role="switch" aria-checked="false" aria-labelledby="due-remind-label"></button>
+        <span id="due-remind-label"><span id="due-remind-name">Remind me</span><small id="due-remind-note">A notification at that time.</small></span>
+        <button type="button" id="due-remind" class="switch" role="switch" aria-checked="false" aria-labelledby="due-remind-name" aria-describedby="due-remind-note"></button>
       </div>
     </div>
     <footer class="sheet-foot">
@@ -446,8 +446,8 @@
         <h3 id="bring-count" role="status" aria-live="polite"></h3>
         <p id="bring-kind" class="note"></p>
         <div id="bring-merge-row" class="setting" hidden>
-          <span id="bring-merge-label">Add to lists with the same name<small id="bring-merge-note"></small></span>
-          <button type="button" id="bring-merge" class="switch" role="switch" aria-checked="false" aria-labelledby="bring-merge-label"></button>
+          <span id="bring-merge-label"><span id="bring-merge-name">Add to lists with the same name</span><small id="bring-merge-note"></small></span>
+          <button type="button" id="bring-merge" class="switch" role="switch" aria-checked="false" aria-labelledby="bring-merge-name" aria-describedby="bring-merge-note"></button>
         </div>
         <ol id="bring-lists" class="bring-lists" aria-label="Lists to bring in"></ol>
         <p id="bring-left" class="note" hidden></p>
@@ -659,12 +659,12 @@
       <section aria-labelledby="feel-title">
         <h3 id="feel-title">Sound and feel</h3>
         <div class="setting">
-          <span id="sound-label">Quiet mode<small>Turns off sound effects.</small></span>
-          <button type="button" id="sound-toggle" class="switch" role="switch" aria-checked="false" aria-labelledby="sound-label"></button>
+          <span id="sound-label"><span id="sound-name">Quiet mode</span><small id="sound-desc">Turns off sound effects.</small></span>
+          <button type="button" id="sound-toggle" class="switch" role="switch" aria-checked="false" aria-labelledby="sound-name" aria-describedby="sound-desc"></button>
         </div>
         <div class="setting" id="haptics-row" hidden>
-          <span id="haptics-label">Haptics<small>A light tap of the phone as a swipe, a sweep or a task lands. Quiet mode leaves it on.</small></span>
-          <button type="button" id="haptics-toggle" class="switch" role="switch" aria-checked="true" aria-labelledby="haptics-label"></button>
+          <span id="haptics-label"><span id="haptics-name">Haptics</span><small id="haptics-desc">A light tap of the phone as a swipe, a sweep or a task lands. Quiet mode leaves it on.</small></span>
+          <button type="button" id="haptics-toggle" class="switch" role="switch" aria-checked="true" aria-labelledby="haptics-name" aria-describedby="haptics-desc"></button>
         </div>
         <fieldset class="setting stacked">
           <legend>Sounds</legend>
@@ -792,7 +792,7 @@
         <details>
           <summary>Gestures and shortcuts</summary>
           <dl class="keys">
-            <dt>Add</dt><dd>Pull the list down, tap +, or press <kbd>N</kbd>. Paste several lines and review the split before anything is added (also under List options → Smart paste).</dd>
+            <dt>Add</dt><dd>Pull the list down, tap +, or press <kbd>N</kbd>. Tap the empty space under the last task to add one at the end. Paste several lines and review the split before anything is added (also under List options → Smart paste).</dd>
             <dt>Insert between</dt><dd>Spread two fingers apart between two tasks, or open a task and choose Insert below (<kbd>+</kbd> on a focused task).</dd>
             <dt>Done</dt><dd>Swipe a task right, or tick the circle. Quick runs climb in pitch.</dd>
             <dt>Steps</dt><dd>Swipe a task a little to the left and let go to open up to three steps under it. Or open the task and choose Steps (<kbd>S</kbd> on a focused task).</dd>
@@ -800,9 +800,10 @@
             <dt>Delete</dt><dd>Swipe a task all the way left, or open it and choose Delete. <kbd>Ctrl</kbd>/<kbd>⌘</kbd>+<kbd>Z</kbd> undoes; Recently deleted keeps it for 30 days.</dd>
             <dt>Reorder</dt><dd>Hold and drag, drag the grip, or focus the grip and press <kbd>↑</kbd> <kbd>↓</kbd>.</dd>
             <dt>Move</dt><dd>Open a task and choose Move to send it to another list.</dd>
+            <dt>Rename a list</dt><dd>Hold its name, at the top of the list or on the Lists screen, until it becomes a field (double-click it with a mouse). List options has the name too.</dd>
             <dt>Focus</dt><dd>The target button picks three tasks and shows only those, full screen, until they are done.</dd>
             <dt>All lists</dt><dd>Inside a list, swipe up until your finger reaches the top edge, then release when “Release to view all lists” shows. Move back down to cancel. The arrow button does the same.</dd>
-            <dt>Switch list</dt><dd>Swipe sideways anywhere that is not a task, use the dots, or press <kbd>[</kbd> <kbd>]</kbd>.</dd>
+            <dt>Switch list</dt><dd>Swipe sideways from near either side of the screen, or anywhere that is not a task; use the dots, or press <kbd>[</kbd> <kbd>]</kbd>.</dd>
             <dt>New list</dt><dd>On the Lists screen: pull down for one at the top, tap the empty space below for one at the end, spread two fingers between two lists for one in between, or use the New list button.</dd>
             <dt>List swipes</dt><dd>Swipe a list right to add to it without opening it (<kbd>+</kbd> when focused). Swipe left to the first stop to sweep its done tasks (<kbd>S</kbd> when focused), or on to the far stop to delete it, after a confirmation (<kbd>Delete</kbd> when focused).</dd>
             <dt>Zoom</dt><dd>Two-finger zoom is off over the rows so the spread gesture can insert there. It still works on the title area, your phone's own zoom still works, and Text size above makes everything larger.</dd>

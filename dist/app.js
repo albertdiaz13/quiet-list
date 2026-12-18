@@ -4971,14 +4971,11 @@ function openRewards() {
   clearTimeout(note.leaving); note.hidden = true; note.removeAttribute('data-off');
   $('rewards-body').style.removeProperty('--note-room');
   renderRewards();
-  // The path is below the fold while the sheet rises from the bottom edge: it is filled in once the sheet's first
-  // frame is on the screen, so the frame that answers the tap lays out only the part that comes into view first.
-  // (Faded in, on a wide screen, or turned round on its way out, the whole sheet is in view: all there at once.)
-  const later = !wide.matches && !calm.matches && !rewardsDialog.classList.contains('leaving');
-  if (later) $('rw-path').replaceChildren(); else fillPath();
+  // The path is built once and kept: opening only repaints the rungs whose state has changed. The rungs out of view
+  // are passed over by styling and layout (style.css: .rung), so the tap's frame lays out only the ones it shows.
+  if ($('rw-path').children.length) paintPath(); else fillPath();
   openSheet(rewardsDialog);
   $('rewards-body').scrollTop = 0;
-  if (later) afterPaint(fillPath);
 }
 function renderRewards() {
   const total = sweptOf(state), to = progressTo(total), stars = starsAt(total), sweeps = cleanSweepsOf(state);
@@ -5030,12 +5027,16 @@ function phrases(words, state) {
 }
 // Each rung's state, written onto the rows already there, so choosing one never rebuilds (or moves) the list:
 // in use, unlocked (tap to use), next (with progress), or locked (and what unlocks it).
+// (A rung whose state reads as it did last time is left as it is: nothing on it is rebuilt or restyled.)
 function paintPath() {
   const total = sweptOf(state), to = progressTo(total);
   for (const li of $('rw-path').children) {
     const rung = PATH.find(r => r.kind === li.dataset.kind && r.id === li.dataset.id), kind = REWARD_KINDS[rung.kind];
     const used = choiceOf(rung.kind) === rung.id, open = canUse(rung.kind, rung.id);
     const state = used ? 'use' : open ? 'open' : rung === to.next ? 'next' : 'locked';
+    const painted = [state, total >= rung.at, open, state === 'next' ? `${to.left} ${to.share}` : ''].join();
+    if (li.painted === painted) continue;
+    li.painted = painted;
     const main = li.querySelector('.rung-main'), meta = main.querySelector('small');
     li.dataset.state = state;
     li.toggleAttribute('data-reached', total >= rung.at);

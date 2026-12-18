@@ -953,7 +953,8 @@ function paleTop(under) {
   const [l, m, s] = [[0.4122214708, 0.5363325363, 0.0514459929], [0.2119034982, 0.6806995451, 0.1073969566], [0.0883024619, 0.2817188376, 0.6299787005]].map(([x, y, z]) => Math.cbrt(x * r + y * g + z * b));
   const a = 1.9779984951 * l - 2.428592205 * m + 0.4505937099 * s, bb = 0.0259040371 * l + 0.7827717662 * m - 0.808675766 * s;
   const hue = (Math.atan2(bb, a) * 180 / Math.PI + 360) % 360;
-  root.style.setProperty('--bar-band', `oklch(0.5 ${Math.min(0.12, Math.max(0.07, Math.hypot(a, bb))).toFixed(3)} ${(hue > 80 && hue < 130 ? 70 : hue).toFixed(1)})`);
+  const band = `oklch(0.5 ${Math.min(0.12, Math.max(0.07, Math.hypot(a, bb))).toFixed(3)} ${(hue > 80 && hue < 130 ? 70 : hue).toFixed(1)})`;
+  if (root.style.getPropertyValue('--bar-band') !== band) root.style.setProperty('--bar-band', band);      // (it is inherited everywhere: set only on a change)
 }
 phoneIsLight.addEventListener('change', () => { applyTheme(); paintChrome(); });
 

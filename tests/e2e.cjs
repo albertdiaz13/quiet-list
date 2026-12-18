@@ -5593,6 +5593,19 @@ const bvThemeSwap = async page => {
     await page.waitForTimeout(500);
     assert.equal(await page.locator('.look-veil').count(), 0, 'the veil is gone once it has faded');
   }
+  // with Reduce Motion it is a clean cut: no veil, and Reduce Motion's short colour fades do not replay it either
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  for (const to of ['light', 'gilt', 'jewel']) {
+    const card = page.locator(`#theme-choice input[value="${to}"]`);
+    await card.scrollIntoViewIfNeeded(); await page.waitForTimeout(250);
+    await card.tap({ force: true });
+    const after = await page.evaluate(() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(() => done({
+      colours: document.getAnimations().filter(a => a instanceof CSSTransition && !/transform|opacity/.test(a.transitionProperty)).length,
+      veils: document.querySelectorAll('.look-veil').length, theme: document.documentElement.dataset.theme,
+    })))));
+    assert.deepEqual(after, { colours: 0, veils: 0, theme: to }, `Reduce Motion, to ${to}: one clean cut`);
+  }
+  await page.emulateMedia({ reducedMotion: 'no-preference' });
 };
 
 // Small marks: no invisible title dot, a disclosure that looks like one, one flame colour, a mark that holds on pearl,

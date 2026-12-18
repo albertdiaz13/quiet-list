@@ -3277,14 +3277,15 @@ $('theme-choice').addEventListener('change', event => {
 // that the screen under it is already there (from 0.9 the first frame was a blank wall of the old colour). Under it
 // the new look lands in one piece: the small colour transitions that would replay it as a second wave are held off
 // for that frame. (A captured transition was tried here: while it runs, taps are lost, so it is not used.) With
-// Reduce Motion, or without a top layer, it cuts.
+// Reduce Motion, or without a top layer, it is a clean cut: the same hold, no veil (Reduce Motion's short colour
+// fades would otherwise replay the change element by element, light text on a sheet already turned light).
 function swapLook(apply) {
-  if (calm.matches || !HTMLElement.prototype.showPopover) { apply(); return; }
   const root = document.documentElement, was = getComputedStyle(root).backgroundColor;
   root.classList.add('relooking');
   apply();
   getComputedStyle(root).color;                      // the new look is styled now, while nothing transitions
   root.classList.remove('relooking');
+  if (calm.matches || !HTMLElement.prototype.showPopover) return;
   const veil = el('div', 'look-veil');
   veil.popover = 'manual'; veil.setAttribute('aria-hidden', 'true'); veil.style.background = was;
   document.body.append(veil);

@@ -173,3 +173,29 @@ test('a backup carries the record, and old changes still apply', () => {
   assert.throws(() => applyOp(r, { type: 'count_done', day: 'today' }), /Invalid change/);
   assert.throws(() => applyOp(r, { type: 'count_done' }), /Invalid change/);
 });
+
+// Through the server, which keeps the account's copy with this same model: a document carrying the record and a
+// stats field it does not know, then a day counted the way every version sends it.
+test('the server keeps the record, the best and unknown stats fields through every change', async () => {
+  const { startServer } = await import('../server/node.js');
+  const running = await startServer({ port: 0, setupCode: 'streak-setup-not-a-secret', passwordIterations: 1000 });
+  try {
+    let cookie = '';
+    const call = async (method, path, body) => {
+      const res = await fetch(running.url + path, { method, headers: { 'content-type': 'application/json', 'x-quiet': '1', ...(cookie ? { cookie } : {}) }, body: body && JSON.stringify(body) });
+      const set = res.headers.getSetCookie(); if (set.length) cookie = set[0].split(';')[0];
+      return { status: res.status, body: await res.json() };
+    };
+    assert.equal((await call('POST', '/api/signup', { username: 'streaksample', password: 'correct horse battery', setupCode: 'streak-setup-not-a-secret' })).status, 201);
+    const doc = (await call('GET', '/api/state')).body.doc;
+    const days = Object.fromEntries(range(0, 29).map(n => [day(n), 1]));
+    doc.stats = { cleared: 1, days: Object.fromEntries(Object.keys(days).slice(-21).map(k => [k, 1])), mood: 'calm' };
+    doc.streak = { days, best: 40 };
+    const ops = [{ opId: crypto.randomUUID(), op: { type: 'replace_all', doc } }, { opId: crypto.randomUUID(), op: { type: 'count_done', day: day(30) } }];
+    const res = await call('POST', '/api/ops', { ops });
+    assert.deepEqual(res.body.results.map(r => r.ok), [true, true]);
+    const kept = (await call('GET', '/api/state')).body.doc;
+    assert.deepEqual([Object.keys(kept.stats.days).length, kept.stats.mood, Object.keys(kept.streak.days).length, kept.streak.best], [21, 'calm', 31, 40]);
+    assert.deepEqual([streakOf(kept, day(30)), rhythmOf(kept, day(30)).best], [31, 40]);
+  } finally { running.server.close(); running.db.close(); }
+});

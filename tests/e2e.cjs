@@ -5542,6 +5542,7 @@ const f2QuietDay = watched(async page => {
   assert.deepEqual(await texts(page, 'rw-streak', 'rw-week-count'), ['11-day streak', '5 of 7 days']);
   assert.equal(await f2Week(page), 'done done done quiet done done today', 'today last, still open; the quiet day a hollow ring');
   assert.equal(await page.isVisible('#rw-best'), false, 'no best while this one is the best');
+  assert.deepEqual([await page.isVisible('#rw-quiet'), await page.textContent('#rw-quiet')], [true, 'One quiet day a week is fine.'], 'what the hollow ring means, while one is on show');
   assert.equal(await page.getAttribute('#rw-week', 'aria-label'), '5 of the last 7 days, and a quiet day, which keeps a streak going');
   const hero = await page.textContent('.rw-hero');
   assert.equal(/freeze|risk|lost|broke|miss/i.test(hero), false, `nothing to manage, nothing at risk: ${hero}`);
@@ -5551,6 +5552,8 @@ const f2QuietDay = watched(async page => {
   assert.ok(dots.every(([w, h]) => w >= 7 && w === h), `seven round dots: ${JSON.stringify(dots)}`);
   const ink = await f2DotContrast(page);
   assert.ok(ink.done >= 3 && ink.quiet >= 3, `the dots stand out from the sheet: ${JSON.stringify(ink)}`);
+  const words = await renderedContrast(page, '#rw-streak, #rw-week-count, #rw-quiet');
+  assert.ok(words.length === 3 && words.every(w => w.worst >= 4.5), `the streak's words in contrast: ${JSON.stringify(words.map(w => [w.name, w.worst.toFixed(2)]))}`);
   await layoutChecks(page);
   await page.click('#rewards-dialog [data-close]'); await page.waitForTimeout(500);
   // a task finished today: today's dot fills, and the streak and its count go up by one
@@ -5573,7 +5576,7 @@ const f2AfterBreak = async page => {
   };
   await openIt();
   assert.deepEqual(await texts(page, 'rw-streak', 'rw-week-count', 'rw-best'), ['2-day streak', '2 of 7 days', 'Best: 23 days']);
-  assert.equal(await page.isVisible('#rw-best'), true, 'after a real break the best is still there');
+  assert.deepEqual([await page.isVisible('#rw-best'), await page.isVisible('#rw-quiet')], [true, false], 'after a real break the best is still there');
   assert.equal(await f2Week(page), 'none none none none none done done', 'the two days missed in a row are faint, not quiet');
   // every word and dot inside a 320px phone, at the largest text size too, in a dark, a light and an earned theme
   const worst = [];

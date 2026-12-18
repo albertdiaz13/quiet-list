@@ -4486,7 +4486,8 @@ function renderRewards() {
   paintPath();
 }
 // The streak as a rhythm: the last seven days as dots, today last (filled: something finished; hollow: a quiet day,
-// absorbed; faint: nothing, or today not yet), how many of them, and the best streak once this one is not it.
+// absorbed; faint: nothing, or today not yet), how many of them, and the best streak once this one is not it (or,
+// while a quiet day is on show, what it means).
 function renderWeek() {
   const { streak, best, week, active } = rhythmOf(state), quiet = week.filter(d => d.state === 'quiet').length;
   $('rw-streak').textContent = streak ? `${streak}-day streak` : 'No streak yet';
@@ -4495,6 +4496,7 @@ function renderWeek() {
   $('rw-week').setAttribute('aria-label', `${active} of the last 7 days${quiet ? ', and a quiet day, which keeps a streak going' : ''}`);
   $('rw-best').hidden = best <= streak;
   $('rw-best').textContent = `Best: ${plural(best, 'day')}`;
+  $('rw-quiet').hidden = !quiet || !streak || best > streak;
 }
 // A line of short phrases joined by dots that, on a narrow phone, wraps between phrases and never inside one.
 // Each phrase keeps together with the dot after it: a line that wraps breaks only between phrases, and never starts

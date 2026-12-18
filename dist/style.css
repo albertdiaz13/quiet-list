@@ -1868,7 +1868,7 @@ dialog.sheet.leaving { z-index: 60; pointer-events: none; }
 #moment > .moment-card.handing { pointer-events: none; animation: card-hand var(--t-quick) var(--ease-out) forwards; }
 @keyframes card-hand { to { opacity: 0; transform: translateY(-14px) scale(0.94); filter: blur(4px); } }
 @keyframes card-gone { to { opacity: 0; } }
-.moment-card.turning { animation: card-fade var(--t-quick) ease-out 60ms backwards, card-rise var(--t-pop) var(--spring-pop) 60ms backwards; }
+.moment-card.turning { animation: card-fade var(--t-quick) var(--ease-out) backwards, card-rise var(--t-pop) var(--spring-pop) backwards; }   /* on the same curve as the one leaving: between them, never an empty frame */
 #moment.leaving { pointer-events: none; }
 #moment.leaving .moment-scrim {
   background-color: transparent; -webkit-backdrop-filter: saturate(1); backdrop-filter: saturate(1);

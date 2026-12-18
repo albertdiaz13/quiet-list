@@ -7537,6 +7537,34 @@ const bvMarks = async page => {
     assert.ok(last, 'the last card scrolls whole into view');
     assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), 'no sideways scroll');
   });
+  /* ---------- final pass: motion and sound, moment by moment ---------- */
+  // The header's buttons as drawn the moment after `act`, and again once everything has settled, with every animation
+  // and transition on the page slowed twentyfold (icons drawn through <use> fade where scripts cannot see them).
+  const zmDockSettles = async (page, act) => {
+    const cdp = await page.context().newCDPSession(page);
+    await cdp.send('Animation.enable'); await cdp.send('Animation.setPlaybackRate', { playbackRate: 0.05 });
+    await act();
+    const box = await page.locator('#list-dock').boundingBox();
+    const clip = { x: box.x, y: box.y, width: box.width, height: box.height };
+    const first = await page.screenshot({ clip });
+    await page.waitForTimeout(3200);
+    const settled = await page.screenshot({ clip });
+    await cdp.send('Animation.setPlaybackRate', { playbackRate: 1 }); await cdp.detach();
+    return first.equals(settled);
+  };
+  await run('[z-motion] Reduce Motion: a list taking the screen is one clean cut; its buttons never wear the last list\'s ink (swipe, dot, tile)', { ...devices['iPhone 13'], reducedMotion: 'reduce' }, async page => {
+    await page.tap('#title'); await page.waitForTimeout(300);
+    // (Brain dump's lilac wears dark ink, Someday's teal white ink and Weekend's peach dark again)
+    assert.ok(await zmDockSettles(page, async () => { await page.tap('#pager button:nth-child(3)'); await page.waitForTimeout(30); }), 'paged by a dot: the buttons are drawn in the new list\'s ink at once');
+    assert.equal(await page.textContent('#title'), 'Someday');
+    const head = await center(page, '#title');
+    assert.ok(await zmDockSettles(page, () => finger(page, [{ x: 60, y: head.y + 40 }, { x: 330, y: head.y + 40 }], { steps: 8, rest: 30 })), 'paged by a swipe: the same');
+    assert.equal(await page.textContent('#title'), 'Weekend', 'and it paged');
+    await page.tap('#back'); await page.waitForTimeout(600);
+    assert.ok(await zmDockSettles(page, async () => { await page.tap('#lists .tile-row:nth-child(3) .tile-open'); await page.waitForTimeout(30); }), 'opened from its tile: the same');
+    assert.equal(await page.textContent('#title'), 'Someday');
+  });
+
   if (!process.env.ONLY || /account|sync/i.test(process.env.ONLY)) await accountFlows();
   running.server.close(); previewServer.close();
   for (const r of results) console.log(r.join('  '));

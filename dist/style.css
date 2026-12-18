@@ -1405,7 +1405,9 @@ dialog.stage::backdrop { background: var(--bg); animation: scrim-in var(--t-quic
 
 /* Reduce Motion: nothing slides, scales or sweeps. Short fades that confirm a change remain. */
 @media (prefers-reduced-motion: reduce) {
-  *, *::before, *::after { animation: none !important; transition-property: opacity, color, background-color, border-color, box-shadow !important; transition-duration: 0.12s !important; }
+  /* (the page's own elements only: the drawing inside each icon's <use> follows its icon. Given its own fade it kept the
+     old colour a beat after the button wearing it changed, so a list taking the screen showed the last list's ink) */
+  :where(:root), :where(:root) *, :where(:root) *::before, :where(:root) *::after { animation: none !important; transition-property: opacity, color, background-color, border-color, box-shadow !important; transition-duration: 0.12s !important; }
   dialog.stage[open] { animation: fade-in 0.14s ease-out !important; }
   .pane { transition: none !important; }
   .tile::after { display: none; }

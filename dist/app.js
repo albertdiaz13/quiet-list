@@ -4585,13 +4585,13 @@ function previewReward(rung) {
   if (rung.kind === 'theme') {
     trying = { theme: rung.id, timer: setTimeout(stopTrying, TRY_MS) };
     swapLook(() => { applyTheme(); paintChrome(); });
-    sound.play('theme');
+    sound.play('theme', undefined, { line: 'preview' });
     tryNote(`Previewing ${rung.name}`, TRY_MS, true);
   } else if (rung.kind === 'sounds') {
-    sound.demo(rung.id);
+    sound.demo(rung.id, { line: 'preview' });
     tryNote(`Playing ${rung.name}`, 2000);
   } else {
-    sound.play('cleansweep');
+    sound.play('cleansweep', undefined, { line: 'preview' });      // (previews in a row: each cuts the last one's fanfare short)
     runFinale(rung.id, hueOf(current()), $('rewards-canvas'));
     tryNote(`Previewing ${rung.name}${calm.matches ? '. Reduce Motion is on, so it is not played.' : ''}`, calm.matches ? 4200 : 2800);
   }

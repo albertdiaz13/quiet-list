@@ -14,6 +14,8 @@ class Param {
   constructor(value) { this.value = value; this.plan = []; }
   setValueAtTime(value, time) { this.#add('set', value, time); }
   exponentialRampToValueAtTime(value, time) { assert.ok(value > 0, `an exponential ramp cannot end at ${value}`); this.#add('ramp', value, time); }
+  // (as the real engine: what is planned from `time` on is dropped, and the value there is held)
+  cancelAndHoldAtTime(time) { assert.ok(Number.isFinite(time) && time >= 0); this.plan = this.plan.filter(([, , at]) => at < time); this.plan.push(['hold', null, time]); }
   #add(kind, value, time) {
     assert.ok(Number.isFinite(value) && Number.isFinite(time) && time >= 0, `scheduled ${kind} ${value} at ${time}`);
     this.plan.push([kind, value, time]);
@@ -317,4 +319,35 @@ test('the loudness ladder: one rung per kind of moment, so no cue drifts louder 
     assert.ok(Math.max(tick, arm) <= done - 3, `${pack}: tick and arm stay under done`);
     assert.ok(loudness(sound, 'star') < done && loudness(sound, 'nav') < done, `${pack}: a star and a page sit under done`);
   }
+});
+
+test('a cue on a line cuts short the one still sounding there: previews in a row never pile up their chords', t => {
+  const sound = ready(t);
+  sound.play('tick');
+  const context = engine();
+  const before = context.sources.length;
+  sound.play('cleansweep', undefined, { line: 'preview' });
+  const first = context.sources.slice(before);
+  assert.ok(first.length > 6, 'the fanfare is many voices');
+  context.currentTime += 0.2;                                          // a fifth of a second later, the next preview
+  const cutAt = context.currentTime;
+  sound.play('cleansweep', undefined, { line: 'preview' });
+  const second = context.sources.slice(before + first.length);
+  assert.equal(second.length, first.length, 'the next one plays whole');
+  for (const source of first) {
+    assert.ok(source.stoppedAt <= Math.max(source.startedAt, cutAt + 0.1) + 1e-9, `the first one stops within a tenth of a second (or never starts) (${source.stoppedAt})`);
+  }
+  // each of its voices fades from where it is rather than stopping dead (no click)
+  const gains = context.nodes.filter(n => n.kind === 'gain' && n.gain.plan.some(([kind]) => kind === 'hold'));
+  assert.ok(gains.length >= first.length, 'every voice of the first is faded');
+  for (const gain of gains) {
+    const [hold, ramp] = gain.gain.plan.slice(-2);
+    assert.deepEqual([hold[0], hold[2], ramp[0], ramp[1]], ['hold', cutAt, 'ramp', 0.0001]);
+    assert.ok(ramp[2] > cutAt && ramp[2] <= cutAt + 0.1);
+  }
+  // a cue played with no line, or on another line, cuts nothing
+  const cut = context.nodes.filter(n => n.kind === 'gain' && n.gain.plan.some(([kind]) => kind === 'hold')).length;
+  sound.play('done'); sound.demo('glass', { line: 'other' });
+  assert.equal(context.nodes.filter(n => n.kind === 'gain' && n.gain.plan.some(([kind]) => kind === 'hold')).length, cut);
+  assert.ok(heard.some(d => d.name === 'cleansweep' && d.line === 'preview' && d.played));
 });

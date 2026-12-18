@@ -978,7 +978,10 @@ summary { min-height: 44px; display: flex; align-items: center; cursor: pointer;
 #advanced-title .disclose { min-height: 44px; font: inherit; }
 #about summary { justify-content: space-between; list-style: none; }      /* (the help in About opens the same way, with the same chevron) */
 #about summary::-webkit-details-marker { display: none; }
-#about summary::after { content: ""; width: 8px; height: 8px; margin-right: 20px; border: solid currentColor; border-width: 0 2.4px 2.4px 0; transform: rotate(-45deg); }
+#about summary::after { content: ""; width: 8px; height: 8px; margin-right: 23px; border: solid currentColor; border-width: 0 2.4px 2.4px 0; transform: rotate(-45deg); }
+/* A chevron on a plain row (Advanced, the help in About) sits in line with those inside the row cards below it
+   (Fine-tune, Privacy): a card's border and padding (17px) plus the chevron's own 6px. */
+#advanced-title .disclose::after { margin-right: 23px; }
 #about details[open] > summary::after { transform: rotate(45deg) translate(-2px, -2px); }
 .unfold { padding-bottom: 2px; }
 /* The ready-made looks: each one a small picture of the app in it (its room, a list's header, three task cards in its

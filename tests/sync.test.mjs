@@ -131,6 +131,19 @@ test('after deletion the account\'s own lists become the device\'s lists, and no
   assert.deepEqual(names(local), ['Only on this device']);
 });
 
+test('letting go of an account keeps what the browser added to its own copy of a list it had copied into the account', () => {
+  const own = doc([list('acc-1', 'Groceries', [['t-1', 'Milk'], ['t-2', 'Bread']]), list('acc-2', 'Work')],
+    { trash: [{ id: 't-binned', kind: 'task', listId: 'acc-1', listName: 'Groceries', task: { id: 't-binned', text: 'Binned in the account', done: false, rev: 1 }, at: 20_000 }] });
+  // the browser's own lists: Groceries was copied into the account once (same ids), then grew here while signed out
+  const local = doc([list('acc-1', 'Groceries', [['t-1', 'Milk'], ['t-new-1', 'Eggs, added here'], ['t-binned', 'Binned in the account'], ['t-2', 'Bread'], ['t-new-2', 'Lemons, added here']])]);
+  const kept = listsToKeep(own, local);
+  assert.deepEqual(names(kept), ['Groceries', 'Work'], 'still one Groceries, not two');
+  assert.deepEqual(kept.lists[0].tasks.map(t => t.text), ['Milk', 'Eggs, added here', 'Bread', 'Lemons, added here'], 'each added task is kept, after the task it followed');
+  assert.ok(!kept.lists[0].tasks.some(t => t.id === 't-binned'), 'what the account binned stays binned');
+  assert.doesNotThrow(() => validate(structuredClone(kept)));
+  assert.deepEqual(own.lists[0].tasks.map(t => t.id), ['t-1', 't-2'], 'inputs are never modified');
+});
+
 test('nothing of one\'s own to keep gives null; lists that cannot fit together stop the deletion before it starts', () => {
   assert.equal(listsToKeep(doc([]), sample()), null, 'an account holding only lists shared by others');
   const many = n => Array.from({ length: n }, (_, i) => list(`many-${n}-${i}`, `List ${i + 1}`));

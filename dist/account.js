@@ -24,12 +24,33 @@ export function listsToKeep(own, local = null) {
   try { doc = validate(structuredClone(own)); } catch { return null; }
   if (!local) return doc;
   const mine = new Set(doc.lists.map(list => list.id));
+  keepAddedSinceCopy(doc, local);
   const others = local.lists.filter(list => !mine.has(list.id) && !list.link);
   if (others.length) applyOp(doc, { type: 'import_lists', lists: structuredClone(others) });
   const binned = new Set(trashOf(doc).map(entry => entry.id));
   const older = trashOf(local).filter(entry => !binned.has(entry.id));
   if (older.length) doc.trash = [...trashOf(doc), ...structuredClone(older)];
   return validate(doc);
+}
+// A browser list that was copied into the account earlier has the same id as the account's list. The account's
+// version is the current one, but tasks the browser added to its own copy afterwards (while signed out) exist
+// nowhere else: they join the account's list, each after the task it followed here. A task the account knows in
+// any form (in a list or in Recently deleted) is the account's to decide about and is not brought back.
+function keepAddedSinceCopy(doc, local) {
+  const known = new Set();
+  for (const list of doc.lists) for (const task of list.tasks) known.add(task.id);
+  for (const entry of trashOf(doc)) for (const task of entry.task ? [entry.task] : entry.list?.tasks ?? []) known.add(task.id);
+  for (const copy of local.lists) {
+    const target = !copy.link && doc.lists.find(list => list.id === copy.id);
+    if (!target) continue;
+    let after = null;                        // the task the next one followed on this device, where it is in the account's list
+    for (const task of copy.tasks) {
+      if (known.has(task.id)) { if (target.tasks.some(t => t.id === task.id)) after = task.id; continue; }
+      const at = after ? target.tasks.findIndex(t => t.id === after) + 1 : 0;
+      target.tasks.splice(at, 0, structuredClone(task));
+      known.add(task.id); after = task.id;
+    }
+  }
 }
 
 // The lists set aside on the device before the server is asked to delete an account, with whose they are and when.

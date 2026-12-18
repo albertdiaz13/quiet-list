@@ -1643,7 +1643,9 @@ function watchItems(container, { scrollBox, itemSelector, onDrop, swipe, onSteps
       if (now !== armed) { armed = now; li.toggleAttribute('data-armed', armed); if (armed) { buzz(6); sound.play('arm'); } }
       if (canStep) {
         const inZone = dx <= -STEPS_AT && !armed;
-        if (inZone !== (li.dataset.zone === 'steps')) { if (inZone) { li.dataset.zone = 'steps'; buzz(6); } else delete li.dataset.zone; }
+        // the steps stop arms like every other stop: one tick per crossing, heard as well as felt (an iPhone cannot
+        // knock), so a left swipe ticks once for steps and again for delete, as a list's swipe does for sweep and delete
+        if (inZone !== (li.dataset.zone === 'steps')) { if (inZone) { li.dataset.zone = 'steps'; buzz(6); sound.play('arm'); } else delete li.dataset.zone; }
       }
     };
     const settle = () => {

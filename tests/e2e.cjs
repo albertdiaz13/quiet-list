@@ -5568,6 +5568,38 @@ const bmDoubleTapFlow = async page => {
   assert.ok(done.includes(first) && done.includes(second), `a second tap 600ms on ticks the task that has settled under the finger (${done})`);
 };
 
+// [bm] A left swipe on a task ticks at each stop it crosses, heard as well as felt: once for steps, again for
+// delete, once more coming back to steps; letting go at the steps stop opens them. The Lists-screen search's
+// magnifier lights on focus and stays upright (the add field's plus still turns).
+const bmSwipeTicks = async page => {
+  const row = await center(page, '#open .row:nth-child(2) .text');
+  await cues(page);
+  const f = await hand(page);
+  await f.down(row); await f.to({ x: row.x - 60, y: row.y }, 8);
+  assert.equal(await page.getAttribute('#open .row:nth-child(2)', 'data-zone'), 'steps');
+  assert.deepEqual(await cues(page), ['arm'], 'the steps stop ticks once');
+  await f.to({ x: row.x - 66, y: row.y }, 4);
+  assert.deepEqual(await cues(page), [], 'and only once while the finger rests there');
+  await f.to({ x: row.x - 160, y: row.y }, 10);
+  assert.equal(await page.getAttribute('#open .row:nth-child(2)', 'data-armed'), '');
+  assert.deepEqual(await cues(page), ['arm'], 'the delete stop ticks again');
+  await f.to({ x: row.x - 60, y: row.y }, 10);
+  assert.equal(await page.getAttribute('#open .row:nth-child(2)', 'data-zone'), 'steps');
+  assert.deepEqual(await cues(page), ['arm'], 'back at the steps stop: one tick');
+  await f.up();
+  assert.ok(await page.evaluate(() => document.activeElement.classList.contains('step-new')), 'letting go there opens the steps');
+  await page.evaluate(() => document.activeElement.blur()); await page.waitForTimeout(300);
+
+  await page.tap('#back'); await page.waitForTimeout(800);
+  await page.tap('#search input'); await page.waitForTimeout(500);
+  assert.equal(await page.$eval('#search .capture-plus', n => getComputedStyle(n).transform), 'none', 'the magnifier stays upright');
+  assert.notEqual(await page.$eval('#search .capture-plus', n => getComputedStyle(n).color), await page.$eval('#search input', n => getComputedStyle(n, '::placeholder').color), 'and lights up');
+  await page.evaluate(() => document.activeElement.blur());
+  await page.tap('#lists .tile-row:nth-child(1) .tile-name'); await page.waitForTimeout(900);
+  await page.tap('#thought'); await page.waitForTimeout(500);
+  assert.notEqual(await page.$eval('#capture .capture-plus', n => getComputedStyle(n).transform), 'none', 'the add field\'s plus still turns');
+};
+
 (async () => {
   const { startServer } = await import('../server/node.js');
   ({ sample } = await import('../dist/model.js'));
@@ -5693,6 +5725,7 @@ const bmDoubleTapFlow = async page => {
   await run('Motion: a card opening for editing has a whole lower edge on every frame', devices['iPhone 13'], motionEditEdge);
   await run('Motion: Match phone opens in the phone\'s look before the stylesheet arrives', { ...devices['iPhone 13'], colorScheme: 'dark', theme: 'auto' }, motionAutoBoot);
   // [bm] feel fixes
+  await run('[bm] A left swipe ticks at the steps stop and again at delete; the search magnifier stays upright', { ...devices['iPhone 13'], viewport: { width: 390, height: 844 } }, bmSwipeTicks);
   await run('[bm] A double tap is one tap: circles, drafts, a list opening, sheets; the same control twice still counts', { ...devices['iPhone 13'], viewport: { width: 390, height: 844 } }, bmDoubleTapFlow);
   if (!process.env.ONLY || /account|sync/i.test(process.env.ONLY)) await accountFlows();
   running.server.close(); previewServer.close();

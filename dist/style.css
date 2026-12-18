@@ -356,10 +356,14 @@
 :root[data-theme="gilt"] #home::before { display: none; }       /* nothing drifts in a black room; the one light is still */
 :root[data-theme="gilt"] :is(:is(#list, .pane.ghost) > .bar, .morph-plate) {
   --ink: oklch(var(--ink-lc) var(--room-hue)); --muted: oklch(var(--muted-lc) var(--room-hue)); color: var(--ink);
-  background: linear-gradient(180deg, oklch(0.21 0.014 88), oklch(0.11 0.007 88) 58%, oklch(0.075 0.004 88));
-  box-shadow: inset 0 -1.5px 0 oklch(0.86 0.115 88 / 0.8), 0 16px 34px -20px oklch(var(--tint-l) var(--tint-c) var(--h) / 0.9);
+  /* lacquer that is nearly the room's own black, edged by one hairline of gold that catches the light in the middle
+     and fades before the corners (a full rim drawn round the curve read as a heavy bowl); no coloured haze below it */
+  background:
+    linear-gradient(90deg, transparent 6%, oklch(0.86 0.115 88 / 0.5) 24%, oklch(0.93 0.1 92) 50%, oklch(0.86 0.115 88 / 0.5) 76%, transparent 94%) bottom / 100% 1px no-repeat,
+    linear-gradient(180deg, oklch(0.165 0.011 88), oklch(0.095 0.006 88) 58%, oklch(0.06 0.003 88));
+  box-shadow: 0 14px 26px -20px oklch(0.86 0.115 88 / 0.32);
 }
-:root[data-theme="gilt"] :where(#list) { --bar-top: oklch(0.21 0.014 88); }
+:root[data-theme="gilt"] :where(#list) { --bar-top: oklch(0.165 0.011 88); }
 :root[data-theme="gilt"] :is(#list, .pane.ghost) > .bar .title { color: oklch(0.9 0.1 90); }
 :root[data-theme="gilt"] :is(#list, .pane.ghost) > .bar .title:not(.has-icon)::before { box-shadow: inset 0 1px 0 oklch(1 0 0 / 0.35), 0 0 12px 1px var(--jewel-glow); }
 :root[data-theme="gilt"] :is(#list, .pane.ghost) > .bar .dock-btn.primary { background: var(--jewel); color: var(--on-tile); }

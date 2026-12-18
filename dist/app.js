@@ -743,7 +743,8 @@ function renderList({ landing = false } = {}) {
   }
   toggle.setAttribute('aria-expanded', String(doneOpen));
   doneEl.hidden = !doneOpen;
-  $('clear-done').setAttribute('aria-label', `Sweep ${plural(doneTasks.length, 'done task')}`);
+  // (named starting with the words it shows, so saying "Sweep clean" works for voice control too)
+  $('clear-done').setAttribute('aria-label', `${openTasks.length ? 'Sweep' : 'Sweep clean,'} ${plural(doneTasks.length, 'done task')}`);
   paintSweep($('clear-done'), !openTasks.length);
 
   const pager = $('pager');
@@ -3456,7 +3457,10 @@ function syncSurfaceControls() {
   $('glass-row').classList.toggle('off', !glass);
   $('glass-value').textContent = `${glassLevel()}%`;
 }
-$('surface-choice').addEventListener('change', event => { prefs.surface = event.target.value; savePrefs(); applyTheme(); syncSurfaceControls(); sound.play('tick'); });
+$('surface-choice').addEventListener('change', event => {
+  prefs.surface = event.target.value; savePrefs(); applyTheme(); syncSurfaceControls(); sound.play('tick');
+  settingsStatus(`Surface: ${prefs.surface === 'glass' ? 'Frosted glass' : 'Solid'}.`);
+});
 $('glass-level').addEventListener('input', event => { prefs.glass = Number(event.target.value); applyTheme(); syncSurfaceControls(); });
 $('glass-level').addEventListener('change', savePrefs);
 $('size-choice').addEventListener('change', event => { prefs.size = event.target.value; savePrefs(); applyTheme(); syncViewport(); sound.play('tick'); });
@@ -3466,6 +3470,7 @@ $('theme-choice').addEventListener('change', event => {
   savePrefs();
   swapLook(() => { applyTheme(); paintChrome(); });
   sound.play('theme');
+  settingsStatus(`Theme: ${THEMES.find(([id]) => id === prefs.theme)[1]}.`);
 });
 
 // Look: ready-made looks, each a theme, a task card style and a surface that belong together, put on with one tap.
@@ -3565,6 +3570,7 @@ function endPreviewForFine(event) {
   if (!trying?.look) return;
   stopTrying(false);
   endLookPreview();
+  settingsStatus('');                                // (the preview's words go with it; the change says what it did)
   if (event.target.name === 'theme' && canUse('theme', event.target.value)) return;
   swapLook(() => { applyTheme(); paintChrome(); });
 }
@@ -4427,7 +4433,8 @@ function tallyChip(fresh = false) {
   if (stars && !gold) { gold = el('span', 'tally-stars'); gold.append(icon('i-star'), el('span', '')); chip.append(gold); }
   if (gold && !stars) gold.remove();
   else if (gold) gold.lastElementChild.textContent = fmt(stars);
-  chip.setAttribute('aria-label', `Rewards: ${clearedWords(total)}, ${toNext(total)}${stars ? `, ${plural(stars, 'gold star')}` : ''}`);
+  const named = total ? `${chipWords(total)}. Rewards: ${toNext(total)}` : `Rewards: ${clearedWords(total)}, ${toNext(total)}`;  // its shown words first
+  chip.setAttribute('aria-label', `${named}${stars ? `, ${plural(stars, 'gold star')}` : ''}`);
   return chip;
 }
 let bannerTimer = 0;
@@ -4773,6 +4780,9 @@ function showCleanSweep(list, won) {
   };
   const land = () => {
     sweepCard.classList.add('landed');
+    // Swept from the keyboard, what had focus is behind the card now, out of reach: the card takes it (once it is in
+    // view), so it is read out and Tab goes on to its button. It still leaves in its own time; focus then goes back.
+    if (usingKeyboard && !momentEl.contains(document.activeElement)) sweepCard.focus({ preventScroll: true });
     roll($('sweep-total'), won.before, won.total, fmt, COUNT, () => turnNews($('sweep-next'), news, won.star));
     setShare($('sweep-arc'), share);
     rollChip(won);

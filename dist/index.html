@@ -166,7 +166,7 @@
   <div id="moment" hidden>
     <div class="moment-scrim"></div>
     <div class="moment-bloom" aria-hidden="true"></div>
-    <section id="sweep-card" class="moment-card" aria-label="Clean sweep" hidden>
+    <section id="sweep-card" class="moment-card" aria-label="Clean sweep" tabindex="-1" hidden>
       <button id="sweep-share" type="button" class="icon-btn share-btn" aria-label="Share"><svg aria-hidden="true"><use href="#i-share"/></svg></button>
       <div class="moment-ring">
         <svg class="ring" viewBox="0 0 120 120" aria-hidden="true"><circle class="ring-track" cx="60" cy="60" r="52" pathLength="100"/><circle id="sweep-arc" class="ring-arc" cx="60" cy="60" r="52" pathLength="100"/></svg>
@@ -222,8 +222,8 @@
           <button type="button" id="paste-open" class="row-btn">Smart paste: turn a note into tasks</button>
         </div>
         <div class="setting">
-          <span id="pin-label">Pin for the home-screen shortcut<small>On Android, long-press the app icon and choose “Open pinned list”.</small></span>
-          <button type="button" id="pin-toggle" class="switch" role="switch" aria-checked="false" aria-labelledby="pin-label"></button>
+          <span id="pin-label"><span id="pin-name">Pin for the home-screen shortcut</span><small id="pin-desc">On Android, long-press the app icon and choose “Open pinned list”.</small></span>
+          <button type="button" id="pin-toggle" class="switch" role="switch" aria-checked="false" aria-labelledby="pin-name" aria-describedby="pin-desc"></button>
         </div>
         <section id="share" aria-labelledby="share-title">
           <h3 id="share-title">Sharing</h3>
@@ -341,8 +341,8 @@
         </div>
       </fieldset>
       <div class="setting">
-        <span id="due-remind-label">Remind me<small id="due-remind-note">A notification at that time.</small></span>
-        <button type="button" id="due-remind" class="switch" role="switch" aria-checked="false" aria-labelledby="due-remind-label"></button>
+        <span id="due-remind-label"><span id="due-remind-name">Remind me</span><small id="due-remind-note">A notification at that time.</small></span>
+        <button type="button" id="due-remind" class="switch" role="switch" aria-checked="false" aria-labelledby="due-remind-name" aria-describedby="due-remind-note"></button>
       </div>
     </div>
     <footer class="sheet-foot">
@@ -446,8 +446,8 @@
         <h3 id="bring-count" role="status" aria-live="polite"></h3>
         <p id="bring-kind" class="note"></p>
         <div id="bring-merge-row" class="setting" hidden>
-          <span id="bring-merge-label">Add to lists with the same name<small id="bring-merge-note"></small></span>
-          <button type="button" id="bring-merge" class="switch" role="switch" aria-checked="false" aria-labelledby="bring-merge-label"></button>
+          <span id="bring-merge-label"><span id="bring-merge-name">Add to lists with the same name</span><small id="bring-merge-note"></small></span>
+          <button type="button" id="bring-merge" class="switch" role="switch" aria-checked="false" aria-labelledby="bring-merge-name" aria-describedby="bring-merge-note"></button>
         </div>
         <ol id="bring-lists" class="bring-lists" aria-label="Lists to bring in"></ol>
         <p id="bring-left" class="note" hidden></p>

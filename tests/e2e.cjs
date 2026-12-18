@@ -1248,7 +1248,7 @@ const runsAndRewards = async page => {
   assert.equal(await page.textContent('#empty-title'), 'All done');
   assert.equal(await page.textContent('#empty-text'), 'Pull up to sweep clean');
   assert.equal(await page.textContent('#count'), 'All done');
-  assert.deepEqual(await page.evaluate(() => { const b = document.getElementById('clear-done'); return [b.hasAttribute('data-ready'), b.textContent.trim(), b.getAttribute('aria-label')]; }), [true, 'Sweep clean', 'Sweep 1 done task'], 'the Sweep button steps forward');
+  assert.deepEqual(await page.evaluate(() => { const b = document.getElementById('clear-done'); return [b.hasAttribute('data-ready'), b.textContent.trim(), b.getAttribute('aria-label')]; }), [true, 'Sweep clean', 'Sweep clean, 1 done task'], 'the Sweep button steps forward, named starting with its words');
   assert.deepEqual(await earned(), [0, 0], 'finishing a list earns nothing by itself');
   // un-ticking and re-ticking the same task still earns nothing
   await page.tap('#done-toggle'); await page.tap('#done .row:nth-child(1) .check'); await page.waitForTimeout(500);
@@ -4500,7 +4500,7 @@ const listsScreenSweep = watched(async page => {
   await page.tap('#back'); await page.waitForTimeout(600);
   await settled(page);
   assert.equal(await page.textContent('#tally-chip'), '130 cleared');
-  assert.match(await page.getAttribute('#tally-chip', 'aria-label'), /^Rewards: 130 tasks cleared, 40 to Party poppers$/);
+  assert.match(await page.getAttribute('#tally-chip', 'aria-label'), /^130 cleared\. Rewards: 40 to Party poppers$/);
   const chip = await boxOf(page, '#tally-chip');
   assert.ok(chip.height >= 30 && await page.evaluate(() => { const r = document.getElementById('tally-chip').getBoundingClientRect(); return document.elementFromPoint(r.left + r.width / 2, r.top - 4) === document.getElementById('tally-chip'); }), 'its touch target is taller than it looks');
   // the two-stop swipe on a list with tasks left open
@@ -4768,7 +4768,7 @@ const starHorizon = watched(async page => {
   const said = await heard(page);
   assert.deepEqual([said.moments, await page.isVisible('#moment')], [['tally'], false], 'no card: a star is a line of news');
   await page.tap('#back'); await page.waitForTimeout(500);
-  assert.deepEqual([await page.textContent('#tally-chip'), await page.textContent('#tally-chip .tally-stars'), await page.getAttribute('#tally-chip', 'aria-label')], ['2,002 cleared1', '1', 'Rewards: 2,002 tasks cleared, 498 to the next star, 1 gold star']);
+  assert.deepEqual([await page.textContent('#tally-chip'), await page.textContent('#tally-chip .tally-stars'), await page.getAttribute('#tally-chip', 'aria-label')], ['2,002 cleared1', '1', '2,002 cleared. Rewards: 498 to the next star, 1 gold star']);
   await page.tap('#tally-chip'); await page.waitForTimeout(450);
   assert.deepEqual(await texts(page, 'rw-total', 'rw-next', 'rw-left', 'rw-stars'), ['2,002', 'Next: a gold star', '498 to go', '1 gold star']);
   const hero = await ringShare(page, '#rw-total', '.rw-ring');
@@ -7414,6 +7414,49 @@ const bvMarks = async page => {
   await run('[bv] Warm washes stay light on the dark themes; Light, Sunset and Blossom keep their own room and accent', { ...devices['iPhone 13'], fixture: bvLooks() }, bvWashes);
   await run('[bv] A theme change lands in one piece under a thin veil, with no second wave', { ...devices['iPhone 13'], fixture: bvLooks() }, bvThemeSwap);
   await run('[bv] Header dot, disclosure chevron, flame, brand mark and the clean-sweep dim on pale themes', { ...devices['iPhone 13'], reducedMotion: 'reduce', fixture: bvLooks() }, bvMarks);
+  // [z-ship] Ship check: what a keyboard, a screen reader and voice control meet in round 8's new places.
+  await run('[z-ship] A keyboard clean sweep: Sweep clean is named by its words, the card takes focus, Tab reaches its button, Escape gives focus back', { viewport: { width: 1200, height: 900 }, fixture: rewardData({ open: 1, done: 2, stats: { swept: 137, sweeps: 9 } }) }, async page => {
+    await page.click('#open .row .check'); await page.waitForTimeout(1200);
+    assert.deepEqual([(await page.textContent('#clear-done')).trim(), await page.getAttribute('#clear-done', 'aria-label')], ['Sweep clean', 'Sweep clean, 3 done tasks'], 'the spoken name starts with the words on show');
+    await page.focus('#clear-done'); await page.keyboard.press('Enter');
+    await waitFor(() => page.evaluate(() => document.activeElement.id === 'sweep-card'), 'the card takes focus once it is in view');
+    await page.keyboard.press('Tab');
+    assert.equal(await page.evaluate(() => document.activeElement.id), 'sweep-share', 'Tab goes on to its button');
+    await page.keyboard.press('Escape'); await page.waitForTimeout(700);
+    assert.deepEqual(await page.evaluate(() => [document.getElementById('moment').hidden, document.activeElement.id]), [true, 'title'], 'and focus is back on the list');
+    await goHome(page);
+    assert.deepEqual([await page.textContent('#tally-chip .chip-words'), await page.getAttribute('#tally-chip', 'aria-label')], ['140 cleared', '140 cleared. Rewards: 30 to Party poppers'], 'the chip is named starting with its words');
+  });
+  await run('[z-ship] With Reduce Motion, a keyboard clean sweep puts focus on the card at once, and it still leaves by itself', { viewport: { width: 1200, height: 900 }, reducedMotion: 'reduce', fixture: rewardData({ open: 1, done: 2, stats: { swept: 137, sweeps: 9 } }) }, async page => {
+    await page.click('#open .row .check'); await page.waitForTimeout(600);
+    await page.focus('#clear-done'); await page.keyboard.press('Enter'); await page.waitForTimeout(100);
+    assert.equal(await page.evaluate(() => document.activeElement.id), 'sweep-card');
+    await waitFor(() => page.evaluate(() => document.getElementById('moment').hidden), 'the card leaves in its own time', 9000);
+    assert.equal(await page.evaluate(() => document.activeElement.id), 'title');
+  });
+  await run('[z-ship] Fine-tune after a Look preview: the preview note goes, and the theme and surface chosen are said', { ...devices['iPhone 13'], fixture: rewardData({ stats: { swept: 40 } }) }, async page => {
+    const status = () => page.textContent('#settings-status');
+    await goHome(page);
+    await page.tap('#open-settings'); await page.waitForTimeout(700);
+    await page.tap('label:has(#look-aurora)'); await page.waitForTimeout(400);
+    assert.match(await status(), /^Previewing Northern lights\./);
+    await page.locator('#fine-tune').scrollIntoViewIfNeeded(); await page.tap('#fine-tune'); await page.waitForTimeout(500);
+    await page.locator('#theme-noir').scrollIntoViewIfNeeded(); await page.tap('label:has(#theme-noir)'); await page.waitForTimeout(600);
+    assert.deepEqual([await page.evaluate(() => document.documentElement.dataset.theme), await status()], ['noir', 'Theme: Velvet Noir.']);
+    await page.locator('#surface-glass').scrollIntoViewIfNeeded(); await page.tap('label:has(#surface-glass)'); await page.waitForTimeout(300);
+    assert.equal(await status(), 'Surface: Frosted glass.');
+  });
+  await run('[z-ship] Switches are named by their label alone, the line under each read as its description', { ...devices['Pixel 7'], fixture: rewardData() }, async page => {
+    const named = id => page.evaluate(id => { const b = document.getElementById(id), text = ref => b.getAttribute(ref).split(' ').map(x => document.getElementById(x).textContent).join(' ');
+      return [text('aria-labelledby'), b.hasAttribute('aria-describedby') ? text('aria-describedby') : null]; }, id);
+    assert.deepEqual(await named('pin-toggle'), ['Pin for the home-screen shortcut', 'On Android, long-press the app icon and choose “Open pinned list”.']);
+    assert.deepEqual(await named('due-remind'), ['Remind me', 'A notification at that time.']);
+    await page.goto(base + '/?shortcut=bring'); await page.waitForSelector('#bring-text'); await page.waitForTimeout(500);
+    await page.fill('#bring-text', 'Sample today:\n- Sample brought one\n- Sample brought two');
+    await page.tap('#bring-go'); await page.waitForTimeout(700);
+    assert.equal(await page.isVisible('#bring-merge'), true);
+    assert.deepEqual(await named('bring-merge'), ['Add to lists with the same name', '“Sample today” is already one of your lists. Off, a second one arrives.']);
+  });
   // [bl] The worst realistic names (the longest list name allowed, unbroken words, one letter, emoji, Hebrew and Arabic) on a 320px phone at the largest text size.
   const blNames = (() => {
     let n = 0;

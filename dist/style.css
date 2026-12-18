@@ -613,6 +613,8 @@ kbd { font: 600 0.8em var(--font-body); padding: 1px 6px; border-radius: 6px; ba
 .count svg { width: 16px; height: 16px; }
 .pager { display: flex; justify-content: center; flex-wrap: wrap; min-height: 12px; padding: 0 16px; }
 .pager button, .pager span { width: 28px; height: 28px; display: grid; place-items: center; border-radius: 50%; }
+.pager { flex-wrap: nowrap; z-index: 2; }      /* (above the list's top edge, which its targets reach into) */
+.pager :is(button, span) { position: relative; flex: 0 1 44px; min-width: 0; height: 44px; margin: -8px 0; border-radius: 14px; }      /* a whole fingertip, drawn in the same 28px row (eight lists share a narrow phone; the paging copy matches) */
 .pager button::before, .pager span::before {
   content: ""; width: 20px; height: 7px; border-radius: 4px; background: oklch(var(--ink-lc) var(--h) / 0.26);
   clip-path: inset(0 6.5px round 3.5px);        /* a dot is the pill, clipped: growing into the pill moves nothing around it */
@@ -776,7 +778,13 @@ kbd { font: 600 0.8em var(--font-body); padding: 1px 6px; border-radius: 6px; ba
 @media (hover: hover) and (pointer: fine) { .edit-tools button:hover:not(:disabled) { background: oklch(var(--ink-lc) var(--h) / 0.1); color: var(--ink); } }
 .edit-tools button:disabled { opacity: 0.35; cursor: default; }
 .edit-tools svg { width: 20px; height: 20px; }
+.edit-tools .icon-only { min-width: 44px; justify-content: center; padding: 0; }      /* every tool is a whole fingertip wide */
 .edit-tools .icon-only span { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+/* A phone: two even rows of five, Save taking the last two places, so nothing is left alone on a row. */
+@media (max-width: 479px) {
+  .edit-tools:has(> .icon-only) { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 0; padding: 0 4px 6px; }
+  .edit-tools .tool-save { grid-column: span 2; justify-self: end; }
+}
 @media (hover: hover) and (pointer: fine) { .edit-tools .tool-delete:hover { color: var(--danger); } }
 .edit-tools .tool-save { margin-left: auto; color: var(--accent); font-weight: 700; padding: 0 12px; }
 @media (hover: hover) and (pointer: fine) { .edit-tools .tool-save, .edit-tools .tool-save:hover:not(:disabled) { background: var(--jewel); color: var(--on-tile); padding: 0 18px; box-shadow: inset 0 1px 0 oklch(1 0 0 / 0.3); } }

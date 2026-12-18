@@ -86,6 +86,12 @@ const layoutChecks = async page => {
     .filter(r => (r.w < 44 || r.h < 44) && !/^$/.test(r.id) && r.id !== 'add-btn' && !/pager/.test(r.id)));
   const realSmall = small.filter(r => r.w < 28 || r.h < 28);
   assert.deepEqual(realSmall, [], 'touch targets');
+  // A whole fingertip (44px) where the app now gives one: the header's buttons, the pager dots (seven or eight of them
+  // share a narrow phone, at 36px at least), the editing tools and the row and step controls.
+  const fingertip = await page.$$eval('#list-bar button, #pager button, .edit-tools button, #list .handle, #list .row-x, #list .step-x, #list .steps-chip, #done-toggle',
+    nodes => nodes.filter(n => n.offsetParent && !n.closest('[inert]')).map(n => { const r = n.getBoundingClientRect(), crowded = n.parentNode.id === 'pager' && n.parentNode.children.length > 6;
+      return { id: n.id || n.className || 'pager dot', w: r.width, h: r.height, need: crowded ? 36 : 44 }; }).filter(r => r.w < r.need || r.h < 44));
+  assert.deepEqual(fingertip, [], 'touch targets of 44px');
   const unnamed = await page.$$eval('button, input, textarea', nodes => nodes.filter(n => n.type !== 'file' && !n.hidden
     && !(n.getAttribute('aria-label') || n.textContent.trim() || (n.id && document.querySelector(`label[for="${n.id}"]`))
       || n.closest('label')?.textContent.trim() || document.getElementById(n.getAttribute('aria-labelledby') || '')?.textContent.trim())).map(n => n.outerHTML.slice(0, 80)));

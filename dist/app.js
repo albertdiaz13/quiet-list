@@ -2632,8 +2632,15 @@ if (/Android/.test(navigator.userAgent)) scroller.style.overscrollBehaviorY = 'n
 let push = null;                  // the touch being watched: { x, y, edge, scrolled, track, active, base, travel, far, shown, end, limit, armAt, armed, since, frame, wait }
 let pushHome = null;              // the list gliding to rest after a pull or a sweep, so a new pull can catch it on the way
 const sweepable = () => current().tasks.filter(t => t.done).length;
-const inField = () => !!document.activeElement?.matches?.('input, textarea');
-const canPullUp = () => view === 'list' && !gesture && !navBusy && !editingId && !draft && !renaming && !inField() && sweepable() > 0;
+// Words being typed hold the pull off. A field only waiting for the next entry does not: "Add a thought" (it keeps its
+// focus, and the keyboard, after each task added), or an empty "Another step" or "New task here". A pull puts it away
+// instead, as a native list does when dragged (words typed in "Add a thought" stay there). Nor does a ticked box: the
+// app keeps the focus on it after a tick, with no keyboard up and nothing on screen to say a pull would not come.
+const typing = at => !!at?.matches?.('textarea, input:not([type="checkbox"]):not([type="radio"])');
+const draftWords = () => !!content.querySelector('.draft-text')?.value.trim();
+const waiting = at => at === thought || (at.matches('.step-new, .draft-text') && !at.value.trim());
+const inField = () => { const at = document.activeElement; return typing(at) && !waiting(at); };
+const canPullUp = () => view === 'list' && !gesture && !navBusy && !editingId && !(draft && draftWords()) && !renaming && !inField() && sweepable() > 0;
 const scrollEnd = () => scroller.scrollHeight - scroller.clientHeight;
 const atEnd = () => scroller.scrollTop >= scrollEnd() - 1.5;
 // Follows the finger 1:1 at first, then more and more firmly; never passes `limit`. `unrubber` is its inverse.
@@ -2693,6 +2700,7 @@ function paintPush() {
   pushGlyph.style.transform = `rotate(${((1 - p) * 14).toFixed(1)}deg) scale(${(0.82 + p * 0.18).toFixed(3)})`;
 }
 function startPush() {
+  if (draft) cancelDraft();                // an empty "New task here" closes, as an empty new row does in a native list (first, so the pull measures the list without it)
   const height = scroller.clientHeight, limit = height * 0.42;
   let carried = 0;
   if (pushHome) {                                                    // caught mid-glide: carry on from where the list is
@@ -2703,6 +2711,7 @@ function startPush() {
   // (`end`: where this list's scroll really stops, which on some screens is a fraction short of the arithmetic)
   Object.assign(push, { active: true, end: Math.min(scrollEnd(), scroller.scrollTop), limit, armAt: Math.max(72, Math.min(120, height * 0.16)), base: push.edge - PUSH_SLOP + unrubber(carried, limit) });
   gesture = 'push';
+  if (typing(document.activeElement)) document.activeElement.blur();  // the keyboard goes down as the list is pulled (words typed stay in the field)
   content.classList.remove('settle');
   pushEl.classList.toggle('above-toast', !toast.hidden);
   pushFill.style.opacity = ''; pushFill.style.transform = '';
@@ -2743,7 +2752,8 @@ function endPush(how, now = performance.now()) {
 scroller.addEventListener('touchstart', event => {
   if (push?.active) { if (event.touches.length > 1) endPush('cancel'); return; }
   const touch = event.touches[0];
-  push = event.touches.length === 1 && canPullUp() ? pushWatch(touch, [[stamp(event), touch.clientY]], atEnd() ? touch.clientY : null) : null;
+  const caret = event.target === document.activeElement && typing(event.target);     // moving the text cursor in a field, as for paging
+  push = event.touches.length === 1 && !caret && canPullUp() ? pushWatch(touch, [[stamp(event), touch.clientY]], atEnd() ? touch.clientY : null) : null;
 }, { passive: true });
 scroller.addEventListener('touchmove', event => {
   if (!push) return;
@@ -3312,7 +3322,7 @@ $('title').addEventListener('keydown', event => { if (event.target === $('title'
 
 /* ---------- tap the empty space under the last task to add one at the end ---------- */
 let busyAtPress = false;
-scroller.addEventListener('pointerdown', () => { busyAtPress = !!(editingId || draft || renaming || document.activeElement?.matches?.('input, textarea')); }, true);
+scroller.addEventListener('pointerdown', () => { busyAtPress = !!(editingId || draft || renaming || typing(document.activeElement)); }, true);   // (a box just ticked keeps the focus, but no keyboard)
 scroller.addEventListener('click', event => {
   if (gesture || busyAtPress) return;
   const blank = [scroller, content, openEl, $('done-wrap'), $('tail'), $('empty')].includes(event.target)

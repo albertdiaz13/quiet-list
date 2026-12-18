@@ -3067,6 +3067,7 @@ const pullUpSweep = calmMode => async page => {
   const space = await page.locator('#tail').boundingBox();                       // a new task being typed under the last one
   await page.touchscreen.tap(space.x + space.width / 2, space.y + 40); await page.waitForTimeout(400);
   assert.equal(await page.locator('#open > .row.draft').count(), 1);
+  await page.keyboard.type('Sample half typed');                                  // (an empty one closes as the list is pulled: [z-asks])
   await toEnd(); await page.waitForTimeout(150);
   f = await hand(page);
   await f.down({ x, y: low }); await f.to({ x, y: low - 180 }, 10); await f.up();
@@ -7539,6 +7540,172 @@ const bvMarks = async page => {
     assert.ok(last, 'the last card scrolls whole into view');
     assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), 'no sideways scroll');
   });
+  // [z-asks] The owner's round 8 asks, checked as they would be met on a phone.
+  // "Pulling up to sweep should appear consistently": "Add a thought" keeps its focus (and the keyboard) after each task
+  // added, which used to hold every pull off until something else was tapped. The pull now puts the keyboard away and
+  // sweeps; words still in the field stay there; a task being edited still holds the pull off.
+  const zAsksPullAfterAdding = async page => {
+    await page.evaluate(() => { window.__push = []; document.addEventListener('quiet:push', e => window.__push.push(e.detail.stage)); });
+    const stages = () => page.evaluate(() => window.__push.splice(0));
+    const x = 195, low = page.viewportSize().height - 90;
+    const pull = async () => {
+      await page.evaluate(() => { const s = document.getElementById('scroller'); s.scrollTop = s.scrollHeight; }); await page.waitForTimeout(150);
+      const f = await hand(page);
+      await f.down({ x, y: low }); await f.to({ x, y: low - 180 }, 10); await page.waitForTimeout(160); await f.up();
+    };
+    assert.equal(await page.textContent('#title'), 'Sample long');
+    await page.tap('#thought'); await page.keyboard.type('Sample added at the end'); await page.keyboard.press('Enter'); await page.waitForTimeout(400);
+    assert.equal(await page.evaluate(() => document.activeElement.id), 'thought', 'the field keeps its focus for the next task');
+    await page.keyboard.type('Sample words not yet added');
+    await pull();
+    assert.deepEqual(await stages(), ['pull', 'armed', 'sweep'], 'the pull comes, arms and sweeps with the field still focused');
+    assert.deepEqual(await doneCounts(page), [0, 3, 0, 0]);
+    assert.notEqual(await page.evaluate(() => document.activeElement.id), 'thought', 'the keyboard went down as the list was pulled');
+    assert.equal(await page.inputValue('#thought'), 'Sample words not yet added', 'words not yet added stay in the field');
+    await page.tap('#toast-undo'); await page.waitForTimeout(500);
+    assert.deepEqual(await doneCounts(page), [6, 3, 0, 0]);
+    // a task open for editing still holds it off
+    await page.evaluate(() => { document.getElementById('toast').hidden = true; document.getElementById('scroller').scrollTop = 0; }); await page.waitForTimeout(150);
+    await page.tap('#open .row:nth-child(1) button.text'); await page.waitForTimeout(300);
+    await pull();
+    assert.deepEqual(await stages(), [], 'not while a task is being edited');
+    assert.deepEqual(await doneCounts(page), [6, 3, 0, 0]);
+    // on a short list, a drag that starts on the focused field is the text cursor's, as it is for paging; from a task it pulls
+    await page.keyboard.press('Escape'); await page.waitForTimeout(250);
+    await page.evaluate(() => document.activeElement?.blur?.());
+    await page.keyboard.press(']'); await page.waitForTimeout(700);
+    assert.equal(await page.textContent('#title'), 'Sample short');
+    await page.tap('#thought'); await page.waitForTimeout(200);
+    const field = await center(page, '#thought');
+    let f = await hand(page);
+    await f.down(field); await f.to({ x: field.x, y: field.y - 160 }, 10); await page.waitForTimeout(160); await f.up();
+    assert.deepEqual(await stages(), [], 'a drag from the focused field is not a pull');
+    assert.equal(await page.evaluate(() => document.activeElement.id), 'thought');
+    const task = await center(page, '#open .row:nth-child(2) .text');
+    f = await hand(page);
+    await f.down(task); await f.to({ x: task.x, y: task.y - 180 }, 10); await page.waitForTimeout(160); await f.up();
+    assert.deepEqual(await stages(), ['pull', 'armed', 'sweep'], 'from a task, the same list pulls and sweeps');
+    assert.deepEqual(await doneCounts(page), [6, 0, 0, 0]);
+  };
+  await run('[z-asks] Pull up to sweep right after adding a task: the keyboard goes down and the sweep comes (iPhone 13 size)', { ...devices['iPhone 13'], fixture: gestureData() }, zAsksPullAfterAdding);
+  await run('[z-asks] Pull up to sweep right after adding a task (Pixel 7 size)', { ...devices['Pixel 7'], fixture: gestureData() }, zAsksPullAfterAdding);
+  // "Swiping between lists makes the progress bar jump up and block text": every frame of real page turns (slow drags
+  // and a flick, long and short names, an icon), at the smallest and the largest text: in each header on screen, the
+  // travelling one and the real one, the bar stays below the "N open · N done" line and never moves on its header.
+  const zAsksLists = () => {
+    const zid = (kind, k) => `${kind}0000000-0000-4000-8000-${String(k).padStart(12, '0')}`;
+    const names = ['Sample errands', 'Sample groceries and household errands for the whole long weekend away', 'Sample W', 'Sample packing list for the trip to the mountains'];
+    return { version: 2, lists: names.map((name, i) => ({ id: zid('d', i + 1), name, color: ['sage', 'rose', 'sky', 'peach'][i], rev: 1, ...(i === 2 ? { icon: '🌱' } : {}),
+      tasks: Array.from({ length: 31 }, (_, j) => ({ id: zid('e', i * 100 + j + 1), text: `Sample task ${j + 1}`, done: j >= 6, rev: 1 })) })) };
+  };
+  await run('[z-asks] Paging between lists: the progress bar never rides over the count, on any frame, at any text size', { ...devices['iPhone 13'], fixture: zAsksLists() }, async page => {
+    const vw = page.viewportSize().width, y = 420;
+    for (const size of ['s', 'xl']) {
+      await page.evaluate(size => localStorage.setItem('quiet-list-ui', JSON.stringify({ size })), size);
+      await page.reload(); await page.waitForSelector('#open .row'); await page.waitForTimeout(600);
+      await page.evaluate(() => {
+        window.__bars = [];
+        const watch = () => {
+          if (!window.__bars) return;
+          for (const pane of document.querySelectorAll('#list, .pane.ghost')) {
+            const bar = pane.querySelector(':scope > .bar'), progress = bar.querySelector('.progress').getBoundingClientRect(), count = bar.querySelector('.count').getBoundingClientRect();
+            if (progress.right < 0 || progress.left > innerWidth || !progress.width) continue;
+            window.__bars.push({ ghost: pane.classList.contains('ghost'), gap: progress.top - count.bottom, onBar: bar.getBoundingClientRect().bottom - progress.bottom });
+          }
+          requestAnimationFrame(watch);
+        };
+        requestAnimationFrame(watch);
+      });
+      for (let k = 0; k < 3; k++) { await finger(page, [{ x: vw - 30, y }, { x: 70, y: y + 6 }], { steps: 20 }); }
+      await finger(page, [{ x: 30, y }, { x: vw - 60, y: y - 4 }], { steps: 5 });
+      const bars = await page.evaluate(() => { const seen = window.__bars; window.__bars = null; return seen; });
+      assert.ok(bars.filter(b => b.ghost).length > 20, `the travelling header was watched (${size}: ${bars.filter(b => b.ghost).length} frames)`);
+      const low = Math.min(...bars.map(b => b.gap)), drift = Math.max(...bars.map(b => b.onBar)) - Math.min(...bars.map(b => b.onBar));
+      assert.ok(low >= 2, `the bar stays below the count line on every frame (${size}: closest ${low.toFixed(2)}px)`);
+      assert.ok(drift <= 1, `the bar never moves on its header (${size}: ${drift.toFixed(2)}px)`);
+    }
+    assert.equal(await page.locator('.pane.ghost').count(), 0, 'no travelling copy is left behind');
+  });
+  // "Compatible with lists that maintain active ... it should appear consistently": a tick keeps the focus on its box
+  // (a daily repeating task, a step, a reopened task), "Another step" keeps it after each step added, and a tap under
+  // the last task opens an empty "New task here". None of them is typing, so none holds the pull off any more. Words
+  // being typed still do, and a tap under the last task right after a tick opens a new task at once.
+  const zAsksLiveList = () => {
+    const zid = (kind, k) => `${kind}0000000-0000-4000-8000-${String(k).padStart(12, '0')}`;
+    let n = 0; const task = (text, done, more = {}) => ({ id: zid('e', ++n), text, done, rev: 1, ...more });
+    return { version: 2, lists: [{ id: zid('f', 1), name: 'Sample every day', color: 'sage', rev: 1, tasks: [
+      task('Sample water the plants', false, { due: { date: new Date().toLocaleDateString('en-CA'), repeat: 'day' } }),
+      task('Sample tidy the desk', false, { steps: [{ id: zid('a', 1), text: 'Sample clear the mugs', done: false }] }),
+      ...Array.from({ length: 6 }, (_, i) => task(`Sample done ${i + 1}`, true))] }], tally: { swept: 2000, sweeps: 0, lists: 0 } };
+  };
+  const zAsksPullAfterTicks = async page => {
+    await page.evaluate(() => { window.__push = []; document.addEventListener('quiet:push', e => window.__push.push(e.detail.stage)); });
+    const stages = () => page.evaluate(() => window.__push.splice(0));
+    const x = 195, low = page.viewportSize().height - 90;
+    const toEnd = async () => { await page.evaluate(() => { const s = document.getElementById('scroller'); s.scrollTop = s.scrollHeight; }); await page.waitForTimeout(150); };
+    const pull = async () => { await toEnd(); const f = await hand(page); await f.down({ x, y: low }); await f.to({ x, y: low - 180 }, 10); await page.waitForTimeout(160); await f.up(); };
+    const focused = () => page.evaluate(() => { const at = document.activeElement; return at.type === 'checkbox' ? 'box' : at.className; });
+    const undo = async () => { await page.tap('#toast-undo'); await page.waitForTimeout(500); await page.evaluate(() => { document.getElementById('toast').hidden = true; document.getElementById('scroller').scrollTop = 0; }); await page.waitForTimeout(200); };
+    const sweepsAfter = async (what, before) => {
+      await pull();
+      assert.deepEqual(await stages(), ['pull', 'armed', 'sweep'], `the pull comes, arms and sweeps after ${what}`);
+      assert.deepEqual(await doneCounts(page), [0], `swept after ${what}`);
+      if (before) assert.notEqual(await focused(), before, `the field let go of the focus as the list was pulled (${what})`);
+      await undo();
+      assert.deepEqual(await doneCounts(page), [6]);
+    };
+    // a daily repeating task ticked: it rolls on to tomorrow, and its box keeps the focus
+    await page.tap('#open .row:nth-child(1) .check'); await page.waitForTimeout(1200);
+    assert.equal(await focused(), 'box', 'the ticked box keeps the focus');
+    await sweepsAfter('ticking a daily task');
+    // a step ticked
+    await page.tap('#open .row:nth-child(2) button.steps-chip'); await page.waitForTimeout(400);
+    await page.tap('#open .row:nth-child(2) .step .check'); await page.waitForTimeout(600);
+    assert.equal(await focused(), 'box');
+    await sweepsAfter('ticking a step');
+    // a step added: "Another step" keeps the focus, empty, for the next one
+    if (!(await page.isVisible('#open .row:nth-child(2) .step-new'))) { await page.tap('#open .row:nth-child(2) button.steps-chip'); await page.waitForTimeout(400); }
+    await page.tap('#open .row:nth-child(2) .step-new'); await page.keyboard.type('Sample dust the lamp'); await page.keyboard.press('Enter'); await page.waitForTimeout(400);
+    assert.match(await focused(), /step-new/, '"Another step" keeps the focus');
+    await sweepsAfter('adding a step', await focused());
+    // half a step typed is typing: it holds the pull off, and the words stay
+    if (!(await page.isVisible('#open .row:nth-child(2) .step-new'))) { await page.tap('#open .row:nth-child(2) button.steps-chip'); await page.waitForTimeout(400); }
+    await page.tap('#open .row:nth-child(2) .step-new'); await page.keyboard.type('Sample half a step'); await page.waitForTimeout(150);
+    await pull();
+    assert.deepEqual(await stages(), [], 'not while a step is being typed');
+    assert.equal(await page.inputValue('#open .row:nth-child(2) .step-new'), 'Sample half a step');
+    await page.keyboard.press('Escape'); await page.waitForTimeout(400);
+    await page.evaluate(() => document.activeElement?.blur?.());
+    // a tap under the last task opens an empty "New task here": the pull closes it and sweeps
+    await toEnd();
+    const tail = await page.locator('#tail').boundingBox();
+    await page.tap('#tail', { position: { x: tail.width / 2, y: 30 } }); await page.waitForTimeout(400);
+    assert.equal(await page.locator('#open > .row.draft').count(), 1, 'a tap under the last task opens a new one');
+    await pull();
+    assert.deepEqual(await stages(), ['pull', 'armed', 'sweep'], 'an empty new task does not hold the pull off');
+    assert.equal(await page.locator('#open > .row.draft').count(), 0, 'the empty new task closed as the list was pulled');
+    assert.deepEqual(await doneCounts(page), [0]);
+    await undo();
+    // one with words in it still does
+    await toEnd();
+    await page.tap('#tail', { position: { x: tail.width / 2, y: 30 } }); await page.waitForTimeout(400);
+    await page.keyboard.type('Sample half a task'); await page.waitForTimeout(150);
+    await pull();
+    assert.deepEqual(await stages(), [], 'not while a new task is being typed');
+    assert.equal(await page.inputValue('.draft-text'), 'Sample half a task');
+    await page.keyboard.press('Escape'); await page.waitForTimeout(400);
+    // a tap under the last task right after a tick opens a new task at once (a ticked box raises no keyboard to put away first)
+    await page.evaluate(() => { document.activeElement?.blur?.(); document.getElementById('scroller').scrollTop = 0; });
+    await page.tap('#open .row:nth-child(1) .check'); await page.waitForTimeout(1200);
+    assert.equal(await focused(), 'box');
+    await toEnd();
+    const after = await page.locator('#tail').boundingBox();
+    await page.tap('#tail', { position: { x: after.width / 2, y: 30 } }); await page.waitForTimeout(400);
+    assert.equal(await page.locator('#open > .row.draft').count(), 1, 'one tap under the last task opens a new one after a tick');
+  };
+  await run('[z-asks] Pull up to sweep after everyday ticks on a live list: a daily task, a step, a step added, a new task left empty (iPhone 13 size)', { ...devices['iPhone 13'], fixture: zAsksLiveList() }, zAsksPullAfterTicks);
+  await run('[z-asks] Pull up to sweep after everyday ticks on a live list (Pixel 7 size)', { ...devices['Pixel 7'], fixture: zAsksLiveList() }, zAsksPullAfterTicks);
+
   if (!process.env.ONLY || /account|sync/i.test(process.env.ONLY)) await accountFlows();
   running.server.close(); previewServer.close();
   for (const r of results) console.log(r.join('  '));

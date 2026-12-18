@@ -1018,6 +1018,8 @@ summary { min-height: 44px; display: flex; align-items: center; cursor: pointer;
 .look-scene .lock-at { position: absolute; z-index: 1; top: 6px; right: 6px; }
 .look-bar { position: absolute; z-index: 1; left: 0; bottom: 0; width: 100%; height: 3px; background: var(--accent); transform-origin: 0 50%; display: none; }
 [data-trying] .look-bar { display: block; }          /* it runs down as the preview's time runs out (script) */
+/* A link in the Settings footer (Stop, See the whole path) is a whole 44px target without opening up its line of text */
+#settings-status .link-btn { min-width: 44px; margin-block: -11.5px; vertical-align: middle; }
 @media (prefers-reduced-motion: no-preference) {
   .look-card { transition: transform var(--t-quick) var(--spring-snap), border-color var(--t-quick), filter var(--t-press); }
   .look-grid label:is(:active, [data-pressed]) > .look-card { transform: scale(var(--press-l)); transition-duration: var(--t-press); transition-timing-function: var(--ease-out); }

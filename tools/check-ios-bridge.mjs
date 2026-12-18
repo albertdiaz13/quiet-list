@@ -86,6 +86,14 @@ try {
   const fetched = await app.page.evaluate(() => window.fetched);
   check('/api/session is asked of the server, not of the phone', fetched.includes(`${SERVER}/api/session`), fetched.filter(url => url.includes('api/')).join(', '));
   check('the status bar is styled from the theme colour', await app.asked('StatusBar', 'setStyle', o => o.style === 'DARK'));
+  // the first list (lavender) has a pale header: dark words over it, light ones again over the Jewel room
+  const lastStyle = () => app.page.evaluate(() => window.asked.filter(c => c[0] === 'StatusBar' && c[1] === 'setStyle').at(-1)?.[2].style);
+  check('dark status bar words over a pale list header', await lastStyle() === 'LIGHT', await lastStyle());
+  await app.page.evaluate(() => { location.hash = 'overview'; });
+  await app.page.waitForTimeout(800);
+  check('light status bar words again over the dark Lists screen', await lastStyle() === 'DARK', await lastStyle());
+  await app.page.evaluate(() => { location.hash = 'list-' + document.querySelector('#lists .tile-row').dataset.id; });
+  await app.page.waitForTimeout(800);
   await app.page.locator('#open .row .check').first().tap();
   await app.page.waitForTimeout(400);
   check('finishing a task gives a light tap (the app\'s own buzz, answered natively)', await app.asked('Haptics', 'impact', o => o.style === 'LIGHT'));

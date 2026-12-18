@@ -74,6 +74,27 @@ export function sample() {
   fill('Gift ideas', 'rose', []);
   return state;
 }
+// "See an example", offered once the first run's list is swept clean: the sample lists that show the app lived in
+// (an empty one teaches nothing there).
+export const example = () => sample().lists.filter(list => list.tasks.length);
+
+// The first run: one real list that teaches by doing, in place of the sample lists. Five tasks, so that sweeping them
+// together is the first clean sweep and reaches the first reward (Fireworks, at 5 tasks cleared: rewards.js).
+// Each task's kind names the gesture it teaches, in the words for a touch screen and for a mouse (`touch: false`).
+// `ids` ({ list, right, add, drag, left, sweep }) plants it again exactly as before: until it is changed it is not
+// stored, like the sample lists.
+export const WELCOME = [
+  ['right', 'Swipe me right to finish', 'Drag me right to finish'],
+  ['add', 'Tap + or pull down to add your own', 'Type above or press N to add your own'],
+  ['drag', 'Hold and drag to reorder', 'Drag my handle to reorder'],
+  ['left', 'Swipe me left for more', 'Drag me left for more'],
+  ['sweep', 'All done? Pull up from the bottom to sweep', 'All done? Press Sweep clean'],
+];
+export function welcome(ids = {}, { touch = true } = {}) {
+  const list = newList('Start here', 'cobalt', ids.list ?? id());
+  list.tasks = WELCOME.map(([kind, onTouch, onMouse]) => ({ id: ids[kind] ?? id(), text: touch ? onTouch : onMouse, done: false, rev: 1 }));
+  return validate({ version: SCHEMA_VERSION, lists: [list] });
+}
 
 // Validates a stored or imported document and upgrades version 1 in place.
 // Returns the same object so callers can keep their reference.

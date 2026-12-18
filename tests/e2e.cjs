@@ -27,6 +27,9 @@ const CUE_RECORDER = () => {
   document.addEventListener('quiet:finale', e => window.__finales.push(e.detail.kind + (e.detail.shown ? '' : ':still')));
 };
 const cues = page => page.evaluate(() => window.__cues.splice(0));
+// A device that has used the app before (it has settings): it opens in the sample lists, as every scenario but the
+// first-run ones expects. A device with nothing stored starts in "Start here" instead.
+const USED_BEFORE = () => { if (!localStorage.getItem('quiet-list-ui')) localStorage.setItem('quiet-list-ui', '{}'); };
 let base;
 let e2e = null;            // the test server's database, app and the pushes it sent (reminders scenario)
 const openTexts = page => page.$$eval('#open .row .t, #open .row .edit-text', nodes => nodes.map(n => n.value ?? n.textContent));
@@ -55,10 +58,11 @@ async function finger(page, points, { hold = 0, steps = 10 } = {}) {
 async function run(name, contextOptions, body, url = '/') {
   if (process.env.ONLY && !new RegExp(process.env.ONLY, 'i').test(name)) return;      // ONLY=theme node tests/e2e.cjs
   const browser = await chromium.launch();
-  const { theme, fixture, expected, ...deviceOptions } = contextOptions;       // `expected`: console messages the scenario causes on purpose
+  const { theme, fixture, expected, firstRun, ...deviceOptions } = contextOptions;       // `expected`: console messages the scenario causes on purpose
   const context = await browser.newContext(deviceOptions);
   if (fixture) await context.addInitScript(doc => { if (!localStorage.getItem('quiet-list-v1')) localStorage.setItem('quiet-list-v1', doc); }, JSON.stringify(fixture));
   if (contextOptions.theme) await context.addInitScript(theme => { if (!localStorage.getItem('quiet-list-ui')) localStorage.setItem('quiet-list-ui', JSON.stringify({ theme })); }, contextOptions.theme);
+  if (!firstRun) await context.addInitScript(USED_BEFORE);
   await context.addInitScript(CUE_RECORDER);
   const page = await context.newPage();
   const problems = [];
@@ -429,6 +433,7 @@ async function accountFlows() {
   const problems = [];
   const device = async (name, options, url = base + '/') => {
     const context = await browser.newContext(options);
+    await context.addInitScript(USED_BEFORE);
     await context.addInitScript(CUE_RECORDER);
     const page = await context.newPage();
     page.on('console', m => { if (m.type() === 'error' && !/ERR_INTERNET_DISCONNECTED|Failed to load resource: the server responded with a status of 401/.test(m.text())) problems.push(`${name}: ${m.text()}`); });
@@ -3765,6 +3770,7 @@ const storeSafety = async page => {
   const others = [];
   const secondDevice = async name => {               // another phone, signed in to the same account
     const context = await page.context().browser().newContext(phone);
+    await context.addInitScript(USED_BEFORE);
     const p = await context.newPage();
     p.problems = [];
     p.on('pageerror', e => p.problems.push(e.message));
@@ -4013,6 +4019,7 @@ const storeSafety = async page => {
     assert.equal((await fetch(base + '/api/signup', { method: 'POST', headers: { 'content-type': 'application/json', 'x-quiet': '1' }, body: JSON.stringify({ username: name, password, setupCode: SETUP }) })).status, 201);
   }
   const sameBrowser = await page.context().browser().newContext(phone);
+  await sameBrowser.addInitScript(USED_BEFORE);
   const tab = await sameBrowser.newPage(), otherTab = await sameBrowser.newPage();
   for (const p of [tab, otherTab]) { p.problems = []; p.on('pageerror', e => p.problems.push(e.message)); others.push(p); }
   const accountRequests = [];
@@ -5500,6 +5507,256 @@ const motionAutoBoot = async page => {
   assert.deepEqual(await root(), { scheme: '', bg: '', booting: false }, 'once the app has drawn, the stylesheet holds both');
 };
 
+// ---- [f1] The first run: "Start here" ----
+const START_HERE = ['Swipe me right to finish', 'Tap + or pull down to add your own', 'Hold and drag to reorder', 'Swipe me left for more', 'All done? Pull up from the bottom to sweep'];
+// Every hint that starts, in order, as the app marks it on its row (`data-hint`), with the time it started.
+const HINT_LOG = () => {
+  window.__hints = [];
+  new MutationObserver(records => { for (const r of records) if (r.target.dataset?.hint) window.__hints.push([r.target.dataset.hint, Math.round(performance.now())]); })
+    .observe(document, { subtree: true, attributes: true, attributeFilter: ['data-hint'] });
+};
+const hintsSeen = page => page.evaluate(() => window.__hints.splice(0).map(([kind]) => kind));
+const welcomePrefs = page => page.evaluate(() => JSON.parse(localStorage.getItem('quiet-list-ui') ?? '{}').welcome ?? null);
+const startHereLands = async page => {
+  await page.addInitScript(HINT_LOG); await page.reload(); await page.waitForSelector('#open .row'); await page.waitForTimeout(300);
+  assert.equal(await title(page), 'Start here', 'a new device opens in Start here, already open');
+  assert.deepEqual(await openTexts(page), START_HERE);
+  assert.equal(await page.evaluate(() => document.querySelectorAll('dialog[open]').length), 0, 'no sign-in, notification or rating prompt; no tour');
+  assert.equal(await page.evaluate(() => localStorage.getItem('quiet-list-v1')), null, 'untouched, it is not stored (as the sample lists were not)');
+  const planted = await welcomePrefs(page);
+  assert.deepEqual(Object.keys(planted.ids), ['list', 'right', 'add', 'drag', 'left', 'sweep']);
+  await layoutChecks(page);
+  // the first hint plays once the list has settled: a finger on the first task, and the card going right over the done strip
+  await waitFor(async () => (await page.evaluate(() => window.__hints.length)) > 0, 'the first hint', 5000);
+  const during = await page.evaluate(() => { const li = document.querySelector('#open .row[data-hint]'); return li && [li.dataset.hint, li.querySelector('.card').getAnimations().length > 0, !!li.querySelector('.hint-dot'), getComputedStyle(li.querySelector('.reveal.left')).opacity > 0]; });
+  assert.deepEqual(during.slice(0, 3), ['right', true, true]);
+  await page.waitForTimeout(1900);
+  assert.equal(await page.locator('#open .row[data-hint], .hint-dot').count(), 0, 'and it is gone, leaving nothing behind');
+  assert.deepEqual(await hintsSeen(page), ['right']);
+  await page.waitForTimeout(2500);
+  assert.deepEqual(await hintsSeen(page), [], 'one at a time: the next waits until the person has done something');
+  // the same list comes back on the next launch, with the same tasks; a hint already seen is not shown again (a new visit
+  // shows the next one)
+  const ids = await page.$$eval('#open .row', rows => rows.map(r => r.dataset.id));
+  await page.reload(); await page.waitForSelector('#open .row'); await page.waitForTimeout(3600);
+  assert.deepEqual(await page.$$eval('#open .row', rows => rows.map(r => r.dataset.id)), ids);
+  assert.deepEqual(await hintsSeen(page), ['add'], 'the first hint does not play again');
+  // finishing one (by any means: its circle) brings the next; never while a finger is down
+  await page.tap('#open .row:nth-child(1) .check');
+  const cdp = await page.context().newCDPSession(page);
+  const spot = await center(page, '#count');
+  await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x: spot.x, y: spot.y }] });
+  await page.waitForTimeout(2600);
+  assert.deepEqual(await hintsSeen(page), [], 'nothing plays while a finger is down');
+  await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] }); await cdp.detach();
+  await waitFor(async () => (await page.evaluate(() => window.__hints.length)) > 0, 'the next hint after the finger lifts', 5000);
+  assert.deepEqual(await hintsSeen(page), ['drag']);
+  assert.deepEqual((await welcomePrefs(page)).hinted, ['right', 'add', 'drag']);
+  // a finger landing stops a hint at once
+  await page.waitForTimeout(2200);
+  await page.tap('#open .row:nth-child(1) .check');
+  await waitFor(async () => (await page.locator('#open .row[data-hint]').count()) > 0, 'the next hint', 5000);
+  await page.tap('#title');
+  assert.equal(await page.locator('#open .row[data-hint], .hint-dot').count(), 0, 'a touch takes over at once');
+  await page.waitForTimeout(200);                     // (what had moved eases home in 140ms rather than jumping under the finger)
+  assert.equal(await page.evaluate(() => document.getElementById('content').getAnimations().length + [...document.querySelectorAll('#open .card')].reduce((n, c) => n + c.getAnimations().length, 0)), 0);
+  // nothing about accounts on the Lists screen until Settings (or Sharing) has been opened
+  await page.evaluate(() => document.getElementById('back').click()); await page.waitForTimeout(600);
+  assert.equal(await page.isVisible('#sync-action'), false, 'no "Sign in to sync" on a first run');
+  assert.doesNotMatch(await page.innerText('#home'), /sign in|account/i);
+  await page.tap('#open-settings'); await page.waitForTimeout(500); await closeSettings(page); await page.waitForTimeout(300);
+  assert.equal(await page.isVisible('#sync-action'), true, 'once Settings has been seen, it is offered as before');
+};
+const startHereSweep = async page => {
+  await page.addInitScript(WATCH_MOMENTS); await page.reload(); await page.waitForSelector('#open .row'); await page.waitForTimeout(450);
+  assert.equal(await title(page), 'Start here');
+  // the first by its gesture, the rest by their circles
+  const first = await center(page, '#open .row:nth-child(1) .text');
+  await finger(page, [first, { x: first.x + 200, y: first.y }]);
+  for (let i = 0; i < 4; i++) { await page.tap('#open .row:nth-child(1) .check'); await page.waitForTimeout(500); }
+  assert.deepEqual(await openTexts(page), []);
+  assert.deepEqual(await tallies(page), [0, 0], 'finishing earns nothing by itself');
+  await heard(page);
+  await page.tap('#clear-done'); await page.waitForTimeout(1500);
+  let said = await heard(page);
+  assert.deepEqual([said.moments[0], said.finales], ['cleansweep', ['confetti']], 'the five swept together are a clean sweep, with its finale');
+  assert.equal(await page.isVisible('#sweep-card'), true);
+  assert.deepEqual(await tallies(page), [5, 1]);
+  assert.equal(await page.textContent('#sweep-next'), 'Fireworks unlocked');
+  await page.tap('#sweep-card'); await page.waitForTimeout(600);           // (a touch moves on to the unlock card, as it would by itself)
+  assert.deepEqual([await page.isVisible('#unlock-card'), await page.textContent('#unlock-title')], [true, 'Fireworks'], 'and the first reward: Fireworks, at 5');
+  said = await heard(page);
+  assert.deepEqual(said.moments, ['unlock']);
+  await page.tap('#unlock-later'); await page.waitForTimeout(3000);
+  assert.equal(await page.isVisible('#moment'), false);
+  // All quiet, with two calm next steps
+  assert.deepEqual(await texts(page, 'empty-title', 'empty-text'), ['All quiet', 'That is the whole trick: finish, then sweep.']);
+  assert.deepEqual(await page.$$eval('#empty-next button', b => b.filter(n => n.offsetParent).map(n => n.textContent)), ['Make your first list', 'See an example']);
+  await layoutChecks(page);
+  // See an example: the sample lists with tasks in them, beside Start here, on the Lists screen; Undo takes them away
+  await page.tap('#see-example'); await page.waitForTimeout(900);
+  assert.equal(await page.getAttribute('#app', 'data-view'), 'home');
+  assert.deepEqual(await tileNames(page), ['Start here', 'Brain dump', 'Weekend', 'Someday']);
+  assert.match(await page.textContent('#toast-text'), /3 example lists added/);
+  assert.deepEqual(await tallies(page), [5, 1], 'examples bring nothing cleared');
+  await page.tap('#toast-undo'); await page.waitForTimeout(500);
+  assert.deepEqual(await tileNames(page), ['Start here']);
+  await page.locator('#lists .tile-row .tile-open').first().tap(); await page.waitForTimeout(800);
+  assert.deepEqual(await page.$$eval('#empty-next button', b => b.filter(n => n.offsetParent).map(n => n.textContent)), ['Make your first list', 'See an example'], 'offered again after Undo');
+  // Make your first list: the new-list sheet
+  await page.tap('#first-list'); await page.waitForTimeout(600);
+  assert.equal(await isOpen(page, 'list-dialog'), true);
+  await page.fill('#list-name', 'Groceries'); await page.click('#list-save'); await page.waitForTimeout(800);
+  assert.equal(await title(page), 'Groceries');
+  await openNamedTile(page, 'Start here');
+  assert.equal(await page.textContent('#first-list'), 'Make a new list', 'once there is a list of one\'s own');
+};
+const openNamedTile = async (page, name) => {
+  if (await page.getAttribute('#app', 'data-view') === 'list') { await page.evaluate(() => document.getElementById('back').click()); await page.waitForTimeout(600); }
+  await page.locator('#lists .tile-row', { hasText: name }).locator('.tile-open').tap(); await page.waitForTimeout(800);
+};
+const startHereCalm = async page => {
+  await page.addInitScript(HINT_LOG); await page.reload(); await page.waitForSelector('#open .row'); await page.waitForTimeout(3600);
+  assert.equal(await title(page), 'Start here');
+  assert.deepEqual(await page.$$eval('#open .row .hint-arrow', a => a.map(n => n.dataset.kind)), ['right', 'add', 'drag', 'left', 'sweep'], 'a still arrow on each, the way its gesture goes');
+  assert.deepEqual(await hintsSeen(page), [], 'and nothing moves');
+  await page.tap('#open .row:nth-child(1) .check'); await page.waitForTimeout(3000);
+  assert.deepEqual(await hintsSeen(page), []);
+  assert.equal(await page.locator('#open .row .hint-arrow').count(), 4, 'a finished task takes its arrow with it');
+  assert.equal(await page.locator('#done .hint-arrow').count(), 0);
+};
+const savedDataNoWelcome = async page => {
+  assert.notEqual(await title(page), 'Start here', 'a device that has used the app opens as before');
+  assert.equal(await welcomePrefs(page), null);
+  assert.equal((await page.$$eval('#lists .tile-name', n => n.map(x => x.textContent))).includes('Start here'), false);
+};
+const replayWelcome = async page => {
+  await page.addInitScript(HINT_LOG); await page.reload(); await page.waitForSelector('#open .row'); await page.waitForTimeout(300);
+  await page.evaluate(() => document.getElementById('back').click()); await page.waitForTimeout(600);
+  const lists = await tileNames(page);
+  await page.tap('#open-settings'); await page.waitForTimeout(500);
+  await page.locator('#replay-welcome').scrollIntoViewIfNeeded(); await page.tap('#replay-welcome'); await page.waitForTimeout(900);
+  assert.equal(await isOpen(page, 'settings-dialog'), false);
+  assert.equal(await title(page), 'Start here');
+  assert.deepEqual(await openTexts(page), START_HERE);
+  assert.match(await page.textContent('#toast-text'), /Start here” is back, at the top/);
+  await waitFor(async () => (await page.evaluate(() => window.__hints.length)) > 0, 'its hints play again', 5000);
+  assert.deepEqual(await hintsSeen(page), ['right']);
+  await page.evaluate(() => document.getElementById('back').click()); await page.waitForTimeout(600);
+  assert.deepEqual(await tileNames(page), ['Start here', ...lists], 'at the top, beside everything that was there');
+  await page.tap('#toast-undo'); await page.waitForTimeout(500);
+  assert.deepEqual(await tileNames(page), lists, 'Undo takes it away again');
+};
+// An owner on another device shares a list (made here through the server's own routes); returns the invitation's code.
+const f1Invite = async () => {
+  const call = async (method, route, body, cookie) => {
+    const response = await fetch(base + route, { method, headers: { 'content-type': 'application/json', 'x-quiet': '1', ...(cookie ? { cookie } : {}) }, body: body ? JSON.stringify(body) : undefined });
+    return { status: response.status, cookie: response.headers.get('set-cookie')?.split(';')[0], data: await response.json().catch(() => null) };
+  };
+  const owner = await call('POST', '/api/signup', { username: 'f1-sample-host', password: 'a long sample passphrase for f1', setupCode: SETUP });
+  assert.equal(owner.status, 201);
+  const listId = (await call('GET', '/api/state', null, owner.cookie)).data.doc.lists[0].id;
+  assert.equal((await call('POST', '/api/ops', { ops: [{ opId: 'f1-rename-0001', op: { type: 'update_list', listId, name: 'Sample picnic' } }] }, owner.cookie)).status, 200);
+  return (await call('POST', '/api/shares', { listId }, owner.cookie)).data.code;
+};
+// Opened cold on a new phone, the link shows the invitation (over Start here, where nothing plays); joining lands in the list.
+const shareLinkArrival = async page => {
+  await page.waitForSelector('#join-dialog[open]');
+  await waitFor(async () => /invited you to the list “Sample picnic”/.test(await page.textContent('#join-text')), 'the invitation says what it is');
+  for (let i = 0; i < 6; i++) { assert.equal(await page.locator('#open .row[data-hint], .hint-dot').count(), 0, 'nothing plays behind the invitation'); await page.waitForTimeout(450); }
+  assert.equal((await welcomePrefs(page))?.hinted, undefined);
+  await page.fill('#join-name', 'f1-sample-guest'); await page.fill('#join-password', 'another long sample passphrase f1');
+  await page.click('#join-submit');
+  await waitFor(async () => await title(page) === 'Sample picnic', 'the guest lands in the shared list');
+  assert.match(await page.textContent('#count'), /Shared by f1-sample-host/);
+  assert.equal(await page.evaluate(() => [...document.querySelectorAll('#lists .tile-name')].some(n => n.textContent === 'Start here')), false, 'their first run is the shared list, not Start here');
+};
+// Doing what the second task asks (adding one's own) and leaving it open: sweeping the five still ends Start here,
+// with the clean-sweep card, its finale and Fireworks; the next steps then sit under the task that was added.
+const startHereOwnTask = async page => {
+  await page.addInitScript(WATCH_MOMENTS); await page.reload(); await page.waitForSelector('#open .row'); await page.waitForTimeout(450);
+  await page.tap('#fab'); await page.waitForTimeout(300);
+  await page.keyboard.type('Sample errand'); await page.keyboard.press('Enter'); await page.waitForTimeout(300);
+  await page.keyboard.press('Escape'); await page.waitForTimeout(400);
+  for (const text of START_HERE) { await page.locator('#open .row', { hasText: text }).locator('.check').tap(); await page.waitForTimeout(450); }
+  assert.deepEqual(await openTexts(page), ['Sample errand']);
+  assert.equal(await page.isVisible('#empty-next'), false, 'nothing offered before the sweep');
+  await heard(page);
+  await page.tap('#clear-done'); await page.waitForTimeout(1500);
+  let said = await heard(page);
+  assert.deepEqual([said.moments[0], said.finales], ['cleansweep', ['confetti']], 'the end of Start here is celebrated as a clean sweep is');
+  assert.deepEqual(await page.$eval('#sweep-card', card => [card.querySelector('.moment-title').textContent, card.querySelector('#sweep-count').textContent]),
+    ['You’ve got it', 'What you added is still on the list']);
+  assert.deepEqual(await tallies(page), [5, 0], 'the tally counts only a real clean sweep');
+  await page.tap('#sweep-card'); await page.waitForTimeout(600);
+  assert.deepEqual([await page.isVisible('#unlock-card'), await page.textContent('#unlock-title')], [true, 'Fireworks']);
+  await page.tap('#unlock-later'); await page.waitForTimeout(2500);
+  assert.deepEqual(await openTexts(page), ['Sample errand'], 'the task that was added stays, open');
+  assert.deepEqual(await page.$$eval('#empty-next button', b => b.filter(n => n.offsetParent).map(n => n.textContent)), ['Make your first list', 'See an example'], 'the next steps, under it');
+  const [row, next] = [await boxOf(page, '#open .row'), await boxOf(page, '#empty-next')];
+  assert.ok(next.top > row.bottom, 'below the open task');
+  await layoutChecks(page);
+  // a plain clean sweep afterwards is called one again
+  await page.tap('#open .row .check'); await page.waitForTimeout(450); await heard(page);
+  await page.tap('#clear-done'); await page.waitForTimeout(1500);
+  assert.equal(await page.$eval('#sweep-card .moment-title', n => n.textContent), 'Clean sweep');
+  assert.deepEqual(await tallies(page), [6, 1]);
+};
+// Replay never makes a second Start here: the one there comes back to the top with its teaching tasks open again
+// (any swept away are put back), its hints from the start. "See an example" never adds lists already there.
+const replayKeepsOne = async page => {
+  await page.addInitScript(HINT_LOG); await page.reload(); await page.waitForSelector('#open .row'); await page.waitForTimeout(300);
+  const replay = async () => {
+    await page.evaluate(() => document.getElementById('back').click()); await page.waitForTimeout(600);
+    await page.tap('#open-settings'); await page.waitForTimeout(500);
+    await page.locator('#replay-welcome').scrollIntoViewIfNeeded(); await page.tap('#replay-welcome'); await page.waitForTimeout(900);
+  };
+  await replay();
+  assert.equal(await title(page), 'Start here');
+  const once = await tileNames(page);
+  assert.equal(once.filter(name => name === 'Start here').length, 1);
+  // the first done and swept, then Replay again: still one, with the first back at the top and nothing done
+  await page.tap('#open .row:nth-child(1) .check'); await page.waitForTimeout(450);
+  await page.tap('#clear-done'); await page.waitForTimeout(1200);
+  await replay();
+  assert.equal(await title(page), 'Start here');
+  assert.deepEqual(await openTexts(page), START_HERE, 'all five open again, in order');
+  assert.deepEqual(await tileNames(page), once, 'no second Start here');
+  assert.equal((await stored(page)).lists.filter(l => l.name === 'Start here').length, 1);
+  assert.deepEqual((await welcomePrefs(page)).hinted ?? [], []);
+  await waitFor(async () => (await page.evaluate(() => window.__hints.length)) > 0, 'its hints play again', 5000);
+  // finished and swept clean: the sample lists are already here, so only a list of one's own is offered
+  for (let i = 0; i < 5; i++) { await page.tap('#open .row:nth-child(1) .check'); await page.waitForTimeout(400); }
+  await page.tap('#clear-done'); await page.waitForTimeout(1500);
+  await page.tap('#sweep-card').catch(() => {}); await page.waitForTimeout(600);
+  await page.tap('#unlock-later').catch(() => {}); await page.waitForTimeout(2500);
+  assert.deepEqual(await page.$$eval('#empty-next button', b => b.filter(n => n.offsetParent).map(n => n.textContent)), ['Make a new list']);
+};
+// "Swipe me left for more" swiped too far: it holds at its steps and opens them; it is never deleted.
+const leftTeacherKept = async page => {
+  await page.waitForSelector('#open .row'); await page.waitForTimeout(500);
+  const from = await center(page, '#open .row:nth-child(4) .text');
+  await finger(page, [from, { x: from.x - 120, y: from.y }, { x: from.x - 300, y: from.y }]);
+  await page.waitForTimeout(600);
+  assert.deepEqual(await openTexts(page), START_HERE, 'nothing deleted');
+  assert.equal(await page.isVisible('#toast-text'), false);
+  assert.equal(await page.locator('#open .row:nth-child(4) .step-new').count(), 1, 'its steps open instead');
+  // any other task still deletes as before
+  const other = await center(page, '#open .row:nth-child(3) .text');
+  await finger(page, [other, { x: other.x - 120, y: other.y }, { x: other.x - 300, y: other.y }]);
+  await page.waitForTimeout(600);
+  assert.equal((await openTexts(page)).includes(START_HERE[2]), false);
+};
+// With a mouse the words teach a mouse's ways, no finger plays over them, and each says what does the same without the gesture.
+const startHereMouse = async page => {
+  await page.addInitScript(HINT_LOG); await page.reload(); await page.waitForSelector('#open .row'); await page.waitForTimeout(3600);
+  assert.deepEqual(await openTexts(page), ['Drag me right to finish', 'Type above or press N to add your own', 'Drag my handle to reorder', 'Drag me left for more', 'All done? Press Sweep clean']);
+  assert.deepEqual(await hintsSeen(page), [], 'no finger hints with a mouse');
+  assert.deepEqual(await page.$$eval('#open .row .text', n => n.map(x => x.getAttribute('aria-description'))),
+    ['Or tick its circle.', 'Or type in Add a thought, at the top.', 'Or press Alt with the up or down arrow.', 'Or press S for its steps.', 'Or press the Sweep button.']);
+};
+// ---- end of [f1] ----
+
 (async () => {
   const { startServer } = await import('../server/node.js');
   ({ sample } = await import('../dist/model.js'));
@@ -5951,6 +6208,21 @@ const motionAutoBoot = async page => {
   const crowded = sample();
   while (crowded.lists.length < 98) crowded.lists.push({ ...structuredClone(crowded.lists[0]), id: `crowd-${crowded.lists.length}`, name: `Crowd ${crowded.lists.length}`, tasks: [] });
   await run('[f5] Bring your lists: a Windows CSV with UK dates, one list too many, Back by keyboard, the guide and back (desktop)', { ...desktop, fixture: crowded }, bringWindows);
+  // [f1] the first run: Start here
+  await run('[f1] First run: a new device opens in Start here; one hint at a time, never under a finger; no accounts mentioned', { ...devices['iPhone 13'], firstRun: true }, startHereLands);
+  await run('[f1] First run: the five swept are the first clean sweep, with the finale and Fireworks; then the next steps', { ...devices['iPhone 13'], firstRun: true }, startHereSweep);
+  await run('[f1] First run with Reduce Motion: a still arrow on each teaching task, nothing moves', { ...devices['iPhone 13'], firstRun: true, reducedMotion: 'reduce' }, startHereCalm);
+  await run('[f1] First run on a 320px phone with Reduce Motion', { ...devices['iPhone SE'], viewport: { width: 320, height: 568 }, firstRun: true, reducedMotion: 'reduce' }, startHereCalm);
+  await run('[f1] A device that has used the app never sees Start here', devices['iPhone 13'], savedDataNoWelcome);
+  await run('[f1] A device with saved lists never sees Start here', { ...devices['Pixel 7'], firstRun: true, fixture: gestureData() }, savedDataNoWelcome);
+  await run('[f1] Settings, About: Replay the welcome puts Start here at the top, beside what is there', devices['iPhone 13'], replayWelcome);
+  await run('[f1] First run: adding your own task still ends Start here with the card, the finale and Fireworks; next steps under it', { ...devices['iPhone 13'], firstRun: true }, startHereOwnTask);
+  await run('[f1] Replay the welcome never makes a second Start here; See an example never adds lists already there', devices['iPhone 13'], replayKeepsOne);
+  await run('[f1] Swipe me left for more, swiped too far, opens its steps and is never deleted', { ...devices['iPhone 13'], firstRun: true }, leftTeacherKept);
+  await run('[f1] First run with a mouse: words for a mouse, no finger hints, and each task names its alternative', { viewport: { width: 1280, height: 800 }, firstRun: true }, startHereMouse);
+  if (!process.env.ONLY || new RegExp(process.env.ONLY, 'i').test('[f1] Share-link arrival')) {
+    await run('[f1] Share-link arrival: a new phone opens the invitation and lands in the shared list', { ...devices['Pixel 7'], firstRun: true }, shareLinkArrival, '/#join-' + await f1Invite());
+  }
   if (!process.env.ONLY || /account|sync/i.test(process.env.ONLY)) await accountFlows();
   running.server.close(); previewServer.close();
   for (const r of results) console.log(r.join('  '));

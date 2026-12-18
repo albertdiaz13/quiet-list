@@ -5549,6 +5549,7 @@ const f2QuietDay = watched(async page => {
   assert.equal(/freeze|risk|lost|broke|miss/i.test(hero), false, `nothing to manage, nothing at risk: ${hero}`);
   // the dots are drawn in the reward colour, the same as the ring's line (never red)
   assert.ok(await page.evaluate(() => { const dot = getComputedStyle(document.querySelector('.rw-dots i[data-state="done"]')).backgroundColor; return dot === getComputedStyle(document.getElementById('rw-arc')).stroke; }));
+  await page.waitForFunction(() => [...document.querySelectorAll('#rw-week .rw-dots i')].every(d => !d.getAnimations().length), null, { timeout: 3000 });     // (the week has filled in)
   const dots = await page.$$eval('#rw-week .rw-dots i', list => list.map(d => d.getBoundingClientRect()).map(r => [r.width, r.height]));
   assert.ok(dots.every(([w, h]) => w >= 7 && w === h), `seven round dots: ${JSON.stringify(dots)}`);
   const ink = await f2DotContrast(page);

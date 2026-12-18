@@ -525,7 +525,7 @@ kbd { font: 600 0.8em var(--font-body); padding: 1px 6px; border-radius: 6px; ba
 .pulse-chip {
   display: inline-flex; align-items: center; gap: 6px; min-height: 32px; padding: 0 12px 0 9px; border-radius: 16px;
   font-size: 0.8125rem; font-weight: 700; font-variant-numeric: tabular-nums; color: var(--ink);
-  background: oklch(var(--ink-lc) var(--h) / 0.08); border: 1px solid oklch(var(--ink-lc) var(--h) / 0.1);
+  background: oklch(var(--chip-ink, var(--ink-lc) var(--h)) / 0.08); border: 1px solid oklch(var(--chip-ink, var(--ink-lc) var(--h)) / 0.1);
 }
 @keyframes chip-in { from { opacity: 0; transform: translateY(-6px) scale(0.9); } 40% { opacity: 1; } }
 .pulse-chip svg { width: 17px; height: 17px; }
@@ -1061,8 +1061,8 @@ summary::before {
   transform: rotate(-45deg); transition: transform var(--t-quick) var(--ease-out);
 }
 details[open] > summary::before { transform: rotate(45deg) translate(-2px, -2px); }
-summary:is(:active, [data-pressed]) { background: oklch(var(--ink-lc) var(--h) / 0.08); transition-duration: var(--t-press); }
-@media (hover: hover) and (pointer: fine) { summary:hover { background: oklch(var(--ink-lc) var(--h) / 0.08); } }
+summary:is(:active, [data-pressed]) { background: oklch(var(--chip-ink, var(--ink-lc) var(--h)) / 0.08); transition-duration: var(--t-press); }
+@media (hover: hover) and (pointer: fine) { summary:hover { background: oklch(var(--chip-ink, var(--ink-lc) var(--h)) / 0.08); } }
 
 /* ---------- Settings, grouped: Look, Sound and feel, Lists, Reminders, Account and sync, Advanced, About ---------- */
 /* A group's own parts (Manage account, Backup, Assistants) are labelled quietly under its title. */
@@ -1151,7 +1151,7 @@ summary:is(:active, [data-pressed]) { background: oklch(var(--ink-lc) var(--h) /
 .tidy-card .where { display: flex; align-items: center; gap: 7px; font-size: 0.8125rem; font-weight: 600; color: var(--muted); }
 .tidy-card .where::before { content: ""; width: 10px; height: 10px; border-radius: 50%; background: var(--jewel); flex: none; }
 .tidy-card .why { margin-top: 8px; font-size: 0.9375rem; }
-.tidy-change { display: grid; gap: 4px; margin-top: 10px; padding: 10px 12px; border-radius: 13px; background: oklch(var(--ink-lc) var(--h) / 0.06); font-size: 0.9375rem; overflow-wrap: anywhere; }
+.tidy-change { display: grid; gap: 4px; margin-top: 10px; padding: 10px 12px; border-radius: 13px; background: oklch(var(--chip-ink, var(--ink-lc) var(--h)) / 0.06); font-size: 0.9375rem; overflow-wrap: anywhere; }
 .tidy-change dt { font-size: 0.75rem; font-weight: 700; letter-spacing: 0.04em; text-transform: uppercase; color: var(--muted); margin-top: 4px; }
 .tidy-change dt:first-child { margin-top: 0; }
 .tidy-change dd { font-weight: 550; }
@@ -1463,7 +1463,7 @@ dialog.stage::backdrop { background: var(--bg); animation: scrim-in var(--t-quic
 :root:not([data-cards="list"]) :is(#list, .pane.ghost) .card, .card-chip:not([data-cs="list"]) {
   --ink: oklch(var(--ink-lc) var(--h)); --muted: oklch(var(--muted-lc) var(--h)); --accent: oklch(var(--accent-lc) var(--accent-h));
   --tile: oklch(var(--tile-lc) var(--accent-h)); --tile2: oklch(var(--tile2-lc) calc(var(--accent-h) + 18)); --on-tile: oklch(var(--on-tile-lc) var(--h));
-  --jewel: linear-gradient(160deg, var(--tile), var(--tile2)); --danger: oklch(0.55 0.2 25); --fill-lc: initial;
+  --jewel: linear-gradient(160deg, var(--tile), var(--tile2)); --danger: oklch(0.55 0.2 25); --fill-lc: initial; --chip-ink: initial;      /* (its chips are washed in its own ink, not the room's) */
   background: var(--card-bg); color: var(--ink); border-color: var(--card-rim); box-shadow: var(--card-glow);
 }
 /* A finished card goes quiet by clearing toward its own pale end (or, on the dark styles, its deep end), never by being
@@ -1494,7 +1494,7 @@ dialog.stage::backdrop { background: var(--bg); animation: scrim-in var(--t-quic
 .due-chip {
   display: inline-flex; align-items: center; gap: 5px; min-height: 36px; padding: 0 11px 0 8px; margin: 4px 0; border-radius: 12px;
   font-size: 0.8125rem; font-weight: 700; font-variant-numeric: tabular-nums; color: var(--muted);
-  background: oklch(var(--ink-lc) var(--h) / 0.07);
+  background: oklch(var(--chip-ink, var(--ink-lc) var(--h)) / 0.07);
 }
 .due-chip svg { width: 16px; height: 16px; }
 .due-chip[data-when="today"] { color: var(--ink); background: oklch(var(--fill-lc, var(--accent-lc)) var(--accent-h, var(--h)) / 0.28); box-shadow: inset 0 0 0 1px oklch(var(--accent-lc) var(--accent-h, var(--h)) / 0.5); }
@@ -1667,7 +1667,7 @@ fieldset:has(> .repeat-picks) { container-type: inline-size; }
   font-size: 0.9375rem; font-weight: 700;
   transition: background-color 0.16s, color 0.16s, border-color 0.16s, box-shadow 0.3s;
 }
-.push-icon { position: relative; width: 36px; height: 36px; flex: none; display: grid; place-items: center; border-radius: 50%; background: oklch(var(--ink-lc) var(--h) / 0.1); transition: background-color 0.16s, box-shadow 0.16s; }
+.push-icon { position: relative; width: 36px; height: 36px; flex: none; display: grid; place-items: center; border-radius: 50%; background: oklch(var(--chip-ink, var(--ink-lc) var(--h)) / 0.1); transition: background-color 0.16s, box-shadow 0.16s; }
 /* fills as the pull nears its stop */
 .push-fill { position: absolute; inset: 0; border-radius: 50%; background: oklch(var(--accent-lc) var(--accent-h, var(--h)) / 0.3); transform: scale(0); }
 .push-glyph { position: relative; width: 22px; height: 22px; }

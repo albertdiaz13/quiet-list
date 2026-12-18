@@ -7604,7 +7604,17 @@ const bvMarks = async page => {
       const toast = await zlOklch(page, await page.evaluate(() => getComputedStyle(document.getElementById('toast')).backgroundColor));
       assert.ok(toast.l < 0.35 && toast.c >= 0.05 && toast.h > 270 && toast.h < 335, `${theme}: the toast is the room's evening, not a brown pill (${JSON.stringify(toast)})`);
       await page.keyboard.press('Control+z'); await page.waitForTimeout(600);
-      await zlGo(page, '#overview', '#lists .tile-row'); await page.tap('#open-settings'); await page.waitForSelector('#settings-dialog[open]'); await page.waitForTimeout(500);
+      // a date chip is washed in the same breath of red as the field above it; inside a card style, in that style's own ink
+      const dueWash = () => page.evaluate(() => { const chip = Object.assign(document.createElement('button'), { className: 'due-chip' }); document.querySelector('#open .row .card').append(chip); const bg = getComputedStyle(chip).backgroundColor; chip.remove(); return bg; });
+      const due = await zlOklch(page, await dueWash());
+      assert.ok(due.c >= 0.1 && (due.h < 40 || due.h > 340), `${theme}: a date chip is rosy, not grey-taupe (${JSON.stringify(due)})`);
+      await page.evaluate(() => { document.documentElement.dataset.cards = 'ocean'; });
+      assert.ok((await zlOklch(page, await dueWash())).l > 0.9, `${theme}, ocean cards: a date chip is the card's own pale ink`);
+      await page.evaluate(() => { document.documentElement.dataset.cards = 'list'; });
+      await zlGo(page, '#overview', '#lists .tile-row');
+      const pulse = await zlOklch(page, await page.evaluate(() => getComputedStyle(document.querySelector('.pulse-chip')).backgroundColor));
+      assert.ok(pulse.c >= 0.1 && (pulse.h < 40 || pulse.h > 340), `${theme}: the Lists screen's chips are rosy, not tan (${JSON.stringify(pulse)})`);
+      await page.tap('#open-settings'); await page.waitForSelector('#settings-dialog[open]'); await page.waitForTimeout(500);
       const chip = await zlOklch(page, await page.evaluate(() => getComputedStyle(document.querySelector('.pack-card')).backgroundColor));
       assert.ok(chip.c >= 0.1 && (chip.h < 40 || chip.h > 340), `${theme}: a chip's well is a breath of the room's red, not the warm ink (taupe) (${JSON.stringify(chip)})`);
       if (theme === 'sunset') {      // the room above a sheet (and a finale preview's stage) dims to dusk, not to khaki-brown

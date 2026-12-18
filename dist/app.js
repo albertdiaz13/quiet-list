@@ -3288,10 +3288,15 @@ $('look-choice').replaceChildren(...LOOKS.map(look => {
   scene.dataset.look = look.theme; scene.dataset.surface = look.surface; scene.setAttribute('aria-hidden', 'true');
   const cards = [0, 1, 2].map(() => { const card = el('span', 'card-chip'); card.dataset.cs = look.cards; card.append(el('i'), el('b')); return card; });
   const rung = rungOf('theme', look.theme), lock = el('span', 'lock-at');
-  if (rung) lock.append(icon('i-lock'), el('span', '', rung.at.toLocaleString()), el('span', 'sr', ' tasks cleared unlocks it'));
+  if (rung) lock.append(icon('i-lock'), el('span', '', rung.at.toLocaleString()));
   lock.hidden = true;
   scene.append(el('span', 'look-head'), ...cards, ...(rung ? [lock] : []), el('span', 'look-bar'));
-  const card = el('span', 'look-card'); card.append(scene, el('span', 'look-name', look.name));
+  // (the picture is hidden from screen readers, so the lock is said with the name: shown and hidden with the padlock)
+  const said = el('span', 'sr lock-said', rung ? `, locked. ${rung.at.toLocaleString()} tasks cleared unlocks it. Choosing it shows a preview.` : '');
+  said.hidden = true;
+  const name = el('span', 'look-name', look.name);
+  if (rung) name.append(said);
+  const card = el('span', 'look-card'); card.append(scene, name);
   label.append(radio, card);
   return label;
 }));
@@ -3302,8 +3307,7 @@ function paintLook() {
     const look = LOOKS.find(l => l.id === radio.value), label = radio.closest('label'), locked = !canUse('theme', look.theme);
     radio.checked = look === on;
     if (label.hasAttribute('data-locked') !== locked) label.toggleAttribute('data-locked', locked);
-    const lock = label.querySelector('.lock-at');
-    if (lock && lock.hidden === locked) lock.hidden = !locked;
+    for (const lock of label.querySelectorAll('.lock-at, .lock-said')) if (lock.hidden === locked) lock.hidden = !locked;
   }
   const name = (list, id) => list.find(([key]) => key === id)[1];
   const sum = `${name(THEMES, themeChoice())} · ${name(CARD_STYLES, cardChoice())} · ${surfaceChoice() === 'glass' ? `Frosted glass ${glassLevel()}%` : 'Solid'}`;
@@ -3321,6 +3325,10 @@ $('look-choice').addEventListener('change', event => {
   paintLook();
   sound.play('theme');
   settingsStatus(`Look: ${look.name}.`);
+});
+// During a preview the chosen look keeps its mark, so tapping it fires no change: that tap means "back to mine".
+$('look-choice').addEventListener('click', event => {
+  if (trying?.look && event.target.name === 'look' && event.target.value === lookOn()?.id) { stopTrying(); endLookPreview(true); }
 });
 function previewLook(look) {
   stopTrying(false);
@@ -3348,8 +3356,17 @@ function endLookPreview(said = false) {
   paintLook();
   if (said) settingsStatus(`Back to ${lookOn()?.name ?? THEMES.find(([id]) => id === themeChoice())[1]}.`);
 }
-// A fine control changed during a preview: the preview ends first (quietly), then the change is made as usual.
-$('fine-panel').addEventListener('change', () => { if (trying?.look) { stopTrying(false); endLookPreview(); } }, true);
+// A fine control touched during a preview: the preview ends first (quietly) and the chosen look is put back, then
+// the change is made on top of it as usual. (Every path puts it back: a locked theme is refused and the transparency
+// only saves, so neither would.) A theme that can be used is the exception: its own swap starts from what is on show.
+function endPreviewForFine(event) {
+  if (!trying?.look) return;
+  stopTrying(false);
+  endLookPreview();
+  if (event.target.name === 'theme' && canUse('theme', event.target.value)) return;
+  swapLook(() => { applyTheme(); paintChrome(); });
+}
+for (const type of ['input', 'change']) $('fine-panel').addEventListener(type, endPreviewForFine, true);   // (input: the slider, as the drag starts)
 $('fine-panel').addEventListener('change', paintLook);
 settingsDialog.addEventListener('close', () => { if (trying?.look) { stopTrying(); endLookPreview(); } });
 

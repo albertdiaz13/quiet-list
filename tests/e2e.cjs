@@ -5656,7 +5656,7 @@ const motionAutoBoot = async page => {
       assert.deepEqual(await page.$$eval('#settings-body > section:not([hidden]) > h3', hs => hs.map(h => h.textContent.trim())),
         ['Look', 'Sound and feel', 'Lists', 'Reminders', 'Account and sync', 'About'], 'the groups, in order (Advanced appears once signed in)');
       assert.equal(await page.isHidden('#advanced'), true);
-      assert.deepEqual(await page.$$eval('#look-choice .look-name', ns => ns.map(n => n.textContent)), ['Jewel box', 'Midnight pool', 'Golden hour', 'Daylight', 'Neon nights', 'Northern lights']);
+      assert.deepEqual(await page.$$eval('#look-choice .look-name', ns => ns.map(n => n.firstChild.textContent)), ['Jewel box', 'Midnight pool', 'Golden hour', 'Daylight', 'Neon nights', 'Northern lights']);
       assert.equal(await page.isChecked('#look-jewel'), true, 'the look on now is the one chosen');
       assert.equal(await page.textContent('#fine-sum'), 'Jewel · List colour · Solid', 'Fine-tune says what is on');
       assert.deepEqual(await page.$$eval('#look-choice label[data-locked]', ls => ls.map(l => `${l.querySelector('input').value} ${l.querySelector('.lock-at').textContent}`)),

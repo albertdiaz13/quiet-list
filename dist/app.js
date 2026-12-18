@@ -3430,8 +3430,14 @@ $('open-settings').addEventListener('click', () => {
   // (such as sign-up being switched on) shows without reloading the app.
   if (!STANDALONE) refreshServerInfo().then(changed => { if (changed && settingsDialog.open) renderAccount(); });
   settingsStatus(storage.volatile ? 'This browser is blocking storage here, so lists will be gone when the page closes.' : '');
+  // Rising from the bottom edge, the groups below the first screen cannot be seen until the sheet is up and scrolled:
+  // they are drawn once its first frame is on the screen (style.css: #settings-body.later), so the frame that answers
+  // the tap styles and lays out only the first. (Faded in, on a wide screen, or turned round: all at once.)
+  const later = !wide.matches && !calm.matches && !settingsDialog.classList.contains('leaving');
+  $('settings-body').classList.toggle('later', later);
   openSheet(settingsDialog);
   $('settings-body').scrollTop = 0;
+  if (later) afterPaint(() => $('settings-body').classList.remove('later'));
 });
 $('settings-close').addEventListener('click', () => settingsDialog.close());
 $('settings-close-x').addEventListener('click', () => settingsDialog.close());
@@ -3936,7 +3942,7 @@ const accountTools = createAccountTools({
     return stored;
   },
   finish(message) { settingsDialog.close(); showToast(message); },
-  openSettings(section) { $('open-settings').click(); $(section).scrollIntoView({ block: 'start' }); },
+  openSettings(section) { $('open-settings').click(); $('settings-body').classList.remove('later'); $(section).scrollIntoView({ block: 'start' }); },
 });
 $('signup-toggle').addEventListener('click', () => { signingUp = !signingUp; $('login-error').textContent = ''; renderAccount(); });
 $('login-form').addEventListener('submit', async event => {

@@ -1012,6 +1012,9 @@ legend b { color: var(--ink); font-weight: 800; }
 .setting > span { flex: 1; min-width: 0; font-weight: 600; }
 .setting small { display: block; font-weight: 400; font-size: 0.8125rem; color: var(--muted); margin-top: 2px; }
 .setting.stacked { display: block; margin-top: 0; }
+/* The groups below Settings' first screen, for the rising sheet's first frame (script: the Settings button): opening
+   a sheet restyles everything in it, and nothing down there can be seen before the sheet is up and scrolled. */
+#settings-body.later > section ~ section { content-visibility: hidden; }
 .setting.stacked legend { float: left; width: 100%; font-size: 1.0625rem; color: var(--ink); margin-bottom: 10px; }
 .setting.stacked .note { clear: both; padding-top: 6px; }
 #list-extras .setting { margin-top: 8px; }

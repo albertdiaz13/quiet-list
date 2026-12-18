@@ -6632,6 +6632,40 @@ const zRewardsKept = async page => {
   await page.tap('#rewards-dialog [data-close]'); await page.waitForTimeout(700);
   assert.equal(await leftovers(page), 0);
 };
+// Settings, with the CPU four times slower: the groups below its first screen are not drawn in the frame that answers
+// the tap, are never in view undrawn as the sheet rises, and are all drawn (and read out) once it is up.
+const zSettingsLater = async page => {
+  await page.tap('#back'); await page.waitForTimeout(900);
+  await page.evaluate(() => {
+    const sheet = document.getElementById('settings-dialog'), body = document.getElementById('settings-body'), t0 = performance.now();
+    window.zSeen = { later: 0, undrawnInView: [] };
+    document.getElementById('open-settings').addEventListener('click', () => queueMicrotask(() => { window.zSeen.atTap = body.classList.contains('later'); }), { once: true });
+    const look = () => {
+      if (sheet.open && body.classList.contains('later')) {
+        window.zSeen.later++;
+        const first = body.querySelector(':scope > section ~ section'), bottom = Math.min(body.getBoundingClientRect().bottom, innerHeight);
+        if (first.getBoundingClientRect().top < bottom) window.zSeen.undrawnInView.push(Math.round(first.getBoundingClientRect().top));
+      }
+      if (performance.now() - t0 < 2500) requestAnimationFrame(look);
+    };
+    requestAnimationFrame(look);
+  });
+  const cdp = await page.context().newCDPSession(page);
+  await cdp.send('Emulation.setCPUThrottlingRate', { rate: 4 });
+  try { await tapNow(page, '#open-settings'); await page.waitForTimeout(1600); }
+  finally { await cdp.send('Emulation.setCPUThrottlingRate', { rate: 1 }); await cdp.detach(); }
+  const seen = await page.evaluate(() => window.zSeen);
+  assert.equal(seen.atTap, true, 'the groups below the first screen wait out the frame that answers the tap');
+  assert.deepEqual(seen.undrawnInView, [], 'and are never in view undrawn');
+  assert.equal(await page.evaluate(() => [...document.querySelectorAll('#settings-body > section:not([hidden]) > h3')].every(h => h.checkVisibility({ contentVisibilityAuto: true }))
+    && !document.getElementById('settings-body').classList.contains('later')), true, 'once the sheet is up, every group is drawn');
+  const cdpAx = await page.context().newCDPSession(page);
+  const { nodes } = await cdpAx.send('Accessibility.getFullAXTree');
+  await cdpAx.detach();
+  for (const name of ['Sound and feel', 'Lists', 'About']) assert.ok(nodes.some(node => node.name?.value === name && !node.ignored), `${name} is read out`);
+  await page.tap('#settings-close-x'); await page.waitForTimeout(700);
+  assert.equal(await leftovers(page), 0);
+};
 
 /* ---------- [bv] round 8 visual fixes ---------- */
 // Lists of one warm, one cool and one pale colour, every theme earned, the first list with no icon.
@@ -7337,6 +7371,7 @@ const bvMarks = async page => {
   await run('[z-speed] Sheets rise, spring home and leave on the compositor; Rewards too while its path is filled', devices['iPhone 13'], zSheetsComposited);
   await run('[z-speed] Back on a 300-task list: woken on the press, no row restyled mid-fold, the redraw after landing, the place kept', { ...devices['iPhone 13'], fixture: longListData() }, zBackLongList, `/#list-${LONG_LIST}`);
   await run('[z-speed] Rewards opened again: its path kept, nothing in view drawn blank as it rises at 4x, every reward read out and reachable', devices['iPhone 13'], zRewardsKept);
+  await run('[z-speed] Settings at 4x: the groups below the first screen wait out the tap\'s frame, never in view undrawn, all drawn and read out once up', devices['iPhone 13'], zSettingsLater);
   // [f6] One Look and a shorter Settings: six ready-made looks (theme, task cards and surface in one tap), the fine
   // controls one tap deeper under Fine-tune, the assistant connection under Advanced, and the groups in their order.
   {

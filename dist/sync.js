@@ -96,10 +96,14 @@ export function createAccountSync({ storage, onChange, onStatus, onSignedOut = (
   const known = new Set();                 // every change this tab has held: one it has let go of never comes back
   const stored = new Set();                // the changes this tab has seen in the stored copy
   const mine = new Map();                  // the changes made in this tab, in order: Undo takes back only its own
-  let made = 0;
+  let made = 0, written = null;            // the stored text as this tab last wrote it: unchanged, there is nothing to take in
   function adopt() {
     let cached;
-    try { cached = JSON.parse(storage.getItem(CACHE_KEY)); } catch { return false; }
+    try {
+      const raw = storage.getItem(CACHE_KEY);
+      if (raw === written) return false;
+      cached = JSON.parse(raw);
+    } catch { return false; }
     if (!cached || cached.username !== username || !Array.isArray(cached.queue)) return false;
     const there = new Set(cached.queue.map(entry => entry?.opId));
     const before = queue.length;
@@ -115,7 +119,7 @@ export function createAccountSync({ storage, onChange, onStatus, onSignedOut = (
   }
   const persist = () => {
     adopt();
-    try { storage.setItem(CACHE_KEY, JSON.stringify({ username, version, base, queue })); } catch { /* cache only */ }
+    try { storage.setItem(CACHE_KEY, written = JSON.stringify({ username, version, base, queue })); } catch { /* cache only */ }
     for (const { opId } of queue) { stored.add(opId); known.add(opId); }
   };
   // Another tab saved the stored copy: what it queued shows here at once, and goes with this tab's own changes.

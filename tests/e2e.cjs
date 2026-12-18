@@ -6044,7 +6044,7 @@ const bmWatchCards = page => page.evaluate(() => {
     window.__bm.push({ sweep: seen('sweep-card'), unlock: seen('unlock-card'), up: !m.hidden && !document.getElementById('unlock-card').hidden,
       scrim: m.hidden ? 0 : /\/|rgba/.test(color) ? +color.match(/([\d.]+)\)$/)[1] : 1, moved: getComputedStyle(document.getElementById('unlock-card')).transform,
       total: document.getElementById('sweep-total').textContent, next: document.getElementById('sweep-next').textContent });
-    if (performance.now() - t0 < 4300) requestAnimationFrame(look);
+    if (performance.now() - t0 < 5000) requestAnimationFrame(look);
   };
   requestAnimationFrame(look);
 });
@@ -6075,7 +6075,7 @@ const bmCardFlow = watched(async page => {
 const bmCardCalm = watched(async page => {
   await page.tap('#open .row:nth-child(1) .check'); await page.waitForTimeout(500);
   await bmWatchCards(page);
-  await page.tap('#clear-done'); await page.waitForTimeout(3600);
+  await page.tap('#clear-done'); await page.waitForTimeout(4400);      // (with a reward waiting the card stays 3.4 s, so Share is in reach)
   const frames = await page.evaluate(() => window.__bm);
   const first = frames.find(f => f.sweep > 0);
   assert.deepEqual([first.total, first.next], ['232', 'Deep Sea unlocked'], 'the card comes with its number and its news in place');

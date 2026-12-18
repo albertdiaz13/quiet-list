@@ -318,3 +318,27 @@ test('the loudness ladder: one rung per kind of moment, so no cue drifts louder 
     assert.ok(loudness(sound, 'star') < done && loudness(sound, 'nav') < done, `${pack}: a star and a page sit under done`);
   }
 });
+
+test('a pack is readied while nothing is going on, so its first cue builds no room and no noise', t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const sound = ready(t, { pack: 'glass' });
+  t.mock.timers.tick(0);                                   // the engine comes up just after the first touch
+  const context = engine(), buffers = [];
+  const build = context.createBuffer.bind(context);
+  context.createBuffer = (...args) => { buffers.push(args[1]); return build(...args); };
+  const rooms = () => context.nodes.filter(n => n.kind === 'reverb').length;
+  assert.equal(rooms(), 0, 'nothing more is built as the engine comes up');
+  t.mock.timers.tick(200);
+  assert.equal(rooms(), 1, "the pack's room is built in the first pause");
+  assert.equal(buffers.length, 1, '(its reverb tail)');
+  t.mock.timers.tick(200);
+  assert.deepEqual(buffers.slice(1), [context.sampleRate * 2], 'the shared stretch of noise in a second one');
+  for (const cue of ['sheet', 'dismiss', 'open', 'back']) assert.equal(sound.play(cue), true, cue);
+  assert.equal(rooms(), 1, 'so a first cue builds no room');
+  assert.equal(buffers.length, 2, 'and no noise');
+  const before = context.nodes.length;
+  sound.setPack('wood');
+  assert.equal(context.nodes.length, before, 'a newly chosen pack is not built on the tap that picks it');
+  t.mock.timers.tick(200);
+  assert.ok(context.nodes.length > before, 'but in the next pause');
+});

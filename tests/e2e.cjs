@@ -7570,6 +7570,43 @@ const bvMarks = async page => {
   };
   await run('[z-asks] Pull up to sweep right after adding a task: the keyboard goes down and the sweep comes (iPhone 13 size)', { ...devices['iPhone 13'], fixture: gestureData() }, zAsksPullAfterAdding);
   await run('[z-asks] Pull up to sweep right after adding a task (Pixel 7 size)', { ...devices['Pixel 7'], fixture: gestureData() }, zAsksPullAfterAdding);
+  // "Swiping between lists makes the progress bar jump up and block text": every frame of real page turns (slow drags
+  // and a flick, long and short names, an icon), at the smallest and the largest text: in each header on screen, the
+  // travelling one and the real one, the bar stays below the "N open · N done" line and never moves on its header.
+  const zAsksLists = () => {
+    const zid = (kind, k) => `${kind}0000000-0000-4000-8000-${String(k).padStart(12, '0')}`;
+    const names = ['Sample errands', 'Sample groceries and household errands for the whole long weekend away', 'Sample W', 'Sample packing list for the trip to the mountains'];
+    return { version: 2, lists: names.map((name, i) => ({ id: zid('d', i + 1), name, color: ['sage', 'rose', 'sky', 'peach'][i], rev: 1, ...(i === 2 ? { icon: '🌱' } : {}),
+      tasks: Array.from({ length: 31 }, (_, j) => ({ id: zid('e', i * 100 + j + 1), text: `Sample task ${j + 1}`, done: j >= 6, rev: 1 })) })) };
+  };
+  await run('[z-asks] Paging between lists: the progress bar never rides over the count, on any frame, at any text size', { ...devices['iPhone 13'], fixture: zAsksLists() }, async page => {
+    const vw = page.viewportSize().width, y = 420;
+    for (const size of ['s', 'xl']) {
+      await page.evaluate(size => localStorage.setItem('quiet-list-ui', JSON.stringify({ size })), size);
+      await page.reload(); await page.waitForSelector('#open .row'); await page.waitForTimeout(600);
+      await page.evaluate(() => {
+        window.__bars = [];
+        const watch = () => {
+          if (!window.__bars) return;
+          for (const pane of document.querySelectorAll('#list, .pane.ghost')) {
+            const bar = pane.querySelector(':scope > .bar'), progress = bar.querySelector('.progress').getBoundingClientRect(), count = bar.querySelector('.count').getBoundingClientRect();
+            if (progress.right < 0 || progress.left > innerWidth || !progress.width) continue;
+            window.__bars.push({ ghost: pane.classList.contains('ghost'), gap: progress.top - count.bottom, onBar: bar.getBoundingClientRect().bottom - progress.bottom });
+          }
+          requestAnimationFrame(watch);
+        };
+        requestAnimationFrame(watch);
+      });
+      for (let k = 0; k < 3; k++) { await finger(page, [{ x: vw - 30, y }, { x: 70, y: y + 6 }], { steps: 20 }); }
+      await finger(page, [{ x: 30, y }, { x: vw - 60, y: y - 4 }], { steps: 5 });
+      const bars = await page.evaluate(() => { const seen = window.__bars; window.__bars = null; return seen; });
+      assert.ok(bars.filter(b => b.ghost).length > 20, `the travelling header was watched (${size}: ${bars.filter(b => b.ghost).length} frames)`);
+      const low = Math.min(...bars.map(b => b.gap)), drift = Math.max(...bars.map(b => b.onBar)) - Math.min(...bars.map(b => b.onBar));
+      assert.ok(low >= 2, `the bar stays below the count line on every frame (${size}: closest ${low.toFixed(2)}px)`);
+      assert.ok(drift <= 1, `the bar never moves on its header (${size}: ${drift.toFixed(2)}px)`);
+    }
+    assert.equal(await page.locator('.pane.ghost').count(), 0, 'no travelling copy is left behind');
+  });
 
   if (!process.env.ONLY || /account|sync/i.test(process.env.ONLY)) await accountFlows();
   running.server.close(); previewServer.close();

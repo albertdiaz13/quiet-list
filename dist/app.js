@@ -5144,7 +5144,7 @@ function renderStage() {
     box.checked = task.done; box.disabled = finished; box.dataset.fk = 'f:' + task.id;
     box.setAttribute('aria-label', (task.done ? 'Reopen: ' : 'Done: ') + task.text);
     const steps = stepsOf(task);
-    li.lastElementChild.replaceChildren(el('b', '', task.text), el('small', '', (list.icon ? list.icon + ' ' : '') + list.name + (steps.length ? ` · ${steps.filter(s => s.done).length}/${steps.length} steps` : '')));
+    li.lastElementChild.replaceChildren(el('b', '', task.text), el('small', '', (list.icon ? list.icon + ' ' : '') + list.name + (steps.length ? ` · ${steps.filter(s => s.done).length}/${steps.length} ${steps.length === 1 ? 'step' : 'steps'}` : '')));
     return li;
   }));
   $('focus-done-text').hidden = !finished;

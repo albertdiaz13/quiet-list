@@ -5704,6 +5704,11 @@ const baTaskWords = async page => {
   const words = await page.evaluate(() => document.getElementById('app').innerText + ' ' + [...document.querySelectorAll('[aria-label], [placeholder], [title]')]
     .map(n => [n.getAttribute('aria-label'), n.getAttribute('title')].join(' ')).join(' '));
   assert.ok(!/\b(items?|to-?dos?)\b/i.test(words), 'no control or count speaks of items or to-dos');
+  // the Focus stage counts a task's one step as a step, as its chip does
+  await page.click('#focus-open'); await page.waitForTimeout(500);
+  for (let n = 0; n < 2; n++) { await page.evaluate(() => document.querySelector('#focus-pick-list input[type=checkbox]:not(:checked)')?.click()); await page.waitForTimeout(120); }
+  await page.click('#focus-start'); await page.waitForTimeout(600);
+  assert.match(await page.textContent('#focus-cards'), /Errands · 0\/1 step(?!s)/, 'one step on the Focus stage');
 };
 const baWordsDoc = { version: 2, lists: [{ id: 'ba-l1', name: 'Errands', color: 'sage', rev: 1, tasks: [
   { id: 'ba-t1', text: 'Post the parcel', done: false, rev: 1, steps: [{ id: 'ba-s1', text: 'Find the tape', done: false }] },

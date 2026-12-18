@@ -766,7 +766,7 @@ function renderPulse() {
   const chips = [done];
   if (streak > 0) {
     const flame = chip('streak', 'i-flame', 'button');                // it opens Rewards, where the week is
-    flame.type = 'button';
+    flame.type = 'button'; flame.setAttribute('aria-label', `Rewards: ${streak}-day streak`);
     writeCount(flame.lastElementChild, `${streak}-day streak`, { roll: homeOnShow() });
     flame.dataset.hot = streak >= 7 ? '2' : streak >= 3 ? '1' : '0';
     chips.push(flame);

@@ -5534,7 +5534,8 @@ const f2DotContrast = page => page.evaluate(() => {
 const f2QuietDay = watched(async page => {
   await goHome(page);
   const chip = page.locator('#pulse .streak');
-  assert.deepEqual([await chip.textContent(), await chip.evaluate(n => n.tagName)], ['11-day streak', 'BUTTON'], 'the quiet day three days ago did not break it');
+  assert.deepEqual([await chip.textContent(), await chip.evaluate(n => n.tagName), await chip.getAttribute('aria-label')], ['11-day streak', 'BUTTON', 'Rewards: 11-day streak'], 'the quiet day three days ago did not break it');
+  assert.ok(await chip.evaluate(n => { const r = n.getBoundingClientRect(); return document.elementFromPoint(r.left + r.width / 2, r.top - 4) === n; }), 'its touch target is taller than it looks, as the count\'s is');
   await chip.tap(); await page.waitForTimeout(150);
   assert.ok(await page.evaluate(() => document.getElementById('rewards-dialog').open), 'the streak chip opens Rewards');
   await page.waitForTimeout(700);

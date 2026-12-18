@@ -4946,6 +4946,7 @@ function openImport() {
   bringMerge = false;
   $('bring-text').value = '';
   $('bring-error').textContent = '';
+  $('bring-guide').hidden = STANDALONE;                       // (the single-file preview has no pages beside it)
   bringStep('source', { instant: true });
   openSheet(bringDialog);
 }
@@ -5051,7 +5052,6 @@ async function readBringFile(file) {
   readBring(text, { name: nameFromFile(from), from });
 }
 $('bring-open').addEventListener('click', () => openImport());
-if (STANDALONE) $('bring-guide').hidden = true;                 // (the single-file preview has no pages beside it)
 $('bring-file-open').addEventListener('click', () => $('bring-file').click());
 $('bring-file').addEventListener('change', event => { const file = event.target.files?.[0]; event.target.value = ''; readBringFile(file); });
 $('bring-text').addEventListener('input', () => { $('bring-error').textContent = ''; syncBringGo(); });

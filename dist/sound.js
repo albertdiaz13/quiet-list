@@ -218,8 +218,10 @@ export function createSound({ enabled = true, pack = 'classic' } = {}) {
   }
   // What a pack's first cues would otherwise build on the tap that asks for them (its room and reverb, and the
   // stretch of noise every breath reads from) is built once the engine is up and nothing else is going on: built
-  // inside a cue, it held a sheet's first frame back by a tenth of a second on a slow phone.
-  const whenIdle = run => (window.requestIdleCallback ? requestIdleCallback(run, { timeout: 1000 }) : setTimeout(run, 200));
+  // inside a cue, it held a sheet's first frame back by a tenth of a second on a slow phone. Without idle callbacks
+  // (Safari) each step only waits for the task before it: the click of the touch that started the engine comes
+  // 80 to 150 ms later, and has to find them built.
+  const whenIdle = run => (window.requestIdleCallback ? requestIdleCallback(run, { timeout: 1000 }) : setTimeout(run, 0));
   function warm() {
     if (!context || !on) return;
     try { kit(current); } catch { return; }      // (the first cue builds what is missing instead)

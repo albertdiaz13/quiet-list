@@ -321,6 +321,9 @@ test('the loudness ladder: one rung per kind of moment, so no cue drifts louder 
 
 test('a pack is readied while nothing is going on, so its first cue builds no room and no noise', t => {
   t.mock.timers.enable({ apis: ['setTimeout'] });
+  const idle = [];
+  window.requestIdleCallback = globalThis.requestIdleCallback = run => idle.push(run);     // (in a page, window is the global)
+  t.after(() => { delete window.requestIdleCallback; delete globalThis.requestIdleCallback; });
   const sound = ready(t, { pack: 'glass' });
   t.mock.timers.tick(0);                                   // the engine comes up just after the first touch
   const context = engine(), buffers = [];
@@ -328,10 +331,10 @@ test('a pack is readied while nothing is going on, so its first cue builds no ro
   context.createBuffer = (...args) => { buffers.push(args[1]); return build(...args); };
   const rooms = () => context.nodes.filter(n => n.kind === 'reverb').length;
   assert.equal(rooms(), 0, 'nothing more is built as the engine comes up');
-  t.mock.timers.tick(200);
+  idle.shift()();
   assert.equal(rooms(), 1, "the pack's room is built in the first pause");
   assert.equal(buffers.length, 1, '(its reverb tail)');
-  t.mock.timers.tick(200);
+  idle.shift()();
   assert.deepEqual(buffers.slice(1), [context.sampleRate * 2], 'the shared stretch of noise in a second one');
   for (const cue of ['sheet', 'dismiss', 'open', 'back']) assert.equal(sound.play(cue), true, cue);
   assert.equal(rooms(), 1, 'so a first cue builds no room');
@@ -339,6 +342,20 @@ test('a pack is readied while nothing is going on, so its first cue builds no ro
   const before = context.nodes.length;
   sound.setPack('wood');
   assert.equal(context.nodes.length, before, 'a newly chosen pack is not built on the tap that picks it');
-  t.mock.timers.tick(200);
+  idle.shift()();
   assert.ok(context.nodes.length > before, 'but in the next pause');
+});
+
+test('without idle callbacks (Safari), a first touch that opens a sheet finds the room and the noise built by its click', t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  assert.equal(window.requestIdleCallback, undefined);
+  const sound = ready(t, { pack: 'glass' });
+  t.mock.timers.tick(100);                                 // the tap's click, about a tenth of a second after the finger lands
+  const context = engine(), buffers = [];
+  context.createBuffer = (...args) => { buffers.push(args[1]); return FakeAudioContext.prototype.createBuffer.apply(context, args); };
+  const rooms = context.nodes.filter(n => n.kind === 'reverb').length;
+  assert.equal(rooms, 1, "the pack's room is already built");
+  assert.equal(sound.play('sheet'), true);
+  assert.deepEqual(buffers, [], 'and the cue builds no noise and no reverb tail');
+  assert.equal(context.nodes.filter(n => n.kind === 'reverb').length, rooms);
 });

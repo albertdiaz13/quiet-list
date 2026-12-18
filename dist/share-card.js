@@ -37,7 +37,7 @@ export function cardColours(probe, theme) {
 }
 
 // A colour from cardColours, optionally see-through.
-const paint = ([r, g, b], alpha = 1) => `rgba(${r}, ${g}, ${b}, ${alpha})`;
+const rgbaOf = ([r, g, b], alpha = 1) => `rgba(${r}, ${g}, ${b}, ${alpha})`;
 
 // The fonts the card is drawn in, loaded first; if they cannot be (offline in the preview, say), the card is drawn in
 // the fallbacks rather than waiting.
@@ -64,13 +64,13 @@ function waveRow(ctx, left, y, width, height) {
 export function drawCard(ctx, words, colours) {
   const { width: W, height: H } = CARD_SIZE, mid = W / 2;
   ctx.save();
-  ctx.fillStyle = paint(colours.bg);
+  ctx.fillStyle = rgbaOf(colours.bg);
   ctx.fillRect(0, 0, W, H);
   // the room's one light, in the list's colour, behind the drawing
   const glow = ctx.createRadialGradient(mid, 470, 0, mid, 470, 720);
-  glow.addColorStop(0, paint(colours.tile, colours.pale ? 0.42 : 0.3));
-  glow.addColorStop(0.55, paint(colours.tile, colours.pale ? 0.12 : 0.08));
-  glow.addColorStop(1, paint(colours.tile, 0));
+  glow.addColorStop(0, rgbaOf(colours.tile, colours.pale ? 0.42 : 0.3));
+  glow.addColorStop(0.55, rgbaOf(colours.tile, colours.pale ? 0.12 : 0.08));
+  glow.addColorStop(1, rgbaOf(colours.tile, 0));
   ctx.fillStyle = glow;
   ctx.fillRect(0, 0, W, H);
 
@@ -80,17 +80,17 @@ export function drawCard(ctx, words, colours) {
   for (const [y, height, alpha] of [[372, 66, 0.3], [480, 26, 0.6], [588, 0, 1]]) {
     ctx.globalAlpha = alpha;
     if (colours.pale) {             // a pale room: a fine edge in ink under the colour, so a pale list's line still shows (as in the app)
-      ctx.strokeStyle = paint(colours.ink, 0.2); ctx.lineWidth = 26;
+      ctx.strokeStyle = rgbaOf(colours.ink, 0.2); ctx.lineWidth = 26;
       waveRow(ctx, left, y + 1.5, 624, height);
     }
-    ctx.strokeStyle = paint(colours.line); ctx.lineWidth = 20;
+    ctx.strokeStyle = rgbaOf(colours.line); ctx.lineWidth = 20;
     waveRow(ctx, left, y, 624, height);
   }
   ctx.globalAlpha = 1;
 
   // the words
   ctx.textAlign = 'center'; ctx.textBaseline = 'alphabetic';
-  ctx.fillStyle = paint(colours.ink);
+  ctx.fillStyle = rgbaOf(colours.ink);
   ctx.font = `800 132px ${CARD_FONT}`;
   if ('letterSpacing' in ctx) ctx.letterSpacing = '-4px';
   ctx.fillText(words.title, mid, 812, W - 120);
@@ -103,18 +103,18 @@ export function drawCard(ctx, words, colours) {
   const rest = ctx.measureText(words.cleared).width, padX = 26, gap = 20;
   const pill = number + padX * 2, line = Math.min(pill + gap + rest, W - 120), start = mid - line / 2, top = 870, tall = 80;
   const jewel = ctx.createLinearGradient(start, top, start + pill * 0.6, top + tall);
-  jewel.addColorStop(0, paint(colours.tile)); jewel.addColorStop(1, paint(colours.tile2));
+  jewel.addColorStop(0, rgbaOf(colours.tile)); jewel.addColorStop(1, rgbaOf(colours.tile2));
   ctx.fillStyle = jewel;
   ctx.beginPath();
   if (ctx.roundRect) ctx.roundRect(start, top, pill, tall, 28); else ctx.rect(start, top, pill, tall);      // (Safari before 16: square corners)
   ctx.fill();
-  ctx.fillStyle = paint(colours.onTile); ctx.font = `800 54px ${CARD_FONT}`; ctx.textAlign = 'left';
+  ctx.fillStyle = rgbaOf(colours.onTile); ctx.font = `800 54px ${CARD_FONT}`; ctx.textAlign = 'left';
   ctx.fillText(words.count, start + padX, top + 58);
-  ctx.fillStyle = paint(colours.ink); ctx.font = `700 50px ${CARD_FONT}`;
+  ctx.fillStyle = rgbaOf(colours.ink); ctx.font = `700 50px ${CARD_FONT}`;
   ctx.fillText(words.cleared, start + pill + gap, top + 58, W - 120 - pill - gap);
 
   ctx.textAlign = 'center';
-  ctx.fillStyle = paint(colours.muted); ctx.font = `500 42px ${CARD_BODY}`;
+  ctx.fillStyle = rgbaOf(colours.muted); ctx.font = `500 42px ${CARD_BODY}`;
   ctx.fillText(words.day, mid, 1032);
 
   // the wordmark, small, at the foot

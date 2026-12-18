@@ -47,3 +47,20 @@ test('nothing about a list or a task can reach the card: it is only ever given t
   drawCard(ctx, given, COLOURS);
   assert.ok(!words.some(w => /Sample/.test(w.text)));
 });
+
+// tools/build-preview.mjs joins every module into one script, so two modules may not share a top-level name.
+test('the single-file preview can join every module without a clash of names', async () => {
+  const { readFileSync, writeFileSync, mkdtempSync, rmSync } = await import('node:fs');
+  const { spawnSync } = await import('node:child_process');
+  const { tmpdir } = await import('node:os');
+  const build = readFileSync(new URL('../tools/build-preview.mjs', import.meta.url), 'utf8');
+  const names = [...build.match(/const script = \[([^\]]*)\]/)[1].matchAll(/'([^']+)'/g)].map(m => m[1]);
+  assert.ok(names.includes('share-card.js') && names.includes('haptics.js'));
+  const joined = names.map(name => readFileSync(new URL(`../dist/${name}`, import.meta.url), 'utf8')
+    .replace(/^import\s[\s\S]*?from\s+'[^']+';\n/gm, '').replace(/^export\s+/gm, '')).join('\n');
+  const dir = mkdtempSync(`${tmpdir()}/preview-join-`), file = `${dir}/joined.mjs`;
+  writeFileSync(file, joined);
+  const check = spawnSync(process.execPath, ['--check', file], { encoding: 'utf8' });
+  rmSync(dir, { recursive: true, force: true });
+  assert.equal(check.status, 0, check.stderr);
+});

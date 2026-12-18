@@ -30,6 +30,16 @@ test('the change log: Undo replays the other tab, but nothing deleted for good o
   a.save(doc, [{ type: 'replace_all', doc }]);
   assert.ok(storage.memory.get('q-log').length < 200, 'the replacing lists are not in the log');
   assert.deepEqual(a.othersSince(own), [], 'Undo of this tab\'s own replace still works');
+  // tasks brought in to the end of a list are whole lists' worth too: not kept, and this tab's own Undo of them still works
+  const before = a.mark();
+  const tasks = Array.from({ length: 2000 }, (_, i) => ({ id: 'i' + i, text: 'Sample task brought in from another app, number ' + i, done: false }));
+  a.save(doc, [{ type: 'import_tasks', listId: 'l', tasks }]);
+  assert.ok(storage.memory.get('q-log').length < 300, `the tasks brought in are not in the log (${storage.memory.get('q-log').length} characters)`);
+  assert.deepEqual(a.othersSince(before), [], 'Undo of this tab\'s own import still works');
+  // and tab B's import stops an Undo in tab A that would need it, rather than replaying around it
+  const mine = a.mark();
+  b.save(doc, [{ type: 'import_tasks', listId: 'l', tasks: tasks.slice(0, 3) }]);
+  assert.equal(a.othersSince(mine), null);
 });
 
 test('the change log forgets what is older than ten minutes, and keeps at most a hundred changes', () => {

@@ -13,10 +13,12 @@ import { validate, sample, STORAGE_KEY } from './model.js';
 //
 // The log is only for that, so it is kept short: the last LOG_MAX changes of the last LOG_KEEP_MS. Nothing before
 // a change that ends something for good (emptying Recently deleted) is kept, so no text deleted for good stays behind
-// in the log; a change that carries whole lists is not kept either. What has gone is noted in one `cut` entry,
-// { seq, cut: { tab: its last change gone } }, so an Undo that needed it knows it cannot replay the other tabs.
+// in the log; a change that carries whole lists is not kept either (a restore, lists brought in, or tasks brought in
+// to the end of a list: up to 800 kB that would otherwise be read and written again with every change for ten
+// minutes). What has gone is noted in one `cut` entry, { seq, cut: { tab: its last change gone } }, so an Undo that
+// needed it knows it cannot replay the other tabs.
 const LOG_MAX = 100, LOG_KEEP_MS = 10 * 60 * 1000;
-const CUT_OPS = new Set(['replace_all', 'import_lists', 'empty_trash']), WHOLE_OPS = new Set(['replace_all', 'import_lists']);
+const WHOLE_OPS = new Set(['replace_all', 'import_lists', 'import_tasks']), CUT_OPS = new Set([...WHOLE_OPS, 'empty_trash']);
 // `log` without what is too old or too many, and without everything up to a cutting change; returns a new array.
 export function trimLog(log, now = Date.now()) {
   let cut = log[0]?.cut ? { ...log[0], cut: { ...log[0].cut } } : null;

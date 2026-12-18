@@ -7641,6 +7641,27 @@ const bvMarks = async page => {
       if (style === 'sunset') assert.ok(seen[1].l > 0.85 && (seen[1].h < 60 || seen[1].h > 330), `sunset: a finished card is a pale peach, not khaki (${JSON.stringify(seen[1])})`);
     }
   });
+  // Chips are full targets: the date chip on a task, and the streak and count chips on the Lists screen, even stacked.
+  const zlDay = d => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+  const zlTargets = rewardData({ stats: { swept: 2000, days: Object.fromEntries(Array.from({ length: 9 }, (_, i) => [zlDay(new Date(Date.now() - (i + 1) * 864e5)), 2])) } });
+  zlTargets.lists[0].tasks[0] = { ...zlTargets.lists[0].tasks[0], due: { date: zlDay(new Date()) } };
+  const zlReach = (page, selector) => page.evaluate(selector => [...document.querySelectorAll(selector)].map(node => {
+    node.scrollIntoView({ block: 'center' });
+    const r = node.getBoundingClientRect(), cx = r.left + r.width / 2, cy = r.top + r.height / 2;
+    const hits = y => { const e = document.elementFromPoint(cx, y); return !!e && (e === node || node.contains(e)); };
+    let up = 0, down = 0; while (up < 40 && hits(cy - up - 1)) up++; while (down < 40 && hits(cy + down + 1)) down++;
+    return { top: Math.round(r.top), reach: up + down + 1 };
+  }), selector);
+  await run('[z-looks] Chips are full 44px targets: a task\'s date, and the streak and count chips on the Lists screen even when they stack (320px, largest text)', { ...devices['iPhone SE'], viewport: { width: 320, height: 568 }, fixture: zlTargets }, async page => {
+    await zlTheme(page, { size: 'xl' }); await zlGo(page, '#overview', '#lists .tile-row'); await page.waitForTimeout(500);
+    const chips = await zlReach(page, '#pulse .pulse-chip.streak, #tally-chip');
+    assert.equal(chips.length, 2, 'a streak chip and the count chip');
+    assert.notEqual(chips[0].top, chips[1].top, `at this size they stack, one above the other (${JSON.stringify(chips)})`);
+    for (const chip of chips) assert.ok(chip.reach >= 44, `each keeps a 44px target, not cut by the other (${JSON.stringify(chips)})`);
+    await zlGo(page, '#list-' + zlTargets.lists[0].id, '#open .row .due-chip');
+    const [due] = await zlReach(page, '#open .row .due-chip');
+    assert.ok(due.reach >= 44, `a task's date chip is a 44px target, not a 36px one with the task's words above and below (${JSON.stringify(due)})`);
+  });
 
   if (!process.env.ONLY || /account|sync/i.test(process.env.ONLY)) await accountFlows();
   running.server.close(); previewServer.close();

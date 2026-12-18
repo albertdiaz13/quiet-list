@@ -142,8 +142,10 @@ const wait = ms => new Promise(resolve => setTimeout(resolve, ms));
 // Runs once what has just been changed is on the screen: for work that would otherwise hold back the frame that answers a touch.
 const afterPaint = run => requestAnimationFrame(() => requestAnimationFrame(run));
 let unsettled = false;                     // a move has landed and left the room's colour and reach for later (settle)
-// Counts are written as the rest of the app writes them ("1,234"), as Rewards always has.
-const plural = (n, word) => `${n.toLocaleString()} ${word}${n === 1 ? '' : 's'}`;
+// Counts are written one way everywhere ("1,234"), and always in the app's own language: left to the phone, an Arabic
+// or Bengali phone would write ٥ (which reads as 0) beside a Latin "3-day streak", and writeCount rolls only 0-9.
+const fmt = n => n.toLocaleString('en-US');
+const plural = (n, word) => `${fmt(n)} ${word}${n === 1 ? '' : 's'}`;
 
 function el(tag, className, text) {
   const node = document.createElement(tag);
@@ -168,7 +170,7 @@ function announce(message) {
 }
 function countText(list) {
   const open = list.tasks.filter(t => !t.done).length, done = list.tasks.length - open;
-  return summary(list) + (done && open ? ` · ${done.toLocaleString()} done` : '');
+  return summary(list) + (done && open ? ` · ${fmt(done)} done` : '');
 }
 // A brand-new list greets you with one of these; which one is fixed per list, so it does not flicker.
 const FRESH_WORDS = [
@@ -244,7 +246,7 @@ function dueSummary(now = new Date()) {
 }
 function summary(list) {
   const open = list.tasks.filter(t => !t.done).length;
-  if (open) return `${open.toLocaleString()} open`;
+  if (open) return `${fmt(open)} open`;
   return list.tasks.length ? 'All done' : sweptClean(list) ? 'All quiet' : 'Empty';
 }
 function savePrefs() {
@@ -739,7 +741,7 @@ function renderList({ landing = false } = {}) {
 
   $('done-wrap').hidden = !doneTasks.length;
   const toggle = $('done-toggle');
-  if (writeCount(toggle, `${doneTasks.length.toLocaleString()} done`, { roll: !swapped && listOnShow(), delay: rollDelay }) && rollDelay && !swapped && !calm.matches && doneTasks.length) {
+  if (writeCount(toggle, `${fmt(doneTasks.length)} done`, { roll: !swapped && listOnShow(), delay: rollDelay }) && rollDelay && !swapped && !calm.matches && doneTasks.length) {
     toggle.animate([{ transform: 'scale(1)' }, { transform: 'scale(1.08)' }, { transform: 'scale(1)' }], { duration: MOTION.move, delay: rollDelay, easing: MOTION.out });   // "N done" answers once the task has gone into it
   }
   toggle.setAttribute('aria-expanded', String(doneOpen));
@@ -812,7 +814,7 @@ function renderPulse() {
     return node;
   };
   const done = chip('done', 'i-check');
-  writeCount(done.lastElementChild, `${doneToday.toLocaleString()} done today`, { roll: homeOnShow() });
+  writeCount(done.lastElementChild, `${fmt(doneToday)} done today`, { roll: homeOnShow() });
   const chips = [done];
   if (streak > 0) {
     const flame = chip('streak', 'i-flame', 'button');                // it opens Rewards, where the week is
@@ -874,7 +876,7 @@ function paintTile(li, list, index) {
   if (list.id === activeId) li.setAttribute('aria-current', 'true'); else li.removeAttribute('aria-current');
   const doneCount = list.tasks.filter(t => t.done).length;
   li.toggleAttribute('data-can-sweep', doneCount > 0);
-  const sweep = li.querySelector('.for-sweep b'), words = `Sweep ${doneCount.toLocaleString()} done`;
+  const sweep = li.querySelector('.for-sweep b'), words = `Sweep ${fmt(doneCount)} done`;
   if (sweep.textContent !== words) sweep.textContent = words;
   fillMeta(li.querySelector('.tile-count'), list, summary(list));
   paintMark(li.querySelector('.tile-mark'), list, list.icon);
@@ -1548,7 +1550,7 @@ function shiftTask(taskId, direction, focusKey) {
   if (!act({ type: 'move_item', listId: list.id, itemId: taskId, beforeId })) return;
   sound.play('tick');
   render({ focus: focusKey });
-  announce(`Moved to ${to + 1} of ${open.length}.`);
+  announce(`Moved to ${fmt(to + 1)} of ${fmt(open.length)}.`);
 }
 function shiftList(listId, direction) {
   const from = state.lists.findIndex(l => l.id === listId);
@@ -1558,7 +1560,7 @@ function shiftList(listId, direction) {
   if (!act({ type: 'move_list', listId, beforeId })) return;
   sound.play('tick');
   render({ focus: 'lh:' + listId });
-  announce(`Moved to ${to + 1} of ${state.lists.length}.`);
+  announce(`Moved to ${fmt(to + 1)} of ${fmt(state.lists.length)}.`);
 }
 
 
@@ -2071,7 +2073,7 @@ function ghostPane(list) {
   } else ghostNext(body, list);
   if (done.length) {
     const wrap = el('section'), head = el('div', 'done-head');
-    const toggle = el('button', 'done-toggle', `${done.length.toLocaleString()} done`); toggle.setAttribute('aria-expanded', String(doneOpen));
+    const toggle = el('button', 'done-toggle', `${fmt(done.length)} done`); toggle.setAttribute('aria-expanded', String(doneOpen));
     const sweep = el('button', 'sweep-btn'); sweep.append(icon('i-sweep'), el('span'));
     paintSweep(sweep, !open.length);
     for (const b of [toggle, sweep]) { b.type = 'button'; b.tabIndex = -1; }
@@ -2652,14 +2654,18 @@ const pushQuiet = track => performance.now() - track.at(-1)[0] >= Math.max(40, 3
 // A touch to keep an eye on. `edge` is where the finger was when the list ran out (null while it still has more to show).
 const pushWatch = (touch, track, edge) => ({ x: touch.clientX, y: touch.clientY, edge, scrolled: edge == null, track, active: false, armed: false, since: 0, travel: 0, far: 0, shown: 0, frame: 0, wait: 0 });
 
+// The pill's words, for the real pull and for the gesture demo alike.
+function pushWords(count) {
+  $('push-pull').textContent = `Pull up to sweep ${fmt(count)} done`;
+  $('push-go').textContent = `Release to sweep ${fmt(count)} done`;
+}
 // Stages: pull (following, not far enough yet), armed, yield (the top-edge gesture has taken over), then one of
 // sweep, back (let go early, or came back down) or cancel. Each is announced as a quiet:push event.
 function pushStage(stage) {
   const count = sweepable();
   pushEl.dataset.stage = stage;
   pushEl.classList.toggle('leaving', stage !== 'pull' && stage !== 'armed');      // under the finger it moves at once; stepping aside or leaving, it eases
-  $('push-pull').textContent = `Pull up to sweep ${count.toLocaleString()} done`;
-  $('push-go').textContent = `Release to sweep ${count.toLocaleString()} done`;
+  pushWords(count);
   document.dispatchEvent(new CustomEvent('quiet:push', { detail: { stage, count } }));
 }
 // Armed or not: the finger far enough past the end, and no longer travelling like a scroll (a flick going by
@@ -3073,7 +3079,7 @@ function askDeleteList(listId) {
   pendingDeleteId = listId;
   $('confirm-title').textContent = `Delete “${list.name}”?`;
   $('confirm-text').textContent = list.tasks.length
-    ? `This deletes the list and the ${plural(list.tasks.length, 'task')} in it (${open} open, ${done} done). Your other lists are not affected. You can undo for a few seconds afterwards.`
+    ? `This deletes the list and the ${plural(list.tasks.length, 'task')} in it (${fmt(open)} open, ${fmt(done)} done). Your other lists are not affected. You can undo for a few seconds afterwards.`
     : 'This list is empty. Your other lists are not affected.';
   openSheet(confirmDialog);
   $('confirm-no').focus();
@@ -3491,7 +3497,7 @@ $('look-choice').replaceChildren(...LOOKS.map(look => {
   scene.dataset.look = look.theme; scene.dataset.surface = look.surface; scene.setAttribute('aria-hidden', 'true');
   const cards = [0, 1, 2].map(() => { const card = el('span', 'card-chip'); card.dataset.cs = look.cards; card.append(el('i'), el('b')); return card; });
   const rung = rungOf('theme', look.theme), lock = el('span', 'lock-at');
-  if (rung) lock.append(icon('i-lock'), el('span', '', rung.at.toLocaleString()));
+  if (rung) lock.append(icon('i-lock'), el('span', '', fmt(rung.at)));
   lock.hidden = true;
   scene.append(el('span', 'look-head'), ...cards, ...(rung ? [lock] : []), el('span', 'look-bar'));
   const card = el('span', 'look-card'); card.append(scene, el('span', 'look-name', look.name));
@@ -4294,7 +4300,7 @@ function rollPick() {
   }
   line.textContent = task.text;
   if (!calm.matches) line.animate([{ opacity: 0, transform: 'translateY(14px) rotate(-3deg) scale(0.94)' }, { opacity: 1, transform: 'none' }], { duration: MOTION.popFor, easing: MOTION.pop });
-  $('pick-note').textContent = open.length > 1 ? `One of ${open.length} open here. The rest can wait.` : 'The only one left on this list.';
+  $('pick-note').textContent = open.length > 1 ? `One of ${fmt(open.length)} open here. The rest can wait.` : 'The only one left on this list.';
   $('pick-again').disabled = open.length < 2;
   return true;
 }
@@ -4355,7 +4361,6 @@ trashDialog.addEventListener('close', () => { $('open-trash').textContent = `Rec
    with the chosen finale over a card; a sweep that reaches a reward is followed by an unlock card. All of it
    starts only from the person's own sweep (never from changes arriving from elsewhere), steps aside at a touch,
    and is taken back by Undo. */
-const fmt = n => n.toLocaleString();
 const FIRST_RUNG = { at: 0, kind: 'finale', id: 'confetti', name: 'Confetti' };      // the finale that is there from the start
 const PATH = [FIRST_RUNG, ...REWARD_LADDER];
 const FINALES = PATH.filter(rung => rung.kind === 'finale').map(rung => rung.id);
@@ -5499,7 +5504,7 @@ function renderBring() {
     name.type = 'text'; name.value = list.name; name.maxLength = 80; name.dataset.at = String(i);
     name.setAttribute('aria-label', `Name of list ${i + 1}`);
     name.setAttribute('enterkeyhint', 'done');
-    const peek = list.tasks.slice(0, 3).map(t => t.text).join(' · ') + (list.tasks.length > 3 ? ` · ${list.tasks.length - 3} more` : '');
+    const peek = list.tasks.slice(0, 3).map(t => t.text).join(' · ') + (list.tasks.length > 3 ? ` · ${fmt(list.tasks.length - 3)} more` : '');
     li.append(el('span', 'bring-dot'), name, el('p', 'bring-meta'), el('p', 'bring-peek', peek));
     return li;
   }));
@@ -5517,7 +5522,7 @@ function syncBring() {
   const one = bringing.lists.find(list => matchFor(state, list.name.trim() || 'Imported'));
   $('bring-merge-note').textContent = matching === 1
     ? (bringMerge ? `Its tasks go to the end of your “${matchFor(state, one.name.trim()).name}”.` : `“${one.name.trim()}” is already one of your lists. Off, a second one arrives.`)
-    : bringMerge ? 'Their tasks go to the end of the lists you have.' : `${matching} of these are already lists of yours. Off, they arrive as new lists.`;
+    : bringMerge ? 'Their tasks go to the end of the lists you have.' : `${fmt(matching)} of these are already lists of yours. Off, they arrive as new lists.`;
   let lists = 0, tasks = 0;
   bringing.lists.forEach((list, i) => {
     const card = cards[i], got = plan.added.find(a => a.at === i);
@@ -5528,7 +5533,7 @@ function syncBring() {
     dot.style.background = `oklch(${l} ${c} ${h})`;
     const kept = list.tasks.slice(0, got.tasks);
     const done = kept.filter(t => t.done).length, dated = kept.filter(t => t.due).length, stepped = kept.filter(t => t.steps?.length).length;
-    const parts = [plural(got.tasks, 'task'), done && `${done} done`, dated && `${dated} with dates`, stepped && `${stepped} with steps`].filter(Boolean);
+    const parts = [plural(got.tasks, 'task'), done && `${fmt(done)} done`, dated && `${fmt(dated)} with dates`, stepped && `${fmt(stepped)} with steps`].filter(Boolean);
     meta.textContent = got.merged ? `Adds ${plural(got.tasks, 'task')} to your “${got.name}”` : parts.join(' · ');
     lists += 1; tasks += got.tasks;
   });
@@ -5536,8 +5541,8 @@ function syncBring() {
   const left = [];
   const { notes = 0, repeats = 0, dates = 0, labels = 0, sections = 0, deadlines = 0 } = bringing.left;
   const behind = [notes && plural(notes, 'note'), labels && `labels on ${plural(labels, 'task')}`, sections && plural(sections, 'section heading'),
-    deadlines && plural(deadlines, 'deadline'), repeats && `${repeats} repeating ${repeats === 1 ? 'date' : 'dates'}`,
-    dates && `${dates} unreadable ${dates === 1 ? 'date' : 'dates'}`].filter(Boolean);
+    deadlines && plural(deadlines, 'deadline'), repeats && `${fmt(repeats)} repeating ${repeats === 1 ? 'date' : 'dates'}`,
+    dates && `${fmt(dates)} unreadable ${dates === 1 ? 'date' : 'dates'}`].filter(Boolean);
   if (behind.length) left.push(`Left behind: ${behind.length > 1 ? `${behind.slice(0, -1).join(', ')} and ${behind.at(-1)}` : behind[0]}. Their tasks come across without them.`);
   const single = plan.cut === 1;
   if (plan.cut) left.push(`${plural(plan.cut, 'task')} ${single ? 'does' : 'do'} not fit${{
@@ -5890,7 +5895,7 @@ function tidyCard(proposal) {
       const column = (tasks, compare) => {
         const ol = el('ol');
         tasks.slice(0, 12).forEach((task, i) => { const item = el('li', compare && compare[i] !== task ? 'moved' : '', clip(task.text, 60)); ol.append(item); });
-        if (tasks.length > 12) ol.append(el('li', '', `and ${tasks.length - 12} more`));
+        if (tasks.length > 12) ol.append(el('li', '', `and ${fmt(tasks.length - 12)} more`));
         const dd = el('dd'); dd.append(ol); return dd;
       };
       change.append(el('dt', '', 'Now'), column(open), el('dt', '', 'Suggested'), column(after, open));
@@ -6206,7 +6211,7 @@ function showHint(li, kind) {
     const shows = [{ offset: 0, opacity: 0 }, { offset: 0.26, opacity: 0 }, { offset: 0.5, opacity: 1 }, { offset: 0.66, opacity: 1 }, { offset: 0.86, opacity: 0 }, { offset: 1, opacity: 0 }];
     if (down > 0) run($('pull'), shows);
     else {
-      $('push-pull').textContent = `Pull up to sweep ${sweepable()} done`;
+      pushWords(sweepable());
       delete pushEl.dataset.stage;
       run(pushEl, shows.map((frame, i) => ({ ...frame, transform: `translateY(${[30, 30, 6, 0, 0, 0][i]}px)` })));
     }

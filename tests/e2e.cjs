@@ -7570,10 +7570,11 @@ const bvMarks = async page => {
     assert.deepEqual([(await stored(page)).lists.find(l => l.id === ids.list).tasks.length, (await stored(page)).trash.length], [0, 5]);
   });
   // A list brought in from another app can hold thousands: its counts are written as Rewards writes its numbers.
-  const zBig = () => {
+  const zBig = (second = false) => {
     const now = new Date(), today = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
     const task = (k, done) => ({ id: `b0000000-0000-4000-8000-${String(k).padStart(12, '0')}`, text: `Sample imported task ${k}`, done, rev: 1 });
-    return { version: 2, lists: [{ id: 'c0000000-0000-4000-8000-000000000001', name: 'Sample big list', color: 'sage', rev: 1, tasks: Array.from({ length: 3235 }, (_, k) => task(k, k >= 1234)) }],
+    const small = { id: 'c0000000-0000-4000-8000-000000000002', name: 'Sample small list', color: 'sky', rev: 1, tasks: [{ id: 'b0000000-0000-4000-8000-100000000001', text: 'Sample small task', done: false, rev: 1 }] };
+    return { version: 2, lists: [{ id: 'c0000000-0000-4000-8000-000000000001', name: 'Sample big list', color: 'sage', rev: 1, tasks: Array.from({ length: 3235 }, (_, k) => task(k, k >= 1234)) }, ...(second ? [small] : [])],
       stats: { cleared: 0, days: { [today]: 1500 } }, tally: { swept: 2345, sweeps: 3, lists: 0 } };
   };
   await run('[z-seams] Counts over a thousand are written with separators everywhere, as Rewards writes them', { ...devices['iPhone 13'], fixture: zBig() }, async page => {
@@ -7583,6 +7584,21 @@ const bvMarks = async page => {
     assert.deepEqual(await page.$$eval('.pulse-chip .chip-words', n => n.map(x => x.textContent)), ['1,500 done today', '1-day streak', '2,345 cleared']);
     await page.waitForTimeout(400);
     assert.deepEqual(await page.$$eval('#lists .tile-row .tile-count', n => n.map(x => x.textContent)), ['1,234 open']);
+  });
+  // A phone set to Arabic (or Persian, Bengali, Marathi) writes numbers in its own digits. The app is in English, so its
+  // counts keep 0-9: "5 open" never reads as "٥ open" (a zero, to most eyes) beside a Latin "1-day streak", and the
+  // numbers still roll. The delete confirmation uses the same separators as the rest.
+  await run('[z-seams] On a phone set to another language, counts keep the app\'s own digits and still roll', { ...devices['iPhone 13'], locale: 'ar-EG', fixture: zBig(true) }, async page => {
+    assert.equal(await page.evaluate(() => (5).toLocaleString()), '٥', 'the phone really writes its own digits');
+    assert.equal((await page.textContent('#count')).trim(), '1,234 open · 2,001 done');
+    assert.equal((await page.textContent('#done-toggle')).trim(), '2,001 done');
+    assert.ok(await page.$$eval('#count .num, #done-toggle .num', n => n.length) >= 4, 'each number has its box, so it can roll');
+    await goHome(page);
+    assert.deepEqual(await page.$$eval('.pulse-chip .chip-words', n => n.map(x => x.textContent)), ['1,500 done today', '1-day streak', '2,345 cleared']);
+    await page.waitForTimeout(400);
+    assert.deepEqual(await page.$$eval('#lists .tile-row .tile-count', n => n.map(x => x.textContent)), ['1,234 open', '1 open']);
+    await page.focus('#lists .tile-row'); await page.keyboard.press('Delete'); await page.waitForTimeout(600);
+    assert.match(await page.textContent('#confirm-text'), /the 3,235 tasks in it \(1,234 open, 2,001 done\)/);
   });
   if (!process.env.ONLY || /account|sync/i.test(process.env.ONLY)) await accountFlows();
   running.server.close(); previewServer.close();

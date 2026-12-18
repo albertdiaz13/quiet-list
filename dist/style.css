@@ -642,7 +642,8 @@ kbd { font: 600 0.8em var(--font-body); padding: 1px 6px; border-radius: 6px; ba
 }
 .capture:focus-within { border-color: var(--accent); background: var(--sunk); box-shadow: 0 0 0 4px oklch(var(--accent-lc) var(--accent-h, var(--h)) / 0.18); }
 .capture-plus { color: var(--muted); transition: color var(--t-quick), transform var(--t-move) var(--ease-out); }
-.capture:focus-within .capture-plus { color: var(--accent); transform: rotate(90deg); }
+.capture:focus-within .capture-plus { color: var(--accent); }
+.capture:not(.search):focus-within .capture-plus { transform: rotate(90deg); }      /* the add field's plus turns; search's magnifier only lights */
 .capture input { flex: 1; min-width: 0; height: 52px; border: 0; background: none; outline: none; padding: 0 8px; }
 .capture input::placeholder { color: var(--muted); opacity: 1; }
 .add-btn {

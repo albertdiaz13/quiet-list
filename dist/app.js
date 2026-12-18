@@ -142,7 +142,8 @@ const wait = ms => new Promise(resolve => setTimeout(resolve, ms));
 // Runs once what has just been changed is on the screen: for work that would otherwise hold back the frame that answers a touch.
 const afterPaint = run => requestAnimationFrame(() => requestAnimationFrame(run));
 let unsettled = false;                     // a move has landed and left the room's colour and reach for later (settle)
-const plural = (n, word) => `${n} ${word}${n === 1 ? '' : 's'}`;
+// Counts are written as the rest of the app writes them ("1,234"), as Rewards always has.
+const plural = (n, word) => `${n.toLocaleString()} ${word}${n === 1 ? '' : 's'}`;
 
 function el(tag, className, text) {
   const node = document.createElement(tag);
@@ -167,7 +168,7 @@ function announce(message) {
 }
 function countText(list) {
   const open = list.tasks.filter(t => !t.done).length, done = list.tasks.length - open;
-  return summary(list) + (done && open ? ` · ${done} done` : '');
+  return summary(list) + (done && open ? ` · ${done.toLocaleString()} done` : '');
 }
 // A brand-new list greets you with one of these; which one is fixed per list, so it does not flicker.
 const FRESH_WORDS = [
@@ -243,7 +244,7 @@ function dueSummary(now = new Date()) {
 }
 function summary(list) {
   const open = list.tasks.filter(t => !t.done).length;
-  if (open) return `${open} open`;
+  if (open) return `${open.toLocaleString()} open`;
   return list.tasks.length ? 'All done' : sweptClean(list) ? 'All quiet' : 'Empty';
 }
 function savePrefs() {
@@ -738,7 +739,7 @@ function renderList({ landing = false } = {}) {
 
   $('done-wrap').hidden = !doneTasks.length;
   const toggle = $('done-toggle');
-  if (writeCount(toggle, `${doneTasks.length} done`, { roll: !swapped && listOnShow(), delay: rollDelay }) && rollDelay && !swapped && !calm.matches && doneTasks.length) {
+  if (writeCount(toggle, `${doneTasks.length.toLocaleString()} done`, { roll: !swapped && listOnShow(), delay: rollDelay }) && rollDelay && !swapped && !calm.matches && doneTasks.length) {
     toggle.animate([{ transform: 'scale(1)' }, { transform: 'scale(1.08)' }, { transform: 'scale(1)' }], { duration: MOTION.move, delay: rollDelay, easing: MOTION.out });   // "N done" answers once the task has gone into it
   }
   toggle.setAttribute('aria-expanded', String(doneOpen));
@@ -811,7 +812,7 @@ function renderPulse() {
     return node;
   };
   const done = chip('done', 'i-check');
-  writeCount(done.lastElementChild, `${doneToday} done today`, { roll: homeOnShow() });
+  writeCount(done.lastElementChild, `${doneToday.toLocaleString()} done today`, { roll: homeOnShow() });
   const chips = [done];
   if (streak > 0) {
     const flame = chip('streak', 'i-flame', 'button');                // it opens Rewards, where the week is
@@ -873,7 +874,7 @@ function paintTile(li, list, index) {
   if (list.id === activeId) li.setAttribute('aria-current', 'true'); else li.removeAttribute('aria-current');
   const doneCount = list.tasks.filter(t => t.done).length;
   li.toggleAttribute('data-can-sweep', doneCount > 0);
-  const sweep = li.querySelector('.for-sweep b'), words = `Sweep ${doneCount} done`;
+  const sweep = li.querySelector('.for-sweep b'), words = `Sweep ${doneCount.toLocaleString()} done`;
   if (sweep.textContent !== words) sweep.textContent = words;
   fillMeta(li.querySelector('.tile-count'), list, summary(list));
   paintMark(li.querySelector('.tile-mark'), list, list.icon);
@@ -2070,7 +2071,7 @@ function ghostPane(list) {
   } else ghostNext(body, list);
   if (done.length) {
     const wrap = el('section'), head = el('div', 'done-head');
-    const toggle = el('button', 'done-toggle', `${done.length} done`); toggle.setAttribute('aria-expanded', String(doneOpen));
+    const toggle = el('button', 'done-toggle', `${done.length.toLocaleString()} done`); toggle.setAttribute('aria-expanded', String(doneOpen));
     const sweep = el('button', 'sweep-btn'); sweep.append(icon('i-sweep'), el('span'));
     paintSweep(sweep, !open.length);
     for (const b of [toggle, sweep]) { b.type = 'button'; b.tabIndex = -1; }
@@ -2657,8 +2658,8 @@ function pushStage(stage) {
   const count = sweepable();
   pushEl.dataset.stage = stage;
   pushEl.classList.toggle('leaving', stage !== 'pull' && stage !== 'armed');      // under the finger it moves at once; stepping aside or leaving, it eases
-  $('push-pull').textContent = `Pull up to sweep ${count} done`;
-  $('push-go').textContent = `Release to sweep ${count} done`;
+  $('push-pull').textContent = `Pull up to sweep ${count.toLocaleString()} done`;
+  $('push-go').textContent = `Release to sweep ${count.toLocaleString()} done`;
   document.dispatchEvent(new CustomEvent('quiet:push', { detail: { stage, count } }));
 }
 // Armed or not: the finger far enough past the end, and no longer travelling like a scroll (a flick going by

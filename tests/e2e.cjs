@@ -7569,6 +7569,21 @@ const bvMarks = async page => {
     await page.tap('#toast-undo'); await page.waitForTimeout(600);
     assert.deepEqual([(await stored(page)).lists.find(l => l.id === ids.list).tasks.length, (await stored(page)).trash.length], [0, 5]);
   });
+  // A list brought in from another app can hold thousands: its counts are written as Rewards writes its numbers.
+  const zBig = () => {
+    const now = new Date(), today = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
+    const task = (k, done) => ({ id: `b0000000-0000-4000-8000-${String(k).padStart(12, '0')}`, text: `Sample imported task ${k}`, done, rev: 1 });
+    return { version: 2, lists: [{ id: 'c0000000-0000-4000-8000-000000000001', name: 'Sample big list', color: 'sage', rev: 1, tasks: Array.from({ length: 3235 }, (_, k) => task(k, k >= 1234)) }],
+      stats: { cleared: 0, days: { [today]: 1500 } }, tally: { swept: 2345, sweeps: 3, lists: 0 } };
+  };
+  await run('[z-seams] Counts over a thousand are written with separators everywhere, as Rewards writes them', { ...devices['iPhone 13'], fixture: zBig() }, async page => {
+    assert.match(await page.textContent('#count'), /^1,234 open/);
+    assert.equal((await page.textContent('#done-toggle')).trim(), '2,001 done');
+    await goHome(page);
+    assert.deepEqual(await page.$$eval('.pulse-chip .chip-words', n => n.map(x => x.textContent)), ['1,500 done today', '1-day streak', '2,345 cleared']);
+    await page.waitForTimeout(400);
+    assert.deepEqual(await page.$$eval('#lists .tile-row .tile-count', n => n.map(x => x.textContent)), ['1,234 open']);
+  });
   if (!process.env.ONLY || /account|sync/i.test(process.env.ONLY)) await accountFlows();
   running.server.close(); previewServer.close();
   for (const r of results) console.log(r.join('  '));

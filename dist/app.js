@@ -5462,7 +5462,9 @@ function bringStep(step, { instant = false, back = false } = {}) {
     { duration: calm.matches ? 120 : MOTION.move, easing: MOTION.out });
 }
 // Signed in, the account holds so much (the server refuses more), so an import is planned to fit what is left.
-const bringRoom = () => (account ? ACCOUNT_BYTES_MAX - JSON.stringify(state).length - 4096 : Infinity);
+// Recently deleted is not counted: on a full account the server lets its oldest entries go to make room.
+const listsWeight = doc => JSON.stringify({ ...doc, trash: [] }).length;
+const bringRoom = () => (account ? ACCOUNT_BYTES_MAX - listsWeight(state) - 4096 : Infinity);
 const bringPlan = () => planImport(state, bringing.lists, { merge: bringMerge, room: bringing.room });
 function syncBringGo() {
   const go = $('bring-go');
@@ -5538,7 +5540,7 @@ function syncBring() {
   if (behind.length) left.push(`Left behind: ${behind.length > 1 ? `${behind.slice(0, -1).join(', ')} and ${behind.at(-1)}` : behind[0]}. Their tasks come across without them.`);
   const single = plan.cut === 1;
   if (plan.cut) left.push(`${plural(plan.cut, 'task')} ${single ? 'does' : 'do'} not fit${{
-    account: ': your account is nearly full. Clear some done tasks first, or bring in a smaller file.',
+    account: ': your account is nearly full. Sweep away some done tasks first, or bring in a smaller file.',
     list: ': a list holds 10,000 tasks at most.',
     size: ` in one go. Bring ${single ? 'it' : 'them'} in from a smaller file.`,
   }[plan.why]}`);
@@ -5596,7 +5598,7 @@ $('bring-form').addEventListener('submit', event => {
   const plan = bringPlan();
   try {                                                                                              // all of it, or none of it
     const trial = structuredClone(state); for (const op of plan.ops) applyOp(trial, op);
-    if (account && JSON.stringify(trial).length > ACCOUNT_BYTES_MAX) throw Error('That is more than your account can hold. Clear some done tasks first, or bring in a smaller file.');
+    if (account && listsWeight(trial) > ACCOUNT_BYTES_MAX) throw Error('That is more than your account can hold. Sweep away some done tasks first, or bring in a smaller file.');
   } catch (error) { $('bring-left').hidden = false; $('bring-left').textContent = error.message; refuse(); return; }
   const fresh = plan.added.filter(a => !a.merged && a.tasks), tasks = plan.added.reduce((n, a) => n + a.tasks, 0);
   // Settings and this sheet step aside first, so the lists can be seen arriving with the Undo on show

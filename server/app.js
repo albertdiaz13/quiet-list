@@ -60,6 +60,11 @@ const ACCESS_SECONDS = 3600;
 const REFRESH_DAYS = 60;
 const CODE_SECONDS = 300;
 const MAX_DOC_BYTES = 900_000;          // stays under the 1 MB row limit of the smallest hosts
+// A full account still takes changes that clear things away, or sweeping and deleting could never make room. A sweep's
+// marks may run a little over for the moment, since the swept tasks leave with the next change.
+const CLEARING_OPS = new Set(['award_sweep', 'clear_done', 'delete_item', 'delete_list', 'delete_step', 'empty_trash']);
+const CLEARING_GRACE = 60_000;
+const FULL = 'Your lists are full. Sweep away some done tasks, or delete what you no longer need.';
 const MAX_BODY_BYTES = 1_200_000;
 const MCP_VERSIONS = ['2025-11-25', '2025-06-18', '2025-03-26', '2024-11-05'];
 const OPEN_SIGNUPS_PER_HOUR = 5;        // new accounts from one address while sign-up is open to everyone
@@ -347,6 +352,15 @@ ul{margin:6px 0 0;padding-left:20px}code{word-break:break-all}.check{display:fle
   }
 
   /* ---------- the owner's lists ---------- */
+  // Recently deleted gives way to the lists themselves: on a full account its oldest entries go first, so a sweep or
+  // a delete frees room at once. Only when the lists alone are full is a change refused.
+  function makeRoom(trial, op) {
+    let size = JSON.stringify(trial).length;
+    if (size <= MAX_DOC_BYTES) return;
+    const trash = Array.isArray(trial.trash) ? trial.trash : [];
+    while (trash.length && size > MAX_DOC_BYTES) size -= JSON.stringify(trash.pop()).length + 1;
+    if (JSON.stringify(trial).length > MAX_DOC_BYTES + (CLEARING_OPS.has(op?.type) ? CLEARING_GRACE : 0)) throw Error(FULL);
+  }
   async function loadDoc(userId) {
     const row = await db.get('SELECT version, json, seen FROM docs WHERE user_id = ?', userId);
     if (!row) throw new HttpError(500, 'Account storage is missing.');
@@ -365,7 +379,7 @@ ul{margin:6px 0 0;padding-left:20px}code{word-break:break-all}.check{display:fle
           applyOp(trial, op, Date.now());
           for (const list of trial.lists) delete list.shared;            // a display marker, never stored
           validate(trial);
-          if (JSON.stringify(trial).length > MAX_DOC_BYTES) throw Error('Your lists are full. Sweep away some done tasks first.');
+          makeRoom(trial, op);
           current = trial; changed = true;
           if (opId) seen.push(opId);
           results.push({ opId, ok: true });

@@ -113,6 +113,35 @@ test('two devices on one account see each other\'s changes; retries do not dupli
   assert.deepEqual(mixed.body.results.map(r => r.ok), [false, false, true]);
 });
 
+test('a full account still sweeps and deletes: Recently deleted gives way, and only the lists themselves can be full', async () => {
+  const phone = await account('fullhouse');
+  const list = await firstList(phone);
+  const long = n => `Sample task ${n} `.padEnd(1990, 'x');
+  let n = 0, refusal = null;
+  while (!refusal && n < 2000) {
+    const sent = await phone.json('POST', '/api/ops', { ops: Array.from({ length: 60 }, () => op({ type: 'add_item', listId: list.id, id: randomUUID(), text: long(n++) })) });
+    refusal = sent.body.results.find(r => !r.ok)?.error;
+  }
+  assert.equal(refusal, 'Your lists are full. Sweep away some done tasks, or delete what you no longer need.');
+  let doc = (await phone.json('GET', '/api/state')).body.doc;
+  const done = doc.lists[0].tasks.slice(0, 100).map(t => t.id);
+  await phone.json('POST', '/api/ops', { ops: done.map(itemId => op({ type: 'update_item', listId: list.id, itemId, done: true })) });
+  // what the refusal advises works: the sweep goes through and counts, and the room it makes can be used at once
+  const swept = await phone.json('POST', '/api/ops', { ops: [op({ type: 'award_sweep', listId: list.id }), op({ type: 'clear_done', listId: list.id })] });
+  assert.deepEqual(swept.body.results.map(r => r.ok), [true, true]);
+  doc = swept.body.doc;
+  assert.equal(doc.lists[0].tasks.filter(t => t.done).length, 0);
+  assert.equal(doc.tally.swept, 100);
+  assert.ok(JSON.stringify(doc).length <= 900_000);
+  assert.ok(doc.trash.length > 0 && doc.trash.length < 100, 'the oldest of the sweep made room, the newest can still come back');
+  const added = await phone.json('POST', '/api/ops', { ops: Array.from({ length: 20 }, () => op({ type: 'add_item', listId: list.id, id: randomUUID(), text: long(n++) })) });
+  assert.ok(added.body.results.every(r => r.ok));
+  assert.ok(JSON.stringify(added.body.doc).length <= 900_000);
+  // deleting frees room the same way
+  const gone = await phone.json('POST', '/api/ops', { ops: [op({ type: 'delete_item', listId: list.id, itemId: added.body.doc.lists[0].tasks.at(-1).id })] });
+  assert.equal(gone.body.results[0].ok, true);
+});
+
 test('one account can never read or change another account\'s lists', async () => {
   const ana = await account('ana'), ben = await account('ben');
   const anaList = await firstList(ana);

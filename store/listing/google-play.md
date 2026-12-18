@@ -6,14 +6,14 @@ its length and the limit. Replace `YOUR-DOMAIN` with the address you bought. US 
 ## Read this before pasting anything
 
 You paste this on day 1 or 2, before the closed test starts (`store/README.md`, step 21): Google shares the
-listing with every testing track and will not start a closed test without it. The boxes describe the app **once
-two branches are merged and deployed** (`store/README.md`, "What this kit assumes"). Three marks:
+listing with every testing track and will not start a closed test without it. The boxes describe the app as
+round 8 has it (`store/README.md`, "What this kit assumes"): paste them once round 8 is deployed. Three marks:
 
-- **[accounts]** needs the store-readiness branch: accounts anyone can open, deleting the account from inside
-  the app, the privacy, support and delete-account pages. Without it there is no fallback: do not send anything
-  to Google (the first gate in `store/README.md`).
-- **[rewards]** needs the reward branch: "tasks cleared", the clean sweep and the Rewards sheet. If it is not in
-  when you paste, use the fallbacks, and replace them when it is.
+- **[accounts]** comes with round 8 (store readiness): accounts anyone can open, deleting the account from
+  inside the app, the privacy, support and delete-account pages. A deployed site older than round 8 has none of
+  it: do not send anything to Google from it (the first gate in `store/README.md`).
+- **[rewards]** comes with round 8 (rewards): "tasks cleared", the clean sweep and the Rewards sheet. There are
+  no trophies any more.
 - **[try first]** is not in any box. These lines depend on the phone itself, on a second person or on a real
   assistant app, and **none of them has been tried on a device**. Add each one only after you have seen it work
   on your test phone ("Add after you have seen it work", below).
@@ -45,11 +45,7 @@ description still fits with "more" in its place, and frame 3's caption is one li
 A calm, colorful to-do list. Swipe to finish, sweep to clear, earn new themes.
 ```
 
-78 characters. Fallback without **[rewards]** (76):
-
-```
-A calm, colorful to-do list. Swipe to finish, then sweep the done pile away.
-```
+78 characters.
 
 ### Full description (4000)
 
@@ -59,7 +55,7 @@ Quiet List is a to-do list that gets quieter as you go.
 Write down what is on your mind. Swipe a task to finish it. When the done pile has grown, sweep it away and watch the list go still. That is the whole idea, and it feels good every time.
 
 FINISH WITH A SWIPE
-• Swipe right to finish a task, left to delete it. Every delete can be undone.
+• Swipe right to finish a task, left for its steps or to delete it. Every delete can be undone.
 • Pull down to add. Hold and drag to reorder.
 • Every gesture also has a plain button, so nothing is hidden.
 
@@ -71,6 +67,7 @@ SWEEP IT CLEAN
 EARN NEW LOOKS
 • Every task you sweep counts. Reach the next total and something new is yours: a theme, a sound pack or a finale.
 • Nothing is random and nothing is for sale. Finish things, get nice things.
+• A gentle streak: one quiet day a week never breaks it.
 • Ten themes, from deep Jewel to Blossom and Black Gold, five sound packs, and a Quiet mode with no sound at all.
 
 TYPE IT, IT'S DATED
@@ -81,6 +78,7 @@ TYPE IT, IT'S DATED
 MADE FOR REAL LISTS
 • Lists in thirty colors, each with its own emoji and a ring that fills as you finish.
 • Paste a whole note and turn it into tasks.
+• Bring your lists from Microsoft To Do, Apple Reminders, Todoist or a CSV file, and look them over before they come in.
 • Break a task into up to three steps. Star what matters.
 • Focus: choose three tasks and see only those.
 • Can't decide? Let the dice pick one.
@@ -96,11 +94,7 @@ YOURS, AND PRIVATE
 No subscription.
 ```
 
-1,936 characters as written.
-
-**If the reward branch is not in yet [rewards]:** replace the first two lines under EARN NEW LOOKS with
-`• Clear lists to earn trophies and new finales: fireworks, petals, shooting stars and more.` (keep the third),
-and the second line under SWEEP IT CLEAN with `• Finish every task on a list and a finale plays.`
+2,131 characters as written.
 
 **Add after you have seen it work [try first]:** each line below, at the place given, once the condition is
 true on your own Android phone (the closed test is the time). Leave out any that did not work.
@@ -120,7 +114,7 @@ IF YOU USE AN AI ASSISTANT
 • With an account, an assistant that supports custom connectors (MCP) can add, tidy or tick off tasks for you. You approve the connection first, it only ever sees your own lists, and you can disconnect it at any time.
 ```
 
-All of them together bring the description to about 2,500 characters, well inside the limit.
+All of them together bring the description to about 2,700 characters, well inside the limit.
 
 ### Graphics
 

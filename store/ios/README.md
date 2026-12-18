@@ -88,7 +88,7 @@ These are the parts most likely to need fixing, in the order to try them.
 3. **Haptics.** Finish a task, reorder one, sweep a list: each gives a tap. (The app asks
    `QuietNative.haptic(name)`; the bridge turns each name into the Taptic Engine's own feedback.) Settings →
    Haptics turns them off and on again.
-4. **Sign in.** Settings → Account → Sign in with a test account. Then close the app fully and open it again:
+4. **Sign in.** Settings → Account and sync → Sign in with a test account. Then close the app fully and open it again:
    still signed in? Change a list on the web: does it arrive within half a minute? Change one here: does the
    web get it? Leave it open and idle for two minutes: does it still say it is in sync?
    This is the least certain part. The bridge sends `/api/…` through Capacitor's native requests, which

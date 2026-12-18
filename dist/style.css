@@ -1307,7 +1307,7 @@ dialog.stage::backdrop { background: var(--bg); animation: scrim-in var(--t-quic
 .due-fields { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 9.5em), 1fr)); gap: 0 10px; margin-bottom: 8px; }      /* side by side while a whole date fits; one above the other on a narrow phone or with large text */
 .due-fields label { display: grid; gap: 6px; font-weight: 700; font-size: 0.875rem; }
 .due-fields label small { font-weight: 500; color: var(--muted); }
-.due-fields .field { min-width: 0; width: 100%; font-size: 1rem; }      /* (16px or more: a phone does not zoom into it) */
+.due-fields .field { min-width: 0; width: 100%; font-size: max(16px, 1rem); }      /* (16px or more, even at Small: a phone does not zoom into it) */
 .switch:disabled { opacity: 0.4; cursor: default; }
 .agenda-group { margin-bottom: 18px; }
 .agenda-group > h3 { display: flex; align-items: center; gap: 8px; margin: 0 0 8px; font-size: 0.875rem; text-transform: uppercase; letter-spacing: 0.06em; color: var(--muted); }

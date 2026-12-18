@@ -1296,7 +1296,7 @@ function toggleStar(taskId) {
   if (on && card && !calm.matches) { if (card.classList.contains('starring')) { card.classList.remove('starring'); void card.offsetWidth; } card.classList.add('starring'); card.addEventListener('animationend', () => card.classList.remove('starring'), { once: true }); }
 }
 const STREAK_MARKS = [3, 7, 14, 30, 50, 100];
-const STREAK_WORDS = ['Three days running. It is becoming a habit.', 'A whole week. Look at you go.', 'Two weeks without a gap.',
+const STREAK_WORDS = ['Three days running. It is becoming a habit.', 'A whole week. Look at you go.', 'Two weeks. Steady as you go.',
   'A month of showing up.', 'Fifty days. Quietly unstoppable.', 'One hundred days. Legendary.'];
 // A run of quick ticks sends a wave of light down the rest of the list: a soft band that fades in and out on
 // each card in turn. Opacity only, so no card is repainted, and it leaves no class or style behind.

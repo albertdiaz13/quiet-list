@@ -4496,8 +4496,14 @@ function openRewards() {
   clearTimeout(note.leaving); note.hidden = true; note.removeAttribute('data-off');
   $('rewards-body').style.removeProperty('--note-room');
   renderRewards();
+  // The path is below the fold while the sheet rises from the bottom edge: it is filled in once the sheet's first
+  // frame is on the screen, so the frame that answers the tap lays out only the part that comes into view first.
+  // (Faded in, on a wide screen, or turned round on its way out, the whole sheet is in view: all there at once.)
+  const later = !wide.matches && !calm.matches && !rewardsDialog.classList.contains('leaving');
+  if (later) $('rw-path').replaceChildren(); else fillPath();
   openSheet(rewardsDialog);
   $('rewards-body').scrollTop = 0;
+  if (later) afterPaint(fillPath);
 }
 function renderRewards() {
   const total = sweptOf(state), to = progressTo(total), stars = starsAt(total), streak = streakOf(state), sweeps = cleanSweepsOf(state);
@@ -4509,6 +4515,8 @@ function renderRewards() {
   $('rw-stars').replaceChildren(icon('i-star'), el('span', '', plural(stars, 'gold star')));
   $('rw-sweeps').textContent = `${fmt(sweeps)} clean ${sweeps === 1 ? 'sweep' : 'sweeps'}`;
   $('rw-streak').textContent = streak ? `${streak}-day streak` : 'No streak yet';
+}
+function fillPath() {
   $('rw-path').replaceChildren(...PATH.map(rung => {
     const li = el('li', 'rung'); li.dataset.kind = rung.kind; li.dataset.id = rung.id;
     const main = el('button', 'rung-main'); main.type = 'button';

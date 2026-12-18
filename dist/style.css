@@ -243,6 +243,14 @@
     radial-gradient(90% 46% at 108% 104%, var(--glow-2, oklch(var(--glow-lc) calc(var(--h) + 36) / calc(var(--glow-strength) * 0.5))), transparent 68%),
     var(--bg);
 }
+/* What a chosen thing is washed with on the dark rooms (a Today chip, a due preset, a Repeat choice, a search match).
+   A warm colour thinned over a dark room is brown, khaki or olive, so the warmer the list's hue the more the wash
+   turns to light rather than pigment (as Black Gold's does); the colour stays in the rim. Cool hues keep theirs. */
+:root:is([data-theme="jewel"], [data-theme="noir"], [data-theme="neon"], [data-theme="aurora"], [data-theme="deepsea"]),
+:root:is([data-theme="jewel"], [data-theme="noir"], [data-theme="neon"], [data-theme="aurora"], [data-theme="deepsea"]) :is(.hue, :where(#list)) {
+  --fill-lc: 0.87 calc(var(--fill-c, 0.12) * (1 - 0.85 * max(0, cos((var(--accent-h, var(--h)) - 85) * 1deg))));
+}
+:root[data-theme="neon"] { --fill-c: 0.2; }
 :root[data-theme="aurora"], :root[data-theme="aurora"] .hue, :root[data-theme="aurora"] :where(#list) {
   --room:
     radial-gradient(120% 55% at 0% 0%, oklch(0.55 0.14 165 / 0.36), transparent 62%),

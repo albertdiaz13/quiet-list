@@ -5732,7 +5732,8 @@ const motionAutoBoot = async page => {
       await page.click('#open-settings'); await page.waitForTimeout(400);
       await page.click('#fine-tune');
       assert.equal(await page.isVisible('#theme-choice'), true, 'open at once');
-      assert.equal(await page.evaluate(() => document.getAnimations().filter(a => a.effect?.target?.closest?.('#settings-body')).length), 0, 'nothing moves');
+      assert.deepEqual(await page.evaluate(() => document.getAnimations().filter(a => a.effect?.target?.closest?.('#settings-body') && !/color/.test(a.transitionProperty ?? ''))
+        .map(a => `${a.constructor.name} ${a.transitionProperty ?? a.animationName ?? ''} ${a.effect.target.id || a.effect.target.className}`)), [], 'nothing moves (a colour under the pointer may change)');
       await page.click('#fine-tune');
       assert.equal(await page.isVisible('#theme-choice'), false, 'and gone at once');
       await page.click('#look-aurora', { force: true }); await page.waitForTimeout(200);

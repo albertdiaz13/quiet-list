@@ -970,14 +970,15 @@ summary { min-height: 44px; display: flex; align-items: center; cursor: pointer;
 .disclose small { font-size: 0.8125rem; font-weight: 400; color: var(--muted); overflow-wrap: anywhere; }
 .disclose::after {
   content: ""; flex: none; width: 8px; height: 8px; margin: 0 6px 0 0; border: solid var(--muted); border-width: 0 2.4px 2.4px 0;
-  transform: rotate(-45deg); transition: transform var(--t-quick) var(--ease-out);
+  transform: rotate(-45deg);
 }
 .disclose[aria-expanded="true"]::after { transform: rotate(45deg) translate(-2px, -2px); }
+@media (prefers-reduced-motion: no-preference) { :is(.disclose, #about summary)::after { transition: transform var(--t-quick) var(--ease-out); } }
 .row-btn.disclose { min-height: 60px; margin: 10px 0 8px; padding-block: 9px; }
 #advanced-title .disclose { min-height: 44px; font: inherit; }
 #about summary { justify-content: space-between; list-style: none; }      /* (the help in About opens the same way, with the same chevron) */
 #about summary::-webkit-details-marker { display: none; }
-#about summary::after { content: ""; width: 8px; height: 8px; margin-right: 20px; border: solid currentColor; border-width: 0 2.4px 2.4px 0; transform: rotate(-45deg); transition: transform var(--t-quick) var(--ease-out); }
+#about summary::after { content: ""; width: 8px; height: 8px; margin-right: 20px; border: solid currentColor; border-width: 0 2.4px 2.4px 0; transform: rotate(-45deg); }
 #about details[open] > summary::after { transform: rotate(45deg) translate(-2px, -2px); }
 .unfold { padding-bottom: 2px; }
 /* The ready-made looks: each one a small picture of the app in it (its room, a list's header, three task cards in its

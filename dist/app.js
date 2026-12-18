@@ -2661,14 +2661,12 @@ function doneLeaving() {
      scroll is switched off for as long as the pull lasts; where it has carried the list past the end itself
      (iPhone's rubber band), that is measured each frame and taken off what is drawn here.
    A pull is slower than a scroll, and that is how the two are told apart: a scroll that arrives at the end at
-   speed starts no pull until the finger slows, a flick going by never arms it, and letting go sweeps only once
-   "Release to sweep" has really been on show. What arms it is how far the finger has gone past the end, never
-   what was drawn, so it is the same every time. */
+   speed starts no pull until the finger slows, and a flick going by never arms it. Once it has armed, with the
+   accent pill, the sound and the tick all saying "Release to sweep", letting go sweeps, however briskly the finger
+   lifts. What arms it is how far the finger has gone past the end, never what was drawn, so it is the same every time. */
 const PUSH_SLOP = 6;              // px past the end before the list follows: small, so the scroll is declined before the phone claims the touch
 const PUSH_BACK = 16;             // px the finger must come back before an armed pull lets go again
 const PUSH_PACE = 0.45;           // px per ms: faster than this the finger is scrolling or flicking, not pulling
-const PUSH_REST = 0.2;            // px per ms: at or under this as it lifts, the finger had settled
-const PUSH_SEEN = [60, 150];      // ms "Release to sweep" must have been on show for letting go to count: with the finger settled, and with it still on the move
 const GLIDE = { duration: 440, easing: 'cubic-bezier(0.32, 0.72, 0, 1)' };         // the list coming home after a pull: quick off the mark, soft landing
 const CLOSE = { duration: 500, easing: 'cubic-bezier(0.5, 0, 0.12, 1)' };          // the list closing up after a sweep: it gives the rows a moment to leave first
 const pushEl = $('push'), pushFill = pushEl.querySelector('.push-fill'), pushGlyph = pushEl.querySelector('.push-glyph');
@@ -2676,7 +2674,7 @@ const pushEl = $('push'), pushFill = pushEl.querySelector('.push-fill'), pushGly
 // have pulls of their own (down to add, up to sweep), so the system's effect is off for it. (iPhone's rubber band
 // stays: it shows in the scroll position, and is allowed for below.)
 if (/Android/.test(navigator.userAgent)) scroller.style.overscrollBehaviorY = 'none';
-let push = null;                  // the touch being watched: { x, y, edge, scrolled, track, active, base, travel, far, shown, end, limit, armAt, armed, since, frame, wait }
+let push = null;                  // the touch being watched: { x, y, edge, scrolled, track, active, base, travel, far, shown, end, limit, armAt, armed, frame, wait }
 let pushHome = null;              // the list gliding to rest after a pull or a sweep, so a new pull can catch it on the way
 const sweepable = () => current().tasks.filter(t => t.done).length;
 // Words being typed hold the pull off. A field only waiting for the next entry does not: "Add a thought" (it keeps its
@@ -2703,7 +2701,7 @@ function pushPace(track, now) {
 // With no move to say so, the finger has stopped once it has been quiet for three of its usual gaps between moves (40ms at least).
 const pushQuiet = track => performance.now() - track.at(-1)[0] >= Math.max(40, 3 * (track.at(-1)[0] - track[0][0]) / (track.length - 1));
 // A touch to keep an eye on. `edge` is where the finger was when the list ran out (null while it still has more to show).
-const pushWatch = (touch, track, edge) => ({ x: touch.clientX, y: touch.clientY, edge, scrolled: edge == null, track, active: false, armed: false, since: 0, travel: 0, far: 0, shown: 0, frame: 0, wait: 0 });
+const pushWatch = (touch, track, edge) => ({ x: touch.clientX, y: touch.clientY, edge, scrolled: edge == null, track, active: false, armed: false, travel: 0, far: 0, shown: 0, frame: 0, wait: 0 });
 
 // The pill's words, for the real pull and for the gesture demo alike.
 function pushWords(count) {
@@ -2731,7 +2729,6 @@ function pushArm(now = null) {
   if (far && !push.armed) push.wait = setTimeout(pushArm, 20);       // the finger may simply stop, and no move would say so: look again shortly
   const stage = !releaseHint.hidden ? 'yield' : push.armed ? 'armed' : 'pull';
   if (stage === pushEl.dataset.stage) return;
-  push.since = now ?? performance.now();
   pushStage(stage);
   if (stage === 'armed') { haptics.play('tick'); sound.play('arm'); announce(`Release to sweep ${plural(sweepable(), 'done task')}.`); }
   push.frame ||= requestAnimationFrame(paintPush);
@@ -2773,16 +2770,16 @@ function startPush() {
   pushStage('pull');
 }
 // how: 'release' (the finger lifted), 'back' (it came back and on down: a scroll again), 'cancel' (the touch was taken away, or a second finger landed)
-function endPush(how, now = performance.now()) {
+function endPush(how) {
   const done = push;
   push = null;
   if (!done?.active) return;
   cancelAnimationFrame(done.frame); clearTimeout(done.wait);
   gesture = null;
   listPane.classList.remove('pushing', 'held');
-  // Letting go sweeps only if "Release to sweep" has really been on show: a moment with the finger settled, longer if it was still on the move.
-  const seen = pushEl.dataset.stage === 'armed' ? now - done.since : 0;
-  const go = how === 'release' && seen >= PUSH_SEEN[pushPace(done.track, now) <= PUSH_REST ? 0 : 1];
+  // Armed means letting go sweeps, the moment it is armed: the pill, the sound and the tick have all said so. (A steady
+  // pull lifts while still on the move, a moment after it armed; a scroll or a flick never arms.)
+  const go = how === 'release' && pushEl.dataset.stage === 'armed';
   if (done.far > 12) suppressClick(scroller);
   pushStage(go ? 'sweep' : how === 'release' ? 'back' : how);
   pushEl.style.opacity = '0';
@@ -2825,7 +2822,7 @@ scroller.addEventListener('touchmove', event => {
   if (event.cancelable) event.preventDefault();
   const travel = push.base - y;
   if (travel < -2 * PUSH_SLOP) {                                     // back below where it began: a scroll again, and the same touch can pull again later
-    endPush('back', now);
+    endPush('back');
     push = pushWatch(touch, track, null);
     return;
   }
@@ -2834,7 +2831,7 @@ scroller.addEventListener('touchmove', event => {
   pushArm(now);
   push.frame ||= requestAnimationFrame(paintPush);
 }, { passive: false });
-scroller.addEventListener('touchend', event => { if (!event.touches.length) endPush('release', stamp(event)); });
+scroller.addEventListener('touchend', event => { if (!event.touches.length) endPush('release'); });
 scroller.addEventListener('touchcancel', () => endPush('cancel'));
 // The browser's own scroll can still move the list a moment after the finger's last move: draw again when it does.
 scroller.addEventListener('scroll', () => { if (push?.active) push.frame ||= requestAnimationFrame(paintPush); }, { passive: true });

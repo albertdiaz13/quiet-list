@@ -3209,14 +3209,12 @@ const pullOrScroll = async page => {
     await stroke(page, x, up([0, 0], [ms, travel]), { hz: 20 });
     await untouched(`a coarse ${travel}px flick from ${before}px short of the end`);
   }
-  // armed only as the finger lifts: "Release to sweep" was never really on show, so nothing is swept
+  // armed just as the finger lifts: it said "Release to sweep", with its sound and tick, so letting go sweeps
   const armAt = await page.evaluate(() => Math.max(72, Math.min(120, document.getElementById('scroller').clientHeight * 0.16)));
   await shortOfEnd(0);
   await stroke(page, x, up([0, 0], [(armAt + 10) * 5, armAt + 10]));                 // a slow, even pull that lifts 20ms past the stop
-  assert.equal((await stages()).at(-1), 'back', 'let go the instant it armed: it goes back');
-  assert.deepEqual(await doneCounts(page), [6, 3, 0, 0]);
-  assert.equal(await page.isVisible('#toast'), false);
-  await cues(page);
+  await swept('let go the instant it armed: what it said it would do, it does', [0, 3, 0, 0]);
+  await shortOfEnd(0);
   // pulls that settle do sweep: slowing to a stop and held a beat; brisk, stopped, held; and in one motion that slows as it goes
   await stroke(page, x, up([0, 0], [350, 140], [500, 140]), { slowing: true }); await swept('a pull that slows to a stop and is held', [0, 3, 0, 0]);
   await shortOfEnd(0);
@@ -8347,6 +8345,51 @@ const bvMarks = async page => {
     assert.deepEqual(await cueNames(page), ['done']);
     await cdp.detach();
   });
+
+  // [z-final-b] The owner's asks, met together as a daily user meets them on a phone.
+  // "Swipe up to clear should appear consistently": what says "Release to sweep" (the accent pill, its sound and its
+  // tick) sweeps when the finger lifts, at every everyday pace, steady all the way and lifted at once included. A
+  // flick at the end still neither arms nor sweeps.
+  const zfbPulls = async page => {
+    await page.evaluate(() => {
+      window.__push = []; window.__buzz = [];
+      document.addEventListener('quiet:push', e => window.__push.push(e.detail.stage));
+      navigator.vibrate = pattern => { window.__buzz.push(pattern); return true; };
+    });
+    const stages = () => page.evaluate(() => window.__push.splice(0));
+    const buzzes = () => page.evaluate(() => window.__buzz.splice(0));
+    const heard = async () => (await cues(page)).map(cue => cue.replace(':skipped', '')).filter(cue => /^(arm|sweep)$/.test(cue));
+    const x = 195, low = page.viewportSize().height - 120;
+    const toEnd = async () => { await page.evaluate(() => { const s = document.getElementById('scroller'); s.scrollTop = s.scrollHeight; }); await page.waitForTimeout(250); };
+    await cues(page); await stages(); await buzzes();
+    for (const [label, path, slowing] of [
+      ['a steady 140px pull over half a second, lifted at once', [[0, 0], [500, 140]], false],
+      ['a steady 160px pull over 400ms, lifted at once', [[0, 0], [400, 160]], false],
+      ['a moderate 130px pull over 450ms, lifted at once', [[0, 0], [450, 130]], false],
+      ['a brisk pull that eases, 200px in 300ms', [[0, 0], [300, 200]], true],
+    ]) {
+      await toEnd();
+      await stroke(page, x, path.map(([at, by]) => [at, low - by]), { slowing });
+      assert.deepEqual(await stages(), ['pull', 'armed', 'sweep'], `${label}: it arms and, let go, it sweeps`);
+      assert.deepEqual(await heard(), ['arm', 'sweep'], `${label}: the arming tick, then the sweep`);
+      assert.equal((await buzzes())[0], 6, `${label}: the phone's one tick as it armed`);
+      assert.deepEqual(await doneCounts(page), [0, 3, 0, 0], `${label}: the done tasks are swept`);
+      assert.match(await page.textContent('#toast-text'), /^Swept 6 done tasks$/);
+      await page.tap('#toast-undo'); await page.waitForTimeout(500);
+      assert.deepEqual(await doneCounts(page), [6, 3, 0, 0], `${label}: Undo`);
+      await page.evaluate(() => { document.getElementById('toast').hidden = true; });
+      await cues(page); await stages(); await buzzes();
+    }
+    await toEnd();
+    await stroke(page, x, [[0, low], [150, low - 220]]);
+    const flick = await stages();
+    assert.ok(!flick.includes('armed') && !flick.includes('sweep'), `a flick at the end neither arms nor sweeps (${flick})`);
+    assert.deepEqual(await heard(), [], 'and makes no sound');
+    assert.deepEqual(await doneCounts(page), [6, 3, 0, 0]);
+  };
+  await run('[z-final-b] Pull up to sweep: every everyday pull that says "Release to sweep" sweeps, steady and lifted at once too; a flick never arms (iPhone 13)', { ...devices['iPhone 13'], fixture: gestureData() }, zfbPulls);
+  await run('[z-final-b] Pull up to sweep at everyday paces (Pixel 7)', { ...devices['Pixel 7'], fixture: gestureData() }, zfbPulls);
+  await run('[z-final-b] Pull up to sweep at everyday paces (iPhone 13, Reduce Motion)', { ...devices['iPhone 13'], reducedMotion: 'reduce', fixture: gestureData() }, zfbPulls);
 
   if (!process.env.ONLY || /account|sync/i.test(process.env.ONLY)) await accountFlows();
   running.server.close(); previewServer.close();

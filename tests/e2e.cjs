@@ -7848,6 +7848,144 @@ const bvMarks = async page => {
     assert.deepEqual((await titles(page)).slice(1), ['Sample big A', 'Sample big B'], 'and they stay on screen');
     assert.equal(await page.evaluate(() => localStorage.getItem('quiet-list-v1')), local, 'the browser\'s own lists are untouched');
   });
+  /* ---------- final pass, looks: every theme on every screen ---------- */
+  // Any colour the page can show, as OKLCH (the browser converts it).
+  const zlOklch = (page, color) => page.evaluate(color => {
+    const probe = document.createElement('i'); probe.style.color = `oklch(from ${color} l c h)`; document.body.append(probe);
+    const seen = getComputedStyle(probe).color; probe.remove();
+    const m = /oklch\(([\d.]+)%? ([\d.]+) ([\d.none]+)/.exec(seen); return m ? { l: +m[1], c: +m[2], h: m[3] === 'none' ? 0 : +m[3] } : null;
+  }, color);
+  const zlTheme = (page, prefs) => page.evaluate(prefs => localStorage.setItem('quiet-list-ui', JSON.stringify({ ...JSON.parse(localStorage.getItem('quiet-list-ui') || '{}'), ...prefs })), prefs);
+  // A fresh load at `hash`, so the look just stored is the one the app opens in.
+  let zlLoads = 0; // a fresh query each time, so a new route (and the prefs just stored) is a real page load, never only a hash change
+  const zlGo = async (page, route, ready = '#app') => { const [query, hash] = route.startsWith('?') ? route.split('#') : ['', route.slice(1)]; await page.goto(base + '/' + (query ? query + '&' : '?') + 'zl=' + (++zlLoads) + '#' + hash); await page.waitForSelector(ready); await page.waitForTimeout(400); };
+  const zlIcons = { ...rewardData({ open: 3, done: 2, stats: { swept: 2000 } }) };
+  zlIcons.lists = zlIcons.lists.map((l, i) => (i === 1 ? { ...l, icon: '🌱' } : l));
+  await run('[z-looks] A button not ready yet is a quiet well in every theme, never a drained (khaki) accent; Cancel stays beside it at 320px and the largest text', { ...devices['iPhone SE'], viewport: { width: 320, height: 568 }, fixture: rewardData({ stats: { swept: 2000 } }) }, async page => {
+    for (const theme of THEMES) {
+      await zlTheme(page, { theme, size: 'xl' });
+      await zlGo(page, '?shortcut=bring#overview', '#bring-dialog[open]');
+      const look = await page.evaluate(() => {
+        const go = document.getElementById('bring-go'), cancel = document.getElementById('bring-cancel'), foot = go.closest('.sheet-foot'), style = getComputedStyle(go);
+        const g = go.getBoundingClientRect(), c = cancel.getBoundingClientRect(), f = foot.getBoundingClientRect();
+        // a danger button waiting the same way (Delete my account before its password) waits in the same well, not in full red
+        const danger = Object.assign(document.createElement('button'), { className: 'solid-btn danger', disabled: true }); foot.append(danger);
+        const waits = ['backgroundColor', 'color'].every(k => getComputedStyle(danger)[k] === style[k]) && getComputedStyle(danger).getPropertyValue('--ready') === '0'; danger.remove();
+        return { disabled: go.disabled, filter: style.filter, ready: style.getPropertyValue('--ready'), sameRow: Math.abs(g.top - c.top) < 2, waits, right: Math.round(f.right - g.right), at: [g.left + 6, g.top + g.height / 2, f.left + 6, f.top + 6] };
+      });
+      assert.deepEqual([look.disabled, look.filter, look.ready, look.sameRow, look.waits], [true, 'none', '0', true, true], `${theme}: not the accent drained of colour, a waiting danger button the same well, and Cancel shares its row (${JSON.stringify(look)})`);
+      assert.ok(look.right <= 20, `${theme}: the pair keeps to the right (${look.right}px)`);
+      const [button, footer] = [await zlOklch(page, await bvPixel(page, look.at[0], look.at[1])), await zlOklch(page, await bvPixel(page, look.at[2], look.at[3]))];
+      assert.ok(Math.abs(button.l - footer.l) <= 0.12, `${theme}: a quiet well, close to the footer it sits on, not a mid-tone slab (${JSON.stringify({ button, footer })})`);
+    }
+    // as it wakes, its colour blooms in over the well (frame by frame), rather than snapping on
+    const wake = await page.evaluate(async () => {
+      const go = document.getElementById('bring-go'), text = document.getElementById('bring-text'), seen = [];
+      text.value = 'Sample trip\n- [ ] Sample pack bags\n\n# Sample house\n- [ ] Sample fix tap'; text.dispatchEvent(new Event('input', { bubbles: true }));
+      for (const t0 = performance.now(); performance.now() - t0 < 500;) { await new Promise(r => requestAnimationFrame(r)); seen.push(+getComputedStyle(go).getPropertyValue('--ready')); }
+      return seen;
+    });
+    assert.ok(wake.some(v => v > 0.05 && v < 0.95) && wake.at(-1) === 1, `the button's colour fades in as it wakes (${wake.map(v => v.toFixed(2))})`);
+    // looking it over, Back keeps its row beside the main button: the footer is one row and the preview keeps the height
+    await page.evaluate(() => document.getElementById('bring-go').click()); await page.waitForSelector('#bring-back:not([hidden])'); await page.waitForTimeout(400);
+    const row = await page.$$eval('#bring-dialog .sheet-foot button:not([hidden])', nodes => nodes.map(n => Math.round(n.getBoundingClientRect().top)));
+    assert.ok(row.length >= 2 && new Set(row).size === 1, `Back and Bring in share one row at 320px and the largest text (${row})`);
+    // Choose three keeps its pair too
+    await zlGo(page, '#list-' + (await stored(page)).lists[0].id, '#open .row');
+    await page.evaluate(() => document.getElementById('focus-open').click()); await page.waitForSelector('#focus-pick-dialog[open]'); await page.waitForTimeout(400);
+    const pair = await page.$$eval('#focus-pick-dialog .sheet-foot button', nodes => nodes.map(n => Math.round(n.getBoundingClientRect().top)));
+    assert.equal(new Set(pair).size, 1, `Cancel and Start share a row (${pair})`);
+  });
+  const zlCountLines = async page => {
+    const sizes = page.viewportSize().width > 900 ? ['m'] : ['m', 'xl'];
+    for (const [theme, size] of THEMES.slice(0, 1).concat('gilt').flatMap(t => sizes.map(s => [t, s]))) {
+      await zlTheme(page, { theme, size });
+      for (const [i, what] of [[1, 'with an icon'], [0, 'without one']]) {
+        await zlGo(page, '#list-' + zlIcons.lists[i].id, '#open .row');
+        const at = await page.evaluate(() => {
+          const left = node => { const r = document.createRange(); r.selectNodeContents(node); return r.getClientRects()[0].left; };
+          const words = [...document.getElementById('count').childNodes].find(n => n.nodeType === 3 || n.nodeName === 'SPAN');
+          return { title: Math.round(left(document.getElementById('title'))), count: Math.round(left(words)) };
+        });
+        assert.ok(Math.abs(at.title - at.count) <= 2, `${theme}, text ${size}, a list ${what}: its count starts where its name does (${JSON.stringify(at)})`);
+      }
+    }
+  };
+  await run('[z-looks] An open list\'s count lines up under its name, with an icon or without, at every text size (phone)', { ...devices['iPhone 13'], viewport: { width: 390, height: 844 }, fixture: zlIcons }, zlCountLines);
+  await run('[z-looks] An open list\'s count lines up under its name (wide screen)', { viewport: { width: 1280, height: 800 }, fixture: zlIcons }, zlCountLines);
+  await run('[z-looks] Warm pale rooms: reward rings in the accent, an evening toast, rosy chips; a finished card in a card style clears instead of draining', { ...devices['iPhone 13'], viewport: { width: 390, height: 844 }, fixture: rewardData({ open: 3, done: 4, stats: { swept: 2000 } }) }, async page => {
+    const listId = (await stored(page)).lists[0].id;
+    for (const theme of ['light', 'sunset']) {
+      await zlTheme(page, { theme }); await zlGo(page, '#overview', '#lists .tile-row');
+      await page.tap('#open-rewards'); await page.waitForSelector('#rewards-dialog[open]'); await page.waitForTimeout(900);
+      const [ring, accent] = await page.evaluate(() => { const p = document.createElement('i'); p.style.color = 'var(--accent)'; document.getElementById('rewards-body').append(p); const a = getComputedStyle(p).color; p.remove(); return [getComputedStyle(document.querySelector('.rw-ring .ring-arc')).stroke, a]; });
+      assert.equal(ring, accent, `${theme}: the ring is the theme's own accent, never the ink (black, or brown)`);
+    }
+    for (const theme of ['sunset', 'blossom']) {
+      await zlTheme(page, { theme }); await zlGo(page, '#list-' + listId, '#open .row');
+      await page.tap('#clear-done'); await page.waitForSelector('#toast:not([data-off])'); await page.waitForTimeout(400);
+      const toast = await zlOklch(page, await page.evaluate(() => getComputedStyle(document.getElementById('toast')).backgroundColor));
+      assert.ok(toast.l < 0.35 && toast.c >= 0.05 && toast.h > 270 && toast.h < 335, `${theme}: the toast is the room's evening, not a brown pill (${JSON.stringify(toast)})`);
+      await page.keyboard.press('Control+z'); await page.waitForTimeout(600);
+      // a date chip is washed in the same breath of red as the field above it; inside a card style, in that style's own ink
+      const dueWash = () => page.evaluate(() => { const chip = Object.assign(document.createElement('button'), { className: 'due-chip' }); document.querySelector('#open .row .card').append(chip); const bg = getComputedStyle(chip).backgroundColor; chip.remove(); return bg; });
+      const due = await zlOklch(page, await dueWash());
+      assert.ok(due.c >= 0.1 && (due.h < 40 || due.h > 340), `${theme}: a date chip is rosy, not grey-taupe (${JSON.stringify(due)})`);
+      await page.evaluate(() => { document.documentElement.dataset.cards = 'ocean'; });
+      assert.ok((await zlOklch(page, await dueWash())).l > 0.9, `${theme}, ocean cards: a date chip is the card's own pale ink`);
+      await page.evaluate(() => { document.documentElement.dataset.cards = 'list'; });
+      await zlGo(page, '#overview', '#lists .tile-row');
+      const pulse = await zlOklch(page, await page.evaluate(() => getComputedStyle(document.querySelector('.pulse-chip')).backgroundColor));
+      assert.ok(pulse.c >= 0.1 && (pulse.h < 40 || pulse.h > 340), `${theme}: the Lists screen's chips are rosy, not tan (${JSON.stringify(pulse)})`);
+      await page.tap('#open-settings'); await page.waitForSelector('#settings-dialog[open]'); await page.waitForTimeout(500);
+      const chip = await zlOklch(page, await page.evaluate(() => getComputedStyle(document.querySelector('.pack-card')).backgroundColor));
+      assert.ok(chip.c >= 0.1 && (chip.h < 40 || chip.h > 340), `${theme}: a chip's well is a breath of the room's red, not the warm ink (taupe) (${JSON.stringify(chip)})`);
+      if (theme === 'sunset') {      // the room above a sheet (and a finale preview's stage) dims to dusk, not to khaki-brown
+        const scrim = await zlOklch(page, await page.evaluate(() => getComputedStyle(document.documentElement).getPropertyValue('--scrim')));
+        const dim = await zlOklch(page, await bvPixel(page, 6, 30));
+        assert.ok(scrim.h > 250 && scrim.h < 335 && scrim.c >= 0.08, `sunset: the scrim is dusk indigo (${JSON.stringify(scrim)})`);
+        assert.ok(!(dim.c >= 0.025 && dim.h > 40 && dim.h < 120), `sunset: the room under the scrim is not khaki (${JSON.stringify(dim)})`);
+      }
+    }
+    // card styles: a finished card goes pale on the light styles and deep on the dark ones, never drained of colour
+    await zlTheme(page, { theme: 'jewel' }); await zlGo(page, '#list-' + listId, '#open .row');
+    if (!(await page.isVisible('#done .row'))) { await page.tap('#done-toggle'); await page.waitForTimeout(500); }
+    for (const style of ['candy', 'ocean', 'sunset', 'mint', 'neon', 'paper']) {
+      await page.evaluate(style => { document.documentElement.dataset.cards = style; }, style); await page.waitForTimeout(150);
+      assert.equal(await page.evaluate(() => getComputedStyle(document.querySelector('#done .row .card')).filter), 'none', `${style}: a finished card keeps its colours`);
+      const seen = [];      // a spot on the open and the finished card clear of words and marks (left of the handle or bin)
+      for (const sel of ['#open .row .card', '#done .row .card']) {
+        const at = await page.evaluate(sel => { const card = document.querySelector(sel); card.scrollIntoView({ block: 'center' }); const r = card.getBoundingClientRect(); return [r.right - 70, r.top + 8]; }, sel);
+        await page.waitForTimeout(100);
+        seen.push(await zlOklch(page, await bvPixel(page, at[0], at[1])));
+      }
+      const lighter = !['ocean', 'neon'].includes(style);
+      assert.ok(lighter ? seen[1].l > seen[0].l : seen[1].l <= seen[0].l + 0.01, `${style}: a finished card clears toward its ${lighter ? 'pale' : 'deep'} end (${JSON.stringify(seen)})`);
+      if (style === 'sunset') assert.ok(seen[1].l > 0.85 && (seen[1].h < 60 || seen[1].h > 330), `sunset: a finished card is a pale peach, not khaki (${JSON.stringify(seen[1])})`);
+    }
+  });
+  // Chips are full targets: the date chip on a task, and the streak and count chips on the Lists screen, even stacked.
+  const zlDay = d => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+  const zlTargets = rewardData({ stats: { swept: 2000, days: Object.fromEntries(Array.from({ length: 9 }, (_, i) => [zlDay(new Date(Date.now() - (i + 1) * 864e5)), 2])) } });
+  zlTargets.lists[0].tasks[0] = { ...zlTargets.lists[0].tasks[0], due: { date: zlDay(new Date()) } };
+  const zlReach = (page, selector) => page.evaluate(selector => [...document.querySelectorAll(selector)].map(node => {
+    node.scrollIntoView({ block: 'center' });
+    const r = node.getBoundingClientRect(), cx = r.left + r.width / 2, cy = r.top + r.height / 2;
+    const hits = y => { const e = document.elementFromPoint(cx, y); return !!e && (e === node || node.contains(e)); };
+    let up = 0, down = 0; while (up < 40 && hits(cy - up - 1)) up++; while (down < 40 && hits(cy + down + 1)) down++;
+    return { top: Math.round(r.top), reach: up + down + 1 };
+  }), selector);
+  await run('[z-looks] Chips are full 44px targets: a task\'s date, and the streak and count chips on the Lists screen even when they stack (320px, largest text)', { ...devices['iPhone SE'], viewport: { width: 320, height: 568 }, fixture: zlTargets }, async page => {
+    await zlTheme(page, { size: 'xl' }); await zlGo(page, '#overview', '#lists .tile-row'); await page.waitForTimeout(500);
+    const chips = await zlReach(page, '#pulse .pulse-chip.streak, #tally-chip');
+    assert.equal(chips.length, 2, 'a streak chip and the count chip');
+    assert.notEqual(chips[0].top, chips[1].top, `at this size they stack, one above the other (${JSON.stringify(chips)})`);
+    for (const chip of chips) assert.ok(chip.reach >= 44, `each keeps a 44px target, not cut by the other (${JSON.stringify(chips)})`);
+    await zlGo(page, '#list-' + zlTargets.lists[0].id, '#open .row .due-chip');
+    const [due] = await zlReach(page, '#open .row .due-chip');
+    assert.ok(due.reach >= 44, `a task's date chip is a 44px target, not a 36px one with the task's words above and below (${JSON.stringify(due)})`);
+  });
+
   if (!process.env.ONLY || /account|sync/i.test(process.env.ONLY)) await accountFlows();
   running.server.close(); previewServer.close();
   for (const r of results) console.log(r.join('  '));

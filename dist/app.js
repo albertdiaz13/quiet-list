@@ -3401,6 +3401,8 @@ function syncStatus(status) {
   renderSyncLine(status);
   if (status.signedOut === wasSignedOut) return;
   wasSignedOut = status.signedOut;
+  // Said, not only shown: from now on what is changed here stays on this device until someone signs in again.
+  if (status.signedOut) announce(`Signed out of ${account?.username ?? 'your account'} on this device. Changes made here are kept on this device until you sign in again.`);
   if (status.signedOut && settingsDialog.open) { renderAccount(); renderReminders(); settingsStatus('This device has been signed out.'); }
 }
 // A small dot beside the app's name: nothing while all is synced; it pulses only after 600ms of waiting (a change that

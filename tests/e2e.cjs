@@ -5572,6 +5572,16 @@ const baSlowConnection = async page => {
   await waitFor(async () => /Signed out\./.test(await page.textContent('#settings-status')), 'signed out once the change has arrived');
   assert.ok(await onServer('The last word before signing out'), 'the change is in the account, not lost with the device copy');
   await page.context().unroute('**/api/ops');
+  // signed out from elsewhere: a screen reader is told, not only the line at the foot of the Lists screen
+  await page.fill('#login-name', 'ba-slow-sample'); await page.fill('#login-password', 'slow river lantern 27'); await page.click('#login-submit');
+  await page.waitForSelector('#account-in:not([hidden])');
+  if (await page.isVisible('#migrate-no')) await page.click('#migrate-no');
+  await closeSettings(page); await page.waitForTimeout(300);
+  await e2e.db.run("DELETE FROM sessions WHERE user_id = (SELECT id FROM users WHERE username = 'ba-slow-sample')");
+  await page.evaluate(() => window.dispatchEvent(new Event('focus')));
+  await waitFor(async () => /Signed out/.test(await page.textContent('#sync-line')), 'the device notices it is signed out');
+  await page.waitForTimeout(100);
+  assert.match(await page.textContent('#live'), /^Signed out of ba-slow-sample on this device\. Changes made here are kept on this device/, 'and says so to a screen reader');
 };
 
 // The help pages, opened offline on a phone that never opened them online, still show their logo; the manifest
@@ -5761,7 +5771,7 @@ const baListOptions = async page => {
   await run('Motion: Match phone opens in the phone\'s look before the stylesheet arrives', { ...devices['iPhone 13'], colorScheme: 'dark', theme: 'auto' }, motionAutoBoot);
   // [ba] data, sync, store, accessibility and copy
   await run('[ba] Two signed-out tabs: an Undo or an edit in one never deletes what the other added', desktop, baTwoTabs);
-  await run('[ba] Slow connection: Undo puts back everything it offered; signing out waits for changes on their way', desktop, baSlowConnection);
+  await run('[ba] Slow connection: Undo puts back everything it offered; signing out waits for changes on their way', { ...desktop, expected: /Failed to load resource: the server responded with a status of 401/ }, baSlowConnection);
   await run('[ba] Controls and counts say task, in the right number', { ...devices['iPhone 13'], fixture: baWordsDoc }, baTaskWords);
   await run('[ba] iPhone shell: invitation links are built on the real server\'s address', devices['iPhone 13'], baShellLinks);
   await run('[ba] List options on iPhone: no keyboard over the sheet, no pin switch', devices['iPhone 13'], baListOptions);

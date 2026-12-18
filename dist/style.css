@@ -1710,6 +1710,7 @@ fieldset:has(> .repeat-picks) { container-type: inline-size; }
 .pane.morphing { transition: none !important; transform: none !important; opacity: 1 !important; visibility: visible !important; background: none; }
 .pane.morphing > .bar { background: none !important; box-shadow: none !important; }
 .pane.morphing.folding.let-through { pointer-events: none; }          /* going back: the Lists screen underneath already takes every touch */
+.pane.morphing.folding.let-through #content { content-visibility: hidden; }    /* (its rows have faded: set aside, they are not restyled; script: letThrough) */
 /* (set a frame after Back is tapped, script: runMorph: inherited, it restyles every row, and no second touch comes that soon) */
 .pane.under { transition: none !important; transform: none !important; opacity: 1 !important; visibility: visible !important; }
 .pane.morphing, .pane.under { isolation: isolate; }                  /* each pane keeps its own layers: nothing of the screen underneath shows over the plate */

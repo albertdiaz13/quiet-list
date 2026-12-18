@@ -928,6 +928,7 @@ function recolourBar() {
 let staleHome = false, staleList = false, catchingUp = 0;
 const whenIdle = window.requestIdleCallback ? run => requestIdleCallback(run, { timeout: 500 }) : run => setTimeout(run, 200);
 function catchUp() {
+  if (morph) { catchingUp = whenIdle(catchUp); return; }      // (a list turning into its tile, or back: after it lands, never mid-move)
   catchingUp = 0;
   if (staleHome) { staleHome = false; renderHome(); }
   if (staleList) { staleList = false; renderList(); }
@@ -1033,7 +1034,7 @@ function sleepOffScreen() {
   }
 }
 // A long list's rows a screen or more out of view are passed over by styling and layout (style.css: .row.far), at
-// the height each was drawn at, from the moment the list starts folding away until it has opened again and the
+// the height each was drawn at, from the moment its rows have faded on the way back until it has opened again and the
 // page is still: leaving or waking, a long list then costs about as much as a short one. They are drawn again in
 // small steps once the list has landed (drawFar), so a screen reader finds every task as soon as nothing is moving.
 function passOverFar() {
@@ -1042,7 +1043,16 @@ function passOverFar() {
     const box = row.getBoundingClientRect();
     if (box.bottom < view.top - innerHeight || box.top > view.bottom + innerHeight) far.push([row, box.height]);
   }
-  for (const [row, height] of far) { row.style.containIntrinsicBlockSize = `${height}px`; row.classList.add('far'); }
+  return () => { for (const [row, height] of far) { row.style.containIntrinsicBlockSize = `${height}px`; row.classList.add('far'); } };
+}
+// The rows a folding list sets aside keep their place: the list is held at the height it was drawn at (its scroll
+// position with it), and the rows far from where it was left are marked to be passed over when it opens again,
+// once they are set aside (everything is read first; nothing set aside is styled now).
+function letThrough() {
+  const passOver = passOverFar(), height = content.offsetHeight;
+  content.style.containIntrinsicBlockSize = `${height}px`;
+  listPane.classList.add('let-through');
+  passOver();
 }
 function drawFar() {
   if (view !== 'list' && !wide.matches) return;
@@ -1172,7 +1182,6 @@ function runMorph(to, tileRow, place = null) {
   was?.stop();
   listPane.classList.add('morphing');
   listPane.classList.toggle('folding', !opening);
-  if (!opening) afterPaint(() => { if (!listPane.classList.contains('folding')) return; passOverFar(); listPane.classList.add('let-through'); });
   home.classList.add('under');
   place?.();
   // Both screens are now held still where they rest (neither is part-way through its own entrance), so both
@@ -1207,11 +1216,17 @@ function runMorph(to, tileRow, place = null) {
   ];
   // Around it, each from however visible it is now: opening, the header's own words wait until the title is nearly
   // home and the rows rise in (turned round, the list simply comes back); going back, they all go at once.
+  let rowsGone = null;
   around.forEach((node, i) => {
     const shown = now?.around[i];
     if (!opening) moves.push(node.animate([{ opacity: shown ?? 1 }, { opacity: 0 }], { duration: 80, easing: MOTION.out, fill: 'both' }));
     else if (node !== scroller || was) moves.push(node.animate([{ opacity: shown ?? 0 }, { opacity: 1 }], { duration: MOTION.quick, delay: node === scroller ? 0 : 140, fill: 'backwards' }));
+    if (!opening && node === scroller) rowsGone = moves.at(-1);
   });
+  // Going back, once the rows have faded the list lets touches through to the Lists screen and sets its rows aside
+  // (style.css: .let-through): nothing in it is styled again until it is shown. (Letting touches through restyles
+  // whatever is not set aside, which on a long list once cost a frame of a third of a second mid-fold at 4x.)
+  rowsGone?.finished.then(() => { if (morph?.plate === plate && listPane.classList.contains('folding')) letThrough(); }, () => {});
   const arriving = opening && !was ? arriveList(80) : [];
   let over = false;
   const stop = () => { over = true; for (const move of moves) move.cancel(); };
@@ -1224,6 +1239,7 @@ function runMorph(to, tileRow, place = null) {
     for (const node of listsEl.querySelectorAll('.is-source')) node.classList.remove('is-source');
     listPane.classList.add('gone');                   // (so the pane does not play its own exit now that the move has made it)
     listPane.classList.remove('morphing', 'folding', 'let-through');
+    content.style.containIntrinsicBlockSize = '';
     if (!opening) listPane.classList.toggle('asleep', offScreen(listPane));     // (in the same restyle: its rows are not restyled on the way)
     afterPaint(() => listPane.classList.remove('gone'));
     settleSoon(arriving);
@@ -2779,6 +2795,13 @@ scroller.addEventListener('touchcancel', () => endPush('cancel'));
 scroller.addEventListener('scroll', () => { if (push?.active) push.frame ||= requestAnimationFrame(paintPush); }, { passive: true });
 $('back').addEventListener('click', () => { if (document.activeElement?.matches?.('input, textarea')) document.activeElement.blur(); sound.play('back'); showHome({ fold: true }); });
 $('back').addEventListener('mousedown', event => event.preventDefault());   // keeps the keyboard from bouncing before the pane leaves
+// A finger coming down on Back wakes the Lists screen out of sight (it is styled and laid out while the finger is still
+// down), so the frame that answers the tap does not wait for it. A press that comes to nothing lets it sleep again.
+$('back').addEventListener('pointerdown', () => {
+  if (wide.matches || view !== 'list' || !home.classList.contains('asleep')) return;
+  home.classList.remove('asleep');
+  setTimeout(() => { if (view === 'list') sleepOffScreen(); }, 1000);
+});
 $('pager').addEventListener('click', event => {
   const dot = event.target.closest('button');
   if (!dot || dot.dataset.id === activeId) return;

@@ -4167,11 +4167,11 @@ const storePages = async page => {
   // every line of every page keeps its contrast, in the dark look and the light one (measured from the pixels, screen by screen)
   await page.setViewportSize({ width: 390, height: 844 });
   const lowest = { ratio: 99, where: '' }, faint = [];
-  for (const theme of ['jewel', 'light']) {
+  for (const theme of ['jewel', 'light', 'blossom', 'moonstone']) {           // (Blossom and Moonstone have their own look on these pages)
     await page.evaluate(theme => localStorage.setItem('quiet-list-ui', JSON.stringify({ ...JSON.parse(localStorage.getItem('quiet-list-ui') || '{}'), theme })), theme);
     for (const file of ['privacy.html', 'support.html', 'delete-account.html']) {
       await page.goto(`${base}/${file}`); await page.waitForSelector('h1'); await page.waitForTimeout(250);
-      assert.equal(await page.getAttribute('html', 'data-theme'), theme === 'light' ? 'light' : null);
+      assert.equal(await page.getAttribute('html', 'data-theme'), theme === 'jewel' ? null : theme);
       const height = await page.evaluate(() => document.documentElement.scrollHeight);
       let measured = 0;
       for (let y = 0; y < height; y += 640) {

@@ -2099,3 +2099,9 @@ dialog.sheet.leaving { z-index: 60; pointer-events: none; }
 .empty-next[hidden] { display: none; }
 .empty.unsettled .empty-next { opacity: 0; }
 .empty.settle .empty-next { animation: fade-in 0.6s ease-out 0.8s backwards; }
+/* Start here done with the person's own tasks still open: the next steps sit under them. */
+.empty-next.after-open { margin: 28px auto 8px; }
+@media (prefers-reduced-motion: no-preference) { .empty-next.after-open { animation: fade-in 0.5s ease-out 0.3s backwards; } }
+/* Settings, About: the Replay row sits one row-gap above the links, as if in the same stack. */
+.replay-stack { margin-bottom: 0; }
+.replay-stack + .stack { margin-top: 8px; }

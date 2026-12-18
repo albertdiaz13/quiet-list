@@ -5670,6 +5670,67 @@ const shareLinkArrival = async page => {
   assert.match(await page.textContent('#count'), /Shared by f1-sample-host/);
   assert.equal(await page.evaluate(() => [...document.querySelectorAll('#lists .tile-name')].some(n => n.textContent === 'Start here')), false, 'their first run is the shared list, not Start here');
 };
+// Doing what the second task asks (adding one's own) and leaving it open: sweeping the five still ends Start here,
+// with the clean-sweep card, its finale and Fireworks; the next steps then sit under the task that was added.
+const startHereOwnTask = async page => {
+  await page.addInitScript(WATCH_MOMENTS); await page.reload(); await page.waitForSelector('#open .row'); await page.waitForTimeout(450);
+  await page.tap('#fab'); await page.waitForTimeout(300);
+  await page.keyboard.type('Sample errand'); await page.keyboard.press('Enter'); await page.waitForTimeout(300);
+  await page.keyboard.press('Escape'); await page.waitForTimeout(400);
+  for (const text of START_HERE) { await page.locator('#open .row', { hasText: text }).locator('.check').tap(); await page.waitForTimeout(450); }
+  assert.deepEqual(await openTexts(page), ['Sample errand']);
+  assert.equal(await page.isVisible('#empty-next'), false, 'nothing offered before the sweep');
+  await heard(page);
+  await page.tap('#clear-done'); await page.waitForTimeout(1500);
+  let said = await heard(page);
+  assert.deepEqual([said.moments[0], said.finales], ['cleansweep', ['confetti']], 'the end of Start here is celebrated as a clean sweep is');
+  assert.deepEqual(await page.$eval('#sweep-card', card => [card.querySelector('.moment-title').textContent, card.querySelector('#sweep-count').textContent]),
+    ['Start here, done', 'What you added is still on the list']);
+  assert.deepEqual(await tallies(page), [5, 0], 'the tally counts only a real clean sweep');
+  await page.tap('#sweep-card'); await page.waitForTimeout(600);
+  assert.deepEqual([await page.isVisible('#unlock-card'), await page.textContent('#unlock-title')], [true, 'Fireworks']);
+  await page.tap('#unlock-later'); await page.waitForTimeout(2500);
+  assert.deepEqual(await openTexts(page), ['Sample errand'], 'the task that was added stays, open');
+  assert.deepEqual(await page.$$eval('#empty-next button', b => b.filter(n => n.offsetParent).map(n => n.textContent)), ['Make your first list', 'See an example'], 'the next steps, under it');
+  const [row, next] = [await boxOf(page, '#open .row'), await boxOf(page, '#empty-next')];
+  assert.ok(next.top > row.bottom, 'below the open task');
+  await layoutChecks(page);
+  // a plain clean sweep afterwards is called one again
+  await page.tap('#open .row .check'); await page.waitForTimeout(450); await heard(page);
+  await page.tap('#clear-done'); await page.waitForTimeout(1500);
+  assert.equal(await page.$eval('#sweep-card .moment-title', n => n.textContent), 'Clean sweep');
+  assert.deepEqual(await tallies(page), [6, 1]);
+};
+// Replay never makes a second Start here: the one there comes back to the top with its teaching tasks open again
+// (any swept away are put back), its hints from the start. "See an example" never adds lists already there.
+const replayKeepsOne = async page => {
+  await page.addInitScript(HINT_LOG); await page.reload(); await page.waitForSelector('#open .row'); await page.waitForTimeout(300);
+  const replay = async () => {
+    await page.evaluate(() => document.getElementById('back').click()); await page.waitForTimeout(600);
+    await page.tap('#open-settings'); await page.waitForTimeout(500);
+    await page.locator('#replay-welcome').scrollIntoViewIfNeeded(); await page.tap('#replay-welcome'); await page.waitForTimeout(900);
+  };
+  await replay();
+  assert.equal(await title(page), 'Start here');
+  const once = await tileNames(page);
+  assert.equal(once.filter(name => name === 'Start here').length, 1);
+  // the first done and swept, then Replay again: still one, with the first back at the top and nothing done
+  await page.tap('#open .row:nth-child(1) .check'); await page.waitForTimeout(450);
+  await page.tap('#clear-done'); await page.waitForTimeout(1200);
+  await replay();
+  assert.equal(await title(page), 'Start here');
+  assert.deepEqual(await openTexts(page), START_HERE, 'all five open again, in order');
+  assert.deepEqual(await tileNames(page), once, 'no second Start here');
+  assert.equal((await stored(page)).lists.filter(l => l.name === 'Start here').length, 1);
+  assert.deepEqual((await welcomePrefs(page)).hinted ?? [], []);
+  await waitFor(async () => (await page.evaluate(() => window.__hints.length)) > 0, 'its hints play again', 5000);
+  // finished and swept clean: the sample lists are already here, so only a list of one's own is offered
+  for (let i = 0; i < 5; i++) { await page.tap('#open .row:nth-child(1) .check'); await page.waitForTimeout(400); }
+  await page.tap('#clear-done'); await page.waitForTimeout(1500);
+  await page.tap('#sweep-card').catch(() => {}); await page.waitForTimeout(600);
+  await page.tap('#unlock-later').catch(() => {}); await page.waitForTimeout(2500);
+  assert.deepEqual(await page.$$eval('#empty-next button', b => b.filter(n => n.offsetParent).map(n => n.textContent)), ['Make a new list']);
+};
 // ---- end of [f1] ----
 
 (async () => {
@@ -5804,6 +5865,8 @@ const shareLinkArrival = async page => {
   await run('[f1] A device that has used the app never sees Start here', devices['iPhone 13'], savedDataNoWelcome);
   await run('[f1] A device with saved lists never sees Start here', { ...devices['Pixel 7'], firstRun: true, fixture: gestureData() }, savedDataNoWelcome);
   await run('[f1] Settings, About: Replay the welcome puts Start here at the top, beside what is there', devices['iPhone 13'], replayWelcome);
+  await run('[f1] First run: adding your own task still ends Start here with the card, the finale and Fireworks; next steps under it', { ...devices['iPhone 13'], firstRun: true }, startHereOwnTask);
+  await run('[f1] Replay the welcome never makes a second Start here; See an example never adds lists already there', devices['iPhone 13'], replayKeepsOne);
   if (!process.env.ONLY || new RegExp(process.env.ONLY, 'i').test('[f1] Share-link arrival')) {
     await run('[f1] Share-link arrival: a new phone opens the invitation and lands in the shared list', { ...devices['Pixel 7'], firstRun: true }, shareLinkArrival, '/#join-' + await f1Invite());
   }

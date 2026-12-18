@@ -1902,7 +1902,7 @@ function ghostPane(list) {
     empty.append(art, el('h2', '', title), el('p', '', text));
     ghostNext(empty, list);
     body.append(empty);
-  }
+  } else ghostNext(body, list);
   if (done.length) {
     const wrap = el('section'), head = el('div', 'done-head');
     const toggle = el('button', 'done-toggle', `${done.length} done`); toggle.setAttribute('aria-expanded', String(doneOpen));
@@ -2341,7 +2341,7 @@ $('clear-done').addEventListener('click', () => { if (sweepDone(current().id)) $
 // `tile`: swept from the Lists screen (the row that was swiped, or true from the keyboard); `pill`: by pulling up.
 function sweepDone(listId, { tile = null, pill = false } = {}) {
   const list = state.lists.find(l => l.id === listId);
-  const { count, clean } = sweepOf(list);
+  const { count, clean, finish } = sweepOf(list);
   if (!count) return false;
   const before = sweptOf(state);
   const ops = [{ type: 'clear_done', listId }];
@@ -2358,7 +2358,7 @@ function sweepDone(listId, { tile = null, pill = false } = {}) {
   if (clean && !calm.matches && list === current()) $('empty').classList.add('unsettled');
   if (onShow) leave?.(settleContent(was, CLOSE));
   if (tile) closeSwept(listId, tile);
-  const won = { count: total - before, clean, before, total, counted: total > before, unlocked: earnedBetween(before, total), star: starsAt(total) > starsAt(before), sweeps: cleanSweepsOf(state) };
+  const won = { count: total - before, clean, finish, before, total, counted: total > before, unlocked: earnedBetween(before, total), star: starsAt(total) > starsAt(before), sweeps: cleanSweepsOf(state) };
   unshown.push(...won.unlocked);
   document.dispatchEvent(new CustomEvent('quiet:sweep', { detail: { listId, count, clean, counted: won.counted, total } }));
   // The celebration starts a frame behind the list's own answer, so it cannot hold that up.
@@ -2368,10 +2368,13 @@ function sweepDone(listId, { tile = null, pill = false } = {}) {
 // What a sweep of this list would take: how many done tasks, and whether it would be a clean sweep (nothing left
 // open, and something to count: a guest's sweep tidies and earns nothing, and a task counts only the first time
 // it is swept, not again after coming back from Recently deleted).
+// Start here ends when its last teaching task is swept, whatever the person has added beside them (its second task
+// asks for that): that sweep is celebrated as a clean sweep is (`finish`), though the tally counts only a real one.
 function sweepOf(list) {
   const done = list?.tasks.filter(t => t.done) ?? [];
   const counts = !isGuest(list) && done.some(t => t.swept !== true);
-  return { count: done.length, clean: counts && done.length === list.tasks.length };
+  const finish = counts && done.length < list.tasks.length && welcomeEnds(list);
+  return { count: done.length, clean: counts && (done.length === list.tasks.length || finish), finish };
 }
 // The sound and the tap of a sweep: a longer brush for more tasks, and for a clean sweep its own chord and pattern.
 const sweepCue = (count, clean) => { sound.play(clean ? 'cleansweep' : 'sweep', { count }); buzz(clean ? [14, 70, 14, 70, 34] : 22); };
@@ -4364,7 +4367,8 @@ function showCleanSweep(list, won) {
   const was = progressTo(won.before), now = progressTo(won.total), reached = won.unlocked.length > 0;
   const share = reached || won.star ? 1 : now.share;
   sayNews($('sweep-next'), won.news.length ? unlockedWords(won.news) : won.star ? STAR_WORDS : toNext(won.total), won.star);
-  $('sweep-count').textContent = won.sweeps === 1 ? 'Your first clean sweep' : `${fmt(won.sweeps)} clean sweeps`;
+  $('sweep-count').textContent = won.finish ? 'What you added is still on the list' : won.sweeps === 1 ? 'Your first clean sweep' : `${fmt(won.sweeps)} clean sweeps`;
+  sweepCard.querySelector('.moment-title').textContent = won.finish ? 'Start here, done' : 'Clean sweep';
   sweepCard.toggleAttribute('data-star', won.star);
   sweepCard.classList.remove('landed');
   tint($('sweep-plus'), list.color);
@@ -4392,7 +4396,7 @@ function showCleanSweep(list, won) {
   fitTotal($('sweep-total'), won.total); $('sweep-total').textContent = fmt(won.before);
   setShare($('sweep-arc'), was.next === now.next || reached ? was.share : 0);
   pendingUnlock = won.news.length ? won.news : null;
-  announce(`Clean sweep. ${clearedWords(won.count)}, ${fmt(won.total)} in all. ${sentence($('sweep-next').textContent)}`);
+  announce(`${won.finish ? 'Start here, done' : 'Clean sweep'}. ${clearedWords(won.count)}, ${fmt(won.total)} in all. ${sentence($('sweep-next').textContent)}`);
   if (calm.matches) { open(); land(); } else { later(ENTER, open); later(CHORD, land); }
   later(pendingUnlock ? 2700 : calm.matches ? 5200 : 4400, nextMoment);
 }
@@ -5458,7 +5462,8 @@ function playHint() {
     || performance.now() - touchedAt < (fingersDown.size ? 8000 : HINT_PAUSE)) { hintTimer = setTimeout(playHint, HINT_PAUSE); return; }
   const li = openEl.querySelector(`.row[data-id="${CSS.escape(next.task.id)}"]`);
   const box = li?.getBoundingClientRect(), frame = scroller.getBoundingClientRect();
-  if (!li || box.top < frame.top || box.bottom > frame.bottom) return;          // out of sight: it waits for the next change
+  const middle = box && (box.top + box.bottom) / 2;
+  if (!li || middle < frame.top || middle > frame.bottom) return;          // out of sight: it waits for the next change
   prefs.welcome.hinted = [...(prefs.welcome.hinted ?? []), next.kind];
   savePrefs();
   showHint(li, next.kind);
@@ -5553,19 +5558,28 @@ function markWelcome(list) {
   }
 }
 
-// Swept clean, Start here offers what comes next: a list of one's own, or the examples (once; Undo offers them again).
-const welcomeQuiet = list => isStartHere(list) && emptyKind(list) === 'quiet';
+// Start here is done once none of its teaching tasks is left (swept, or put away): it then offers what comes next,
+// a list of one's own or the examples (once; Undo offers them again): under the person's own tasks, if any are open.
+const teaching = list => list.tasks.filter(t => hintKind(t.id));
+const welcomeQuiet = list => isStartHere(list) && !teaching(list).length;
+// A sweep of it that takes the last of them.
+const welcomeEnds = list => isStartHere(list) && teaching(list).length > 0 && teaching(list).every(t => t.done);
 function fillNext(node, list) {
   node.hidden = !welcomeQuiet(list);
   if (node.hidden) return;
   const examples = prefs.welcome.examples ?? [];
   const others = state.lists.filter(l => !isStartHere(l) && !examples.includes(l.id) && !isGuest(l)).length;
   node.querySelector('.first-list').textContent = others ? 'Make a new list' : 'Make your first list';
-  node.querySelector('.see-example').hidden = examples.some(id => state.lists.some(l => l.id === id));
+  node.querySelector('.see-example').hidden = !examplesNew().length;
 }
+// The example lists not already here: none twice, whether "See an example" added them or they were here already
+// (the single-file preview opens on them).
+const examplesNew = () => example().filter(list => !state.lists.some(l => l.name === list.name));
 // Called from each drawing of the open list.
 function welcomeRest(list) {
-  fillNext($('empty-next'), list);
+  const next = $('empty-next'), below = list.tasks.some(t => !t.done);
+  if (below !== next.classList.contains('after-open')) { next.classList.toggle('after-open', below); (below ? $('open') : $('empty-text')).after(next); }
+  fillNext(next, list);
   markWelcome(list);
   hintSoon();
 }
@@ -5575,29 +5589,48 @@ function ghostNext(empty, list) {
   const next = $('empty-next').cloneNode(true);
   for (const node of [next, ...next.querySelectorAll('[id]')]) node.removeAttribute('id');
   for (const button of next.querySelectorAll('button')) button.tabIndex = -1;
+  next.classList.toggle('after-open', list.tasks.some(t => !t.done));
   fillNext(next, list);
   empty.append(next);
 }
 $('first-list').addEventListener('click', () => openListDialog('new'));
 $('see-example').addEventListener('click', () => {
-  const lists = example();
-  if (!act({ type: 'import_lists', lists }, { toast: `${plural(lists.length, 'example list')} added`, undo: true })) return;
+  const lists = examplesNew();
+  if (!lists.length || !act({ type: 'import_lists', lists }, { toast: `${plural(lists.length, 'example list')} added`, undo: true })) return;
   prefs.welcome.examples = lists.map(l => l.id);
   savePrefs();
   sound.play('add');
   showHome({ fold: true });
 });
-// Settings → About: Start here again, at the top, beside whatever is there (nothing is replaced), with its hints.
+// Settings → About: Start here again, at the top, with its hints. The one already here is used (its teaching tasks
+// open again, any that are gone come back first); only when it has gone is a new one put beside whatever is there.
 $('replay-welcome').addEventListener('click', () => {
-  const was = prefs.welcome, list = plantWelcome().lists[0];
+  const ids = welcomeIds(), there = ids && state.lists.find(l => l.id === ids.list && !isGuest(l));
+  if (there) replayHere(there); else plantAgain();
   prefs.welcome.met = true;
-  if (!act([{ type: 'import_lists', lists: [list] }, { type: 'move_list', listId: list.id, beforeId: state.lists[0].id }],
-    { toast: '“Start here” is back, at the top', undo: true })) { prefs.welcome = was; return; }
+  prefs.welcome.hinted = [];
   savePrefs();
   settingsDialog.close();
   sound.play('open');
-  openList(list.id, { replace: true });
+  openList(prefs.welcome.ids.list, { replace: true });
 });
+function replayHere(list) {
+  const ids = { ...welcomeIds() }, ops = [];
+  const missing = WELCOME.filter(([kind]) => !list.tasks.some(t => t.id === ids[kind]));
+  for (const [kind, text] of missing.reverse()) { ids[kind] = crypto.randomUUID(); ops.push({ type: 'add_item', listId: list.id, id: ids[kind], text, top: true }); }
+  for (const task of list.tasks) if (task.done && hintKind(task.id)) ops.push({ type: 'update_item', listId: list.id, itemId: task.id, done: false });
+  if (state.lists[0] !== list) ops.push({ type: 'move_list', listId: list.id, beforeId: state.lists[0].id });
+  if (!ops.length) return;
+  const was = prefs.welcome.ids;
+  prefs.welcome.ids = ids;
+  if (!act(ops, { toast: '“Start here” is ready again, at the top', undo: true })) prefs.welcome.ids = was;
+}
+function plantAgain() {
+  const was = prefs.welcome, list = plantWelcome().lists[0];
+  prefs.welcome = { ...prefs.welcome, ...(was?.examples ? { examples: was.examples } : {}) };       // (the examples are not offered twice)
+  if (!act([{ type: 'import_lists', lists: [list] }, { type: 'move_list', listId: list.id, beforeId: state.lists[0].id }],
+    { toast: '“Start here” is back, at the top', undo: true })) prefs.welcome = was;
+}
 
 /* ---------- home-screen shortcuts (long-press the installed app's icon, where the phone supports it) ---------- */
 function runShortcut(kind) {

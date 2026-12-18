@@ -370,7 +370,7 @@ test('every tally and stats write keeps every field, repairs what is malformed, 
   s.stats = { cleared: 'many', days: 'none', extra: { nested: true } };
   s.tally = { swept: -3, sweeps: 2.5, lists: 'x', extra: 1 };
   validate(s);
-  assert.deepEqual([s.stats, s.tally], [{ cleared: 0 }, { swept: 0, sweeps: 0, lists: 0 }]);
+  assert.deepEqual([s.stats, s.tally], [{ cleared: 0, extra: { nested: true } }, { swept: 0, sweeps: 0, lists: 0 }], 'a stats field this version does not know is kept');
   assert.deepEqual([sweptOf(s), cleanSweepsOf(s)], [0, 0]);
   for (const junk of [null, 'lots', [1, 2], 7]) {
     s.stats = { cleared: 2 }; s.tally = junk;
@@ -550,14 +550,15 @@ test('due dates: set, change, clear; only real dates and times; a reminder needs
   assert.equal('due' in t, false);
   assert.deepEqual(validate(JSON.parse(JSON.stringify(s))), s);
 });
-test('streak: days with at least one done in a row, ending today or yesterday; kept short', () => {
+test('streak: days with at least one done, ending today or yesterday, one quiet day forgiven; kept short', () => {
   const s = initial();
   const day = n => localDay(new Date(2030, 0, 10 + n));
   for (const n of [0, 1, 2, 2]) applyOp(s, { type: 'count_done', day: day(n) });
   assert.equal(daysOf(s)[day(2)], 2);
   assert.equal(streakOf(s, day(2)), 3);
   assert.equal(streakOf(s, day(3)), 3, 'still alive the next day');
-  assert.equal(streakOf(s, day(4)), 0, 'a whole day missed');
+  assert.equal(streakOf(s, day(4)), 3, 'a whole day missed is a quiet day (see streak.test.mjs)');
+  assert.equal(streakOf(s, day(5)), 0, 'two in a row are a break');
   applyOp(s, { type: 'count_done', day: day(2), undo: true }); applyOp(s, { type: 'count_done', day: day(2), undo: true }); applyOp(s, { type: 'count_done', day: day(2), undo: true });
   assert.equal(daysOf(s)[day(2)] ?? 0, 0, 'never below zero');
   for (let n = 0; n < 40; n++) applyOp(s, { type: 'count_done', day: day(n) });

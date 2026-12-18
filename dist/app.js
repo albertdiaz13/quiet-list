@@ -2864,15 +2864,21 @@ function openSheet(dialog, { cue = 'sheet' } = {}) {
   restRoom();
   dialog.dataset.openedAt = String(performance.now());
   sheetArrive(dialog, from);
-  if (cue && !nested) cueSoft(cue);            // a sheet opened from inside a sheet is silent: the first one already spoke
+  dialog.nested = nested;
+  if (cue && !nested) cueSoft(cue);            // a sheet opened from inside a sheet is silent: the first one already spoke (and it leaves silently)
 }
 // A closing sheet is closed at once (focus, the keyboard and whatever comes next never wait for it) and is then
 // shown leaving: the same sheet, no copy, sliding off the way it came. `speed` (px/ms) is the finger's, if one threw it.
 function leaveSheet(dialog, { speed = 0 } = {}) {
-  if (!dialog.quietClose) cueSoft('dismiss');
+  if (!dialog.quietClose && !dialog.nested) cueSoft('dismiss');
   dialog.quietClose = false;
   if (!dialog.open) return null;
   const down = sheetY(dialog), height = dialog.offsetHeight, dim = Number(dialog.style.getPropertyValue('--dim') || 1);
+  // a sheet closing over another one still open (Bring your lists over Settings) drops out of the top layer under
+  // it, and would slide off unseen while the one under it lost its dimming at once: it and its dimming are lifted
+  // back up there for the length of the exit
+  const under = [...document.querySelectorAll('dialog:modal')].filter(d => d !== dialog);
+  const lift = !!HTMLElement.prototype.showPopover && under.length > 0 && under.every(d => !(Number(d.dataset.openedAt) > Number(dialog.dataset.openedAt)));
   dialog.sheetMove?.cancel();
   return () => {                                // run once the sheet has really closed
     dialog.classList.remove('dragging');
@@ -2882,6 +2888,10 @@ function leaveSheet(dialog, { speed = 0 } = {}) {
     dialog.inert = true;
     const scrim = el('div', 'sheet-scrim');
     dialog.before(scrim);
+    if (lift) {
+      scrim.popover = dialog.popover = 'manual';
+      try { scrim.showPopover(); dialog.showPopover(); } catch { scrim.removeAttribute('popover'); dialog.removeAttribute('popover'); }
+    }
     const exit = calm.matches ? [{ opacity: 1 }, { opacity: 0 }]
       : wide.matches ? [{ transform: 'none', opacity: 1 }, { transform: 'translateY(-10px) scale(0.97)', opacity: 0 }]
       : [{ transform: `translateY(${down}px)` }, { transform: `translateY(${Math.ceil(height * 1.04)}px)` }];     // (in px: a change of height may still end on the way out)
@@ -2893,7 +2903,7 @@ function leaveSheet(dialog, { speed = 0 } = {}) {
     dialog.leave = () => {
       if (over) return;
       over = true; dialog.leave = null;
-      dialog.classList.remove('leaving'); dialog.inert = false;
+      dialog.classList.remove('leaving'); dialog.inert = false; dialog.removeAttribute('popover');
       move.cancel(); scrim.remove();
     };
     afterMotion(move, () => dialog.leave?.());

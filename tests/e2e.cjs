@@ -7586,6 +7586,35 @@ const bvMarks = async page => {
       }
     }
   });
+  await run('[z-motion] A sheet closed from over Settings slides off in sight, its dimming lifting with it, and leaves as quietly as it came', devices['iPhone 13'], async page => {
+    await page.goto(base + '/#overview'); await page.waitForSelector('#lists .tile-row'); await page.waitForTimeout(400);
+    const leaving = id => page.evaluate(id => {
+      const d = document.getElementById(id), scrim = document.querySelector('.sheet-scrim');
+      return { lifted: d.matches(':popover-open'), top: Math.round(d.getBoundingClientRect().top), dimming: !!scrim?.matches(':popover-open'), settings: document.getElementById('settings-dialog').matches(':modal') };
+    }, id);
+    for (const [opener, id] of [['#bring-open', 'bring-dialog'], ['#open-trash', 'trash-dialog']]) {
+      await page.tap('#open-settings'); await page.waitForTimeout(700);
+      await page.locator(opener).scrollIntoViewIfNeeded(); await page.waitForTimeout(200);
+      await cues(page);
+      await page.locator(opener).tap(); await page.waitForTimeout(800);
+      await page.tap(`#${id} [data-close]`); await page.waitForTimeout(50);
+      const mid = await leaving(id);
+      assert.ok(mid.lifted && mid.dimming && mid.settings, `${id}: on its way out it is drawn over Settings, its dimming with it (${JSON.stringify(mid)})`);
+      assert.ok(mid.top < 600, `${id}: and it is still on its way down (${mid.top})`);
+      await page.waitForTimeout(400);
+      assert.deepEqual(await page.evaluate(() => [document.querySelectorAll('.sheet-scrim, [popover]:not(.look-veil)').length, document.querySelectorAll('dialog.leaving').length]), [0, 0], `${id}: once gone, nothing is left in the top layer`);
+      assert.deepEqual(await cueNames(page), [], `${id}: opened from inside Settings in silence, it leaves in silence`);
+      // a nested sheet closed and opened again part-way through leaving turns round where it is, and works
+      await page.locator(opener).tap(); await page.waitForTimeout(700);
+      await page.tap(`#${id} [data-close]`); await page.waitForTimeout(60);
+      await page.evaluate(opener => document.querySelector(opener).click(), opener); await page.waitForTimeout(600);
+      assert.deepEqual(await page.evaluate(id => { const d = document.getElementById(id); return [d.matches(':modal'), d.matches(':popover-open'), d.hasAttribute('popover'), d.classList.contains('leaving')]; }, id), [true, false, false, false], `${id}: opened again mid-exit, it is an ordinary open sheet`);
+      await page.keyboard.press('Escape'); await page.waitForTimeout(500);
+      await page.keyboard.press('Escape'); await page.waitForTimeout(500);
+      assert.deepEqual(await cueNames(page), ['dismiss'], 'Settings itself still says goodbye');
+      assert.equal(await page.evaluate(() => document.querySelectorAll('dialog[open]').length), 0);
+    }
+  });
 
   if (!process.env.ONLY || /account|sync/i.test(process.env.ONLY)) await accountFlows();
   running.server.close(); previewServer.close();

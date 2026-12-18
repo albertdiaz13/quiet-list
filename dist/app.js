@@ -3443,7 +3443,7 @@ $('open-settings').addEventListener('click', () => {
   // Rising from the bottom edge, the groups below the first screen cannot be seen until the sheet is up and scrolled:
   // they are drawn once its first frame is on the screen (style.css: #settings-body.later), so the frame that answers
   // the tap styles and lays out only the first. (Faded in, on a wide screen, or turned round: all at once.)
-  const later = !wide.matches && !calm.matches && !settingsDialog.classList.contains('leaving');
+  const later = !wide.matches && !calm.matches && !settingsDialog.open && !settingsDialog.classList.contains('leaving');
   $('settings-body').classList.toggle('later', later);
   openSheet(settingsDialog);
   $('settings-body').scrollTop = 0;
@@ -4992,7 +4992,7 @@ function openRewards() {
   // frame that answers the tap lays out only the part that comes into view first), and the rungs below the first
   // screen are drawn as they near the view (style.css: .rung). (Faded in, on a wide screen, or turned round on its
   // way out, the whole sheet is in view: all there at once.)
-  const later = !wide.matches && !calm.matches && !rewardsDialog.classList.contains('leaving');
+  const later = !wide.matches && !calm.matches && !rewardsDialog.open && !rewardsDialog.classList.contains('leaving');
   if ($('rw-path').children.length) paintPath(); else fillPath();
   $('rw-path').classList.toggle('unshown', later);
   openSheet(rewardsDialog);

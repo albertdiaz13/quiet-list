@@ -3368,7 +3368,7 @@ function renderSyncLine(status = {}) {
     if (status.signedOut ?? sync.isSignedOut()) { text = 'Signed out. Changes are kept on this device.'; button = 'Sign in again'; }
     else if (status.online === false) text = waiting ? `Offline. ${plural(waiting, 'change')} waiting to sync.` : 'Offline. Showing the last synced lists.';
     else text = waiting ? 'Syncing…' : `Synced to your account (${account.username}).`;
-  } else if (server && !accountsUnmet()) button = 'Sign in to sync';
+  } else if (server) button = accountsUnmet() ? '' : 'Sign in to sync';
   else text = 'Saved in this browser only. No account, no sync.';
   if (line.textContent !== text) {
     if (line.textContent && !calm.matches) line.animate([{ opacity: 0.35 }, { opacity: 1 }], { duration: 120, easing: 'linear' });
@@ -5434,6 +5434,7 @@ for (const id of ['open-settings', 'list-more']) {
 // none plays: each teaching task carries a small still arrow instead.
 const HINT_PAUSE = 1600;
 let hintTimer = 0, hinting = null, touchedAt = 0;
+const fingersDown = new Set();  // pointers still down: no hint plays under a resting finger (a lost pointerup expires after 8s)
 function hintSoon(wait = HINT_PAUSE) {
   clearTimeout(hintTimer);
   if (nextHint()) hintTimer = setTimeout(playHint, wait);
@@ -5454,7 +5455,7 @@ function playHint() {
   const next = nextHint();
   if (!next) return;
   if (document.hidden || !listOnShow() || gesture || editingId || draft || renaming || momentUp() || document.querySelector('dialog[open]')
-    || performance.now() - touchedAt < HINT_PAUSE) { hintTimer = setTimeout(playHint, HINT_PAUSE); return; }
+    || performance.now() - touchedAt < (fingersDown.size ? 8000 : HINT_PAUSE)) { hintTimer = setTimeout(playHint, HINT_PAUSE); return; }
   const li = openEl.querySelector(`.row[data-id="${CSS.escape(next.task.id)}"]`);
   const box = li?.getBoundingClientRect(), frame = scroller.getBoundingClientRect();
   if (!li || box.top < frame.top || box.bottom > frame.bottom) return;          // out of sight: it waits for the next change
@@ -5531,7 +5532,8 @@ function endHint() {
   li.classList.remove('lifted');
 }
 // A finger landing anywhere takes over at once: a hint playing stops where it is, and the next waits.
-addEventListener('pointerdown', () => { touchedAt = performance.now(); endHint(); if (nextHint()) hintSoon(); }, true);
+addEventListener('pointerdown', e => { fingersDown.add(e.pointerId); touchedAt = performance.now(); endHint(); if (nextHint()) hintSoon(); }, true);
+for (const type of ['pointerup', 'pointercancel']) addEventListener(type, e => { fingersDown.delete(e.pointerId); touchedAt = performance.now(); }, true);
 
 // Reduce Motion: a small still arrow beside each open teaching task, pointing the way of its gesture.
 const HINT_ARROWS = { right: 'M5 12h13M12.5 6.5L18 12l-5.5 5.5', add: 'M12 5v13M6.5 12.5L12 18l5.5-5.5', drag: 'M12 4.5v15M8 8.5l4-4 4 4M8 15.5l4 4 4-4',

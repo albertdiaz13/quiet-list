@@ -5601,6 +5601,65 @@ const bmSwipeTicks = async page => {
   assert.notEqual(await page.$eval('#capture .capture-plus', n => getComputedStyle(n).transform), 'none', 'the add field\'s plus still turns');
 };
 
+// [bm] The clean-sweep card, frame by frame. It is not drawn on a room that has not begun to dim; the line under its count
+//      keeps the old words while the number climbs and turns to the news once it lands; and the unlock card that follows
+//      crossfades with it in one place, the two adding up to a whole card in every frame. With Reduce Motion: the card
+//      and its news at once, a short crossfade with no travel, and a sweep on the Lists screen warms its tile for a moment.
+const bmWatchCards = page => page.evaluate(() => {
+  window.__bm = []; const t0 = performance.now();
+  const look = () => {
+    const m = document.getElementById('moment');
+    const seen = id => { const n = document.getElementById(id), s = getComputedStyle(n); return m.hidden || n.hidden || s.visibility !== 'visible' ? 0 : +s.opacity; };
+    const color = m.hidden ? '' : getComputedStyle(m.querySelector('.moment-scrim')).backgroundColor;
+    window.__bm.push({ sweep: seen('sweep-card'), unlock: seen('unlock-card'), up: !m.hidden && !document.getElementById('unlock-card').hidden,
+      scrim: m.hidden ? 0 : /\/|rgba/.test(color) ? +color.match(/([\d.]+)\)$/)[1] : 1, moved: getComputedStyle(document.getElementById('unlock-card')).transform,
+      total: document.getElementById('sweep-total').textContent, next: document.getElementById('sweep-next').textContent });
+    if (performance.now() - t0 < 4300) requestAnimationFrame(look);
+  };
+  requestAnimationFrame(look);
+});
+const bmHandOver = (frames, least) => {
+  const from = frames.findIndex(f => f.up);
+  assert.ok(from > 0, 'the unlock card follows the clean-sweep card');
+  const gaps = frames.slice(from).filter(f => f.sweep + f.unlock < least);
+  assert.deepEqual(gaps, [], 'between them, a whole card in every frame');
+  assert.deepEqual([frames.at(-1).sweep, frames.at(-1).unlock], [0, 1], 'and then the unlock card alone');
+  return frames.slice(from);
+};
+const bmCardFlow = watched(async page => {
+  await page.tap('#open .row:nth-child(1) .check'); await page.waitForTimeout(900);
+  await bmWatchCards(page);
+  await page.tap('#clear-done'); await page.waitForTimeout(4500);       // 226 to 232: past Deep Sea at 230
+  const frames = await page.evaluate(() => window.__bm);
+  const first = frames.find(f => f.sweep > 0);
+  assert.ok(first.scrim >= 0.1, `the room has begun to dim before the card is drawn (${first.scrim})`);
+  const climbing = frames.filter(f => f.sweep > 0 && f.total !== '232');
+  assert.ok(climbing.length >= 3, `the count climbs (${climbing.length} frames)`);
+  assert.deepEqual([...new Set(climbing.map(f => f.next))], ['4 to Deep Sea'], 'while it climbs, the old words');
+  assert.deepEqual([...new Set(frames.filter(f => /unlocked/.test(f.next)).map(f => f.total))], ['232'], 'the news only once the count has landed');
+  const handing = bmHandOver(frames, 0.85);
+  assert.ok(handing.some(f => f.sweep > 0.05 && f.unlock > 0.05), 'both on screen at once for a moment: one becomes the other');
+  assert.ok(handing.some(f => f.moved !== 'none'), 'the unlock card rises into place');
+});
+const bmCardCalm = watched(async page => {
+  await page.tap('#open .row:nth-child(1) .check'); await page.waitForTimeout(500);
+  await bmWatchCards(page);
+  await page.tap('#clear-done'); await page.waitForTimeout(3600);
+  const frames = await page.evaluate(() => window.__bm);
+  const first = frames.find(f => f.sweep > 0);
+  assert.deepEqual([first.total, first.next], ['232', 'Deep Sea unlocked'], 'the card comes with its number and its news in place');
+  const handing = bmHandOver(frames, 0.75);
+  assert.deepEqual([...new Set(handing.map(f => f.moved))], ['none'], 'nothing travels: a crossfade');
+  await page.tap('#unlock-later'); await page.waitForTimeout(400);
+  await page.tap('#back'); await page.waitForTimeout(800);
+  await page.focus('#lists .tile-row:nth-child(2) .tile-open');
+  await page.evaluate(() => { window.__glow = []; const t0 = performance.now(); const look = () => { const t = document.querySelector('#lists .tile-row:nth-child(2) .tile'); if (t?.classList.contains('swept')) window.__glow.push(+getComputedStyle(t, '::before').opacity); if (performance.now() - t0 < 1500) requestAnimationFrame(look); }; requestAnimationFrame(look); });
+  await page.keyboard.press('s'); await page.waitForTimeout(1600);
+  const glow = await page.evaluate(() => window.__glow);
+  assert.ok(glow.length >= 4 && Math.max(...glow) > 0.8, `a sweep on the Lists screen lights its tile (${glow.length} frames, up to ${Math.max(...glow, 0)})`);
+  assert.ok(glow.filter(o => o > 0.08 && o < 0.92).length >= 2, `and the light comes and goes softly, never a stripe switched on and off (${glow.map(o => o.toFixed(2))})`);
+});
+
 (async () => {
   const { startServer } = await import('../server/node.js');
   ({ sample } = await import('../dist/model.js'));
@@ -5728,6 +5787,8 @@ const bmSwipeTicks = async page => {
   // [bm] feel fixes
   await run('[bm] A left swipe ticks at the steps stop and again at delete; the search magnifier stays upright', { ...devices['iPhone 13'], viewport: { width: 390, height: 844 } }, bmSwipeTicks);
   await run('[bm] A double tap is one tap: circles, drafts, a list opening, sheets; the same control twice still counts', { ...devices['iPhone 13'], viewport: { width: 390, height: 844 } }, bmDoubleTapFlow);
+  await run('[bm] The clean-sweep card lands on a dimmed room, its news turns as the count lands, and it crossfades into the unlock card', { ...devices['iPhone 13'], viewport: { width: 390, height: 844 }, fixture: rewardData({ open: 1, done: 5, stats: { swept: 226, sweeps: 3 } }) }, bmCardFlow);
+  await run('[bm] Reduce Motion: the card comes with its news, hands over without travel, and a swept tile warms instead of a stripe', { ...devices['iPhone 13'], viewport: { width: 390, height: 844 }, reducedMotion: 'reduce', fixture: rewardData({ open: 1, done: 5, stats: { swept: 226, sweeps: 3 } }) }, bmCardCalm);
   if (!process.env.ONLY || /account|sync/i.test(process.env.ONLY)) await accountFlows();
   running.server.close(); previewServer.close();
   for (const r of results) console.log(r.join('  '));

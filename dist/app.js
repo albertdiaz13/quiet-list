@@ -226,13 +226,22 @@ function dueState(due, now = new Date()) {
   return 'later';
 }
 const addDays = (day, n) => { const [y, m, d] = day.split('-').map(Number); return localDay(new Date(y, m - 1, d + n)); };
+// Dates are worded by formatters made once and kept: each toLocaleDateString call makes a new one (about 60µs, and
+// a few milliseconds for the first of a session, which once fell on the tap that opens the date sheet).
+const dateFormats = new Map();
+function wordDate(date, options) {
+  const key = JSON.stringify(options);
+  let format = dateFormats.get(key);
+  if (!format) dateFormats.set(key, format = new Intl.DateTimeFormat(undefined, options));
+  return format.format(date);
+}
 function dueLabel(due, now = new Date()) {
   const today = localDay(now);
   const [y, m, d] = due.date.split('-').map(Number), date = new Date(y, m - 1, d);
   let day = due.date === today ? 'Today' : due.date === addDays(today, 1) ? 'Tomorrow' : due.date === addDays(today, -1) ? 'Yesterday'
-    : due.date > today && due.date <= addDays(today, 6) ? date.toLocaleDateString(undefined, { weekday: 'short' })
-    : date.toLocaleDateString(undefined, { day: 'numeric', month: 'short', ...(y !== now.getFullYear() ? { year: 'numeric' } : {}) });
-  if (due.time) day += ' ' + new Date(dueAt(due)).toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' });
+    : due.date > today && due.date <= addDays(today, 6) ? wordDate(date, { weekday: 'short' })
+    : wordDate(date, { day: 'numeric', month: 'short', ...(y !== now.getFullYear() ? { year: 'numeric' } : {}) });
+  if (due.time) day += ' ' + wordDate(new Date(dueAt(due)), { hour: 'numeric', minute: '2-digit' });
   return day;
 }
 function dueSummary(now = new Date()) {
@@ -937,6 +946,7 @@ function recolourBar() {
 let staleHome = false, staleList = false, catchingUp = 0;
 const whenIdle = window.requestIdleCallback ? run => requestIdleCallback(run, { timeout: 500 }) : run => setTimeout(run, 200);
 function catchUp() {
+  if (morph || unsettled) { catchingUp = -1; return; }      // (a list turning into its tile, or back: once it has settled, never mid-move: settle asks again)
   catchingUp = 0;
   if (staleHome) { staleHome = false; renderHome(); }
   if (staleList) { staleList = false; renderList(); }
@@ -1035,14 +1045,18 @@ function applyView({ later = false } = {}) {
 // above all, which restyles everything behind it) then passes it by. It sleeps once it has finished leaving and
 // is no part of a move, and wakes as it is put on show, before anything about it is read.
 const offScreen = pane => !wide.matches && pane !== (view === 'home' ? home : listPane) && !pane.matches('.under, .morphing');
+// (What is still moving on it is asked once the next frame is on the screen: asked at once, in the tap that changes
+// screens, it made the browser restyle the page there and then, before that tap's own changes were made.)
 function sleepOffScreen() {
   for (const pane of [home, listPane]) {
     if (!offScreen(pane)) { pane.classList.remove('asleep'); continue; }
-    if (!pane.classList.contains('asleep')) Promise.allSettled(pane.getAnimations().map(move => move.finished)).then(() => pane.classList.toggle('asleep', offScreen(pane)));
+    if (!pane.classList.contains('asleep')) afterPaint(() => {
+      if (offScreen(pane)) Promise.allSettled(pane.getAnimations().map(move => move.finished)).then(() => pane.classList.toggle('asleep', offScreen(pane)));
+    });
   }
 }
 // A long list's rows a screen or more out of view are passed over by styling and layout (style.css: .row.far), at
-// the height each was drawn at, from the moment the list starts folding away until it has opened again and the
+// the height each was drawn at, from the moment its rows have faded on the way back until it has opened again and the
 // page is still: leaving or waking, a long list then costs about as much as a short one. They are drawn again in
 // small steps once the list has landed (drawFar), so a screen reader finds every task as soon as nothing is moving.
 function passOverFar() {
@@ -1051,7 +1065,16 @@ function passOverFar() {
     const box = row.getBoundingClientRect();
     if (box.bottom < view.top - innerHeight || box.top > view.bottom + innerHeight) far.push([row, box.height]);
   }
-  for (const [row, height] of far) { row.style.containIntrinsicBlockSize = `${height}px`; row.classList.add('far'); }
+  return () => { for (const [row, height] of far) { row.style.containIntrinsicBlockSize = `${height}px`; row.classList.add('far'); } };
+}
+// Rows a folding list sets aside keep their place: the list is held at the height it was drawn at (its scroll
+// position with it). The rows far from where it was left are marked to be passed over when it opens again, once
+// any are set aside (everything is read first; nothing set aside is styled now).
+function letThrough({ setAside = false } = {}) {
+  const passOver = passOverFar();
+  if (setAside) { content.style.containIntrinsicBlockSize = `${content.offsetHeight}px`; listPane.classList.add('set-aside'); }
+  listPane.classList.add('let-through');
+  passOver();
 }
 function drawFar() {
   if (view !== 'list' && !wide.matches) return;
@@ -1160,6 +1183,7 @@ function settle() {
   }
   sleepOffScreen();
   drawFar();
+  if (catchingUp === -1) catchingUp = whenIdle(catchUp);
 }
 // Starts (or turns round) the move. `to`: 'list' (tile into header) or 'home' (header into tile).
 // `place`: a last change to the page (focus, scrolling the tile into view) made once both screens are held
@@ -1181,7 +1205,7 @@ function runMorph(to, tileRow, place = null) {
   was?.stop();
   listPane.classList.add('morphing');
   listPane.classList.toggle('folding', !opening);
-  if (!opening) afterPaint(() => { if (!listPane.classList.contains('folding')) return; passOverFar(); listPane.classList.add('let-through'); });
+  listPane.classList.remove('let-through', 'set-aside');     // (turned round: it lets touches through again only once this move has its rows out of the way)
   home.classList.add('under');
   place?.();
   // Both screens are now held still where they rest (neither is part-way through its own entrance), so both
@@ -1216,11 +1240,20 @@ function runMorph(to, tileRow, place = null) {
   ];
   // Around it, each from however visible it is now: opening, the header's own words wait until the title is nearly
   // home and the rows rise in (turned round, the list simply comes back); going back, they all go at once.
+  let rowsGone = null;
   around.forEach((node, i) => {
     const shown = now?.around[i];
     if (!opening) moves.push(node.animate([{ opacity: shown ?? 1 }, { opacity: 0 }], { duration: 80, easing: MOTION.out, fill: 'both' }));
     else if (node !== scroller || was) moves.push(node.animate([{ opacity: shown ?? 0 }, { opacity: 1 }], { duration: MOTION.quick, delay: node === scroller ? 0 : 140, fill: 'backwards' }));
+    if (!opening && node === scroller) rowsGone = moves.at(-1);
   });
+  // Going back, the list lets touches through to the Lists screen: a short one from the frame after the tap, a long
+  // one once its rows have faded, setting them aside first (style.css: .set-aside), so that none of them is restyled.
+  // (Letting touches through restyles every row not set aside: on a long list, a frame of a third of a second mid-fold
+  // at 4x.)
+  const folding = () => morph?.plate === plate && listPane.classList.contains('folding');
+  if (rowsGone && current().tasks.length > 20) rowsGone.finished.then(() => { if (folding()) letThrough({ setAside: true }); }, () => {});
+  else if (rowsGone) afterPaint(() => { if (folding()) letThrough(); });
   const arriving = opening && !was ? arriveList(80) : [];
   let over = false;
   const stop = () => { over = true; for (const move of moves) move.cancel(); };
@@ -1232,7 +1265,8 @@ function runMorph(to, tileRow, place = null) {
     if (!opening) home.classList.remove('under');     // (opening, the Lists screen stays as it is, covered, until the move settles)
     for (const node of listsEl.querySelectorAll('.is-source')) node.classList.remove('is-source');
     listPane.classList.add('gone');                   // (so the pane does not play its own exit now that the move has made it)
-    listPane.classList.remove('morphing', 'folding', 'let-through');
+    listPane.classList.remove('morphing', 'folding', 'let-through', 'set-aside');
+    content.style.containIntrinsicBlockSize = '';
     if (!opening) listPane.classList.toggle('asleep', offScreen(listPane));     // (in the same restyle: its rows are not restyled on the way)
     afterPaint(() => listPane.classList.remove('gone'));
     settleSoon(arriving);
@@ -2121,14 +2155,14 @@ function landOnList(target, direction, ghost, { atOnce = false } = {}) {
   announce(target.name);
 }
 // Finishes a switch: both panes glide the rest of the way, then the real list takes over.
-function settleNav(target, direction, ghost) {
+function settleNav(target, direction, ghost, width = null) {
   navBusy = true;
   navRun++;
   if (navLeft && navLeft !== ghost) { navLeft.remove(); navLeft = null; }
   gesture = 'nav';
   sound.play('nav', { index: state.lists.indexOf(target), direction });
   if (calm.matches || !ghost) { landOnList(target, direction, ghost); return; }
-  const width = listPane.offsetWidth;
+  width ??= listPane.offsetWidth;
   for (const pane of [listPane, ghost]) { pane.classList.remove('nav-drag'); pane.classList.add('nav-settle'); }
   void listPane.offsetWidth;
   listPane.style.transform = `translateX(${-direction * width}px) scale(${1 - DEPTH})`;
@@ -2163,14 +2197,17 @@ function slideToList(target, direction) {
     announce(target.name);
     return;
   }
-  const ghost = ghostPane(target);
-  ghost.style.transform = `translateX(${direction * listPane.offsetWidth}px) scale(${1 - DEPTH})`;
+  // Both panes are put where the glide starts and laid out there once; the stand-in's light is set to the real one's
+  // clock after that, when asking for it restyles nothing. (Asked first, and laid out again after, it cost the tap
+  // three passes over the page.)
+  const width = listPane.offsetWidth, ghost = ghostPane(target);
+  ghost.style.transform = `translateX(${direction * width}px) scale(${1 - DEPTH})`;
   setDepth(ghost, 1, direction);
   app.append(ghost);
-  matchClocks(ghost);
   listPane.classList.add('nav-drag');
   void ghost.offsetWidth;
-  settleNav(target, direction, ghost);
+  matchClocks(ghost);
+  settleNav(target, direction, ghost, width);
 }
 
 // (Watched on the app frame: while the open list is displaced by a drag or a glide back, a touch beside it
@@ -2803,6 +2840,16 @@ scroller.addEventListener('touchcancel', () => endPush('cancel'));
 scroller.addEventListener('scroll', () => { if (push?.active) push.frame ||= requestAnimationFrame(paintPush); }, { passive: true });
 $('back').addEventListener('click', () => { if (document.activeElement?.matches?.('input, textarea')) document.activeElement.blur(); sound.play('back'); showHome({ fold: true }); });
 $('back').addEventListener('mousedown', event => event.preventDefault());   // keeps the keyboard from bouncing before the pane leaves
+// A finger coming down on Back wakes the Lists screen out of sight (it is styled and laid out while the finger is still
+// down), so the frame that answers the tap does not wait for it. On a long list, the rows a screen or more out of view
+// are passed over from then on (as they are once the rows have faded), so that frame paints only the rows near the
+// view. A press that comes to nothing lets the screen sleep again and draws the rows again.
+$('back').addEventListener('pointerdown', () => {
+  if (wide.matches || view !== 'list') return;
+  if (!calm.matches && current().tasks.length > 20) passOverFar()();
+  if (home.classList.contains('asleep')) home.classList.remove('asleep');
+  setTimeout(() => { if (view === 'list' && !morph) { sleepOffScreen(); drawFar(); } }, 1000);
+});
 $('pager').addEventListener('click', event => {
   const dot = event.target.closest('button');
   if (!dot || dot.dataset.id === activeId) return;
@@ -2858,6 +2905,11 @@ function cueSoft(name) {
   const asked = performance.now();
   queueMicrotask(() => { if (sound.lastAt < asked - 120) sound.play(name); });
 }
+// How a sheet's own move (rising, leaving, springing home) is laid over its transform. On its own it replaces it, so
+// the compositor plays it whatever the page is doing: an added move is played on the main thread, and stood still
+// through the frame that opens a sheet (which restyles the whole page) and through any long frame after it. Only
+// over a change of height still sliding it (growSheet) is it added, so the two move as one.
+const stacking = dialog => dialog.sizing ? 'add' : 'replace';
 // A sheet rises from the bottom edge (on a wide screen it settles in from just above). The entrance belongs to
 // the act of opening, not to the sheet being open, so nothing can make it play twice.
 function sheetArrive(dialog, from = null) {
@@ -2865,7 +2917,7 @@ function sheetArrive(dialog, from = null) {
   const frames = calm.matches ? [{ opacity: 0 }, { opacity: 1 }]
     : wide.matches ? [{ opacity: 0, transform: 'translateY(-14px) scale(0.97)' }, { opacity: 1, transform: 'none' }]
     : [{ transform: from ?? 'translateY(100%)' }, { transform: 'none' }];
-  const timing = calm.matches ? { duration: 120 } : wide.matches ? { duration: MOTION.move, easing: MOTION.out } : { duration: MOTION.enter, easing: MOTION.drawer, composite: 'add' };   // (on a phone, added to a change of height still sliding it: growSheet)
+  const timing = calm.matches ? { duration: 120 } : wide.matches ? { duration: MOTION.move, easing: MOTION.out } : { duration: MOTION.enter, easing: MOTION.drawer, composite: stacking(dialog) };
   const move = dialog.sheetMove = dialog.animate(frames, timing);
   afterMotion(move, () => { if (dialog.sheetMove === move) dialog.sheetMove = null; });
 }
@@ -2921,7 +2973,7 @@ function leaveSheet(dialog, { speed = 0 } = {}) {
       : [{ transform: `translateY(${down}px)` }, { transform: `translateY(${Math.ceil(height * 1.04)}px)` }];     // (in px: a change of height may still end on the way out)
     // about two thirds of the arrival; a thrown sheet keeps the speed it was thrown at
     const duration = calm.matches ? 120 : wide.matches ? MOTION.quick : speed > 0.3 ? Math.max(140, Math.min(260, (height - down) / Math.max(speed, 1.4))) : 240;
-    const move = dialog.animate(exit, { duration, easing: MOTION.drawer, fill: 'forwards', composite: calm.matches || wide.matches ? 'replace' : 'add' });
+    const move = dialog.animate(exit, { duration, easing: MOTION.drawer, fill: 'forwards', composite: calm.matches || wide.matches ? 'replace' : stacking(dialog) });
     const fade = scrim.animate([{ opacity: dim }, { opacity: 0 }], { duration: calm.matches ? 120 : Math.max(duration, 200), easing: MOTION.out, fill: 'forwards' });
     let over = false;
     dialog.leave = () => {
@@ -3014,7 +3066,7 @@ function sheetDrag(dialog) {
       dialog.style.transform = '';
       dialog.style.removeProperty('--dim');
       if (calm.matches || Math.abs(dy) < 0.5) return;
-      const home = dialog.sheetMove = dialog.animate([{ transform: `translateY(${dy}px)` }, { transform: 'none' }], { duration: MOTION.snapFor, easing: MOTION.snap, composite: 'add' });
+      const home = dialog.sheetMove = dialog.animate([{ transform: `translateY(${dy}px)` }, { transform: 'none' }], { duration: MOTION.snapFor, easing: MOTION.snap, composite: stacking(dialog) });
       afterMotion(home, () => { if (dialog.sheetMove === home) dialog.sheetMove = null; });
     },
   };
@@ -3422,8 +3474,14 @@ $('open-settings').addEventListener('click', () => {
   // (such as sign-up being switched on) shows without reloading the app.
   if (!STANDALONE) refreshServerInfo().then(changed => { if (changed && settingsDialog.open) renderAccount(); });
   settingsStatus(storage.volatile ? 'This browser is blocking storage here, so lists will be gone when the page closes.' : '');
+  // Rising from the bottom edge, the groups below the first screen cannot be seen until the sheet is up and scrolled:
+  // they are drawn once its first frame is on the screen (style.css: #settings-body.later), so the frame that answers
+  // the tap styles and lays out only the first. (Faded in, on a wide screen, or turned round: all at once.)
+  const later = !wide.matches && !calm.matches && !settingsDialog.open && !settingsDialog.classList.contains('leaving');
+  $('settings-body').classList.toggle('later', later);
   openSheet(settingsDialog);
   $('settings-body').scrollTop = 0;
+  if (later) afterPaint(() => $('settings-body').classList.remove('later'));
 });
 $('settings-close').addEventListener('click', () => settingsDialog.close());
 $('settings-close-x').addEventListener('click', () => settingsDialog.close());
@@ -3963,7 +4021,7 @@ const accountTools = createAccountTools({
     return stored;
   },
   finish(message) { settingsDialog.close(); showToast(message); },
-  openSettings(section) { $('open-settings').click(); $(section).scrollIntoView({ block: 'start' }); },
+  openSettings(section) { $('open-settings').click(); $('settings-body').classList.remove('later'); $(section).scrollIntoView({ block: 'start' }); },
 });
 $('signup-toggle').addEventListener('click', () => { signingUp = !signingUp; $('login-error').textContent = ''; renderAccount(); });
 $('login-form').addEventListener('submit', async event => {
@@ -4172,7 +4230,9 @@ function quickDay(kind, now = new Date()) {
   if (kind === 'weekend') return addDays(today, weekday === 6 ? 0 : weekday === 0 ? 0 : 6 - weekday);
   return addDays(today, ((8 - weekday) % 7) || 7);                   // next Monday
 }
-const dayName = day => { const [y, m, d] = day.split('-').map(Number); return new Date(y, m - 1, d).toLocaleDateString(undefined, { weekday: 'short', day: 'numeric', month: 'short' }); };
+const DAY_NAME = { weekday: 'short', day: 'numeric', month: 'short' };
+const dayName = day => { const [y, m, d] = day.split('-').map(Number); return wordDate(new Date(y, m - 1, d), DAY_NAME); };
+whenIdle(() => dayName(localDay(new Date())));       // (its formatter is made while nothing is going on, not on the tap)
 function syncDueRemind() {
   const hasTime = !!$('due-time').value;
   const on = $('due-remind').getAttribute('aria-checked') === 'true';
@@ -5003,14 +5063,17 @@ function openRewards() {
   clearTimeout(note.leaving); note.hidden = true; note.removeAttribute('data-off');
   $('rewards-body').style.removeProperty('--note-room');
   renderRewards();
-  // The path is below the fold while the sheet rises from the bottom edge: it is filled in once the sheet's first
-  // frame is on the screen, so the frame that answers the tap lays out only the part that comes into view first.
-  // (Faded in, on a wide screen, or turned round on its way out, the whole sheet is in view: all there at once.)
-  const later = !wide.matches && !calm.matches && !rewardsDialog.classList.contains('leaving');
-  if (later) $('rw-path').replaceChildren(); else fillPath();
+  // The path is built once and kept: opening only repaints the rungs whose state has changed. It is below the fold
+  // while the sheet rises from the bottom edge, so it is drawn once the sheet's first frame is on the screen (the
+  // frame that answers the tap lays out only the part that comes into view first), and the rungs below the first
+  // screen are drawn as they near the view (style.css: .rung). (Faded in, on a wide screen, or turned round on its
+  // way out, the whole sheet is in view: all there at once.)
+  const later = !wide.matches && !calm.matches && !rewardsDialog.open && !rewardsDialog.classList.contains('leaving');
+  if ($('rw-path').children.length) paintPath(); else fillPath();
+  $('rw-path').classList.toggle('unshown', later);
   openSheet(rewardsDialog);
   $('rewards-body').scrollTop = 0;
-  if (later) afterPaint(fillPath);
+  if (later) afterPaint(() => $('rw-path').classList.remove('unshown'));
 }
 function renderRewards() {
   const total = sweptOf(state), to = progressTo(total), stars = starsAt(total), sweeps = cleanSweepsOf(state);
@@ -5062,12 +5125,16 @@ function phrases(words, state) {
 }
 // Each rung's state, written onto the rows already there, so choosing one never rebuilds (or moves) the list:
 // in use, unlocked (tap to use), next (with progress), or locked (and what unlocks it).
+// (A rung whose state reads as it did last time is left as it is: nothing on it is rebuilt or restyled.)
 function paintPath() {
   const total = sweptOf(state), to = progressTo(total);
   for (const li of $('rw-path').children) {
     const rung = PATH.find(r => r.kind === li.dataset.kind && r.id === li.dataset.id), kind = REWARD_KINDS[rung.kind];
     const used = choiceOf(rung.kind) === rung.id, open = canUse(rung.kind, rung.id);
     const state = used ? 'use' : open ? 'open' : rung === to.next ? 'next' : 'locked';
+    const painted = [state, total >= rung.at, open, state === 'next' ? `${to.left} ${to.share}` : ''].join();
+    if (li.painted === painted) continue;
+    li.painted = painted;
     const main = li.querySelector('.rung-main'), meta = main.querySelector('small');
     li.dataset.state = state;
     li.toggleAttribute('data-reached', total >= rung.at);

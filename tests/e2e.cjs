@@ -6505,6 +6505,181 @@ const bpRewardsPath = async page => {
   }
 };
 
+/* ---------- [z-speed] tap-to-frame: sheets on the compositor, Back on a long list ---------- */
+// One move, traced: which animations could not run on the compositor (and why: 16 is "added, not replacing"), and the
+// elements styled in each restyle and the named functions run after the frame that answered the tap, up to the
+// user-timing mark `until` (or the end). Counts, not times: the machine running the tests is shared.
+async function zTrace(page, act, { wait = 900, until = null } = {}) {
+  const cdp = await page.context().newCDPSession(page), events = [];
+  cdp.on('Tracing.dataCollected', d => events.push(...d.value));
+  const done = new Promise(resolve => cdp.once('Tracing.tracingComplete', resolve));
+  await cdp.send('Tracing.start', { categories: 'devtools.timeline,disabled-by-default-devtools.timeline,blink.animations,devtools.timeline.async,blink.user_timing', transferMode: 'ReportEvents' });
+  await page.waitForTimeout(100);
+  await act();
+  await page.waitForTimeout(wait);
+  await cdp.send('Tracing.end'); await done; await cdp.detach();
+  const key = e => e.id2?.local ?? e.id2?.global ?? e.id, named = {};
+  for (const e of events) if (e.name === 'Animation' && e.ph === 'b') named[key(e)] = e.args.data.nodeName;
+  const notComposited = events.filter(e => e.name === 'Animation' && e.args?.data?.compositeFailed).map(e => `${named[key(e)] ?? '?'} (${e.args.data.compositeFailed})`);
+  const main = events.find(e => e.name === 'thread_name' && e.args?.name === 'CrRendererMain');
+  const on = events.filter(e => e.pid === main.pid && e.tid === main.tid && e.ph === 'X').sort((a, b) => a.ts - b.ts);
+  const click = on.find(e => e.name === 'EventDispatch' && e.args?.data?.type === 'click');
+  const answered = click && on.find(e => (e.name === 'Commit' || e.name === 'Layerize') && e.ts > click.ts + click.dur);
+  const end = until ? events.find(e => e.name === until)?.ts ?? Infinity : Infinity;
+  const between = on.filter(e => answered && e.ts > answered.ts && e.ts < end);
+  const styled = between.filter(e => e.name === 'UpdateLayoutTree').map(e => e.args?.elementCount ?? 0);
+  const calls = between.filter(e => e.name === 'FunctionCall' && e.args?.data?.functionName).map(e => ({ name: e.args.data.functionName, ms: (e.tdur ?? e.dur) / 1000 }));
+  return { notComposited, styled, calls, answered: !!answered, ended: end < Infinity };
+}
+// A sheet's own moves (rising, a drag let go springing home, leaving) replace its transform, so the compositor plays
+// them whatever the page is doing: added, they were played on the main thread and stood still through the frame that
+// opens a sheet (which restyles the whole page). Each still lands where it should.
+const zSheetsComposited = async page => {
+  const sheet = '#list-dialog';
+  const { notComposited } = await zTrace(page, async () => {
+    await tapNow(page, '#list-more'); await page.waitForTimeout(700);
+    const head = await center(page, `${sheet} .sheet-head h2`);
+    const f = await hand(page); await f.down(head); await f.to({ x: head.x, y: head.y + 40 }, 8); await f.up(700);
+    assert.equal(await page.evaluate(s => document.querySelector(s).open, sheet), true, 'a short drag let go: the sheet springs home');
+    assert.equal(await page.evaluate(s => Math.round(document.querySelector(s).getBoundingClientRect().bottom), sheet), await page.evaluate(() => innerHeight), 'whole, on the bottom edge');
+    await tapNow(page, '#list-cancel-x');
+  }, { wait: 800 });
+  assert.deepEqual(notComposited.filter(name => /DIALOG/.test(name)), [], 'rising, springing home and leaving all run on the compositor');
+  assert.equal(await page.evaluate(s => document.querySelector(s).open, sheet), false);
+  assert.equal(await leftovers(page), 0, 'nothing is left behind');
+  // the Rewards sheet too, whose path is filled while it rises
+  await page.tap('#back'); await page.waitForTimeout(900);
+  const rewards = await zTrace(page, () => tapNow(page, '#open-rewards'), { wait: 800 });
+  assert.deepEqual(rewards.notComposited.filter(name => /DIALOG/.test(name)), [], 'Rewards rises on the compositor while its path is filled');
+  assert.equal(await page.evaluate(() => Math.round(document.getElementById('rewards-dialog').getBoundingClientRect().bottom)), await page.evaluate(() => innerHeight));
+};
+// Back on a 300-task list, part-way down. Pressing it wakes the Lists screen and passes over the rows a screen or more
+// away while the finger is still down (a press that comes to nothing lets it sleep again and draws them again), so the
+// frame that answers the tap paints only the near rows; once the rows have faded they are set aside, so letting touches through
+// restyles no row mid-fold, and the redraw of the screen left waits until the fold has landed. The place is kept.
+const zBackLongList = async page => {
+  await page.evaluate(() => { document.getElementById('scroller').scrollTop = 6000; }); await page.waitForTimeout(500);
+  const scrolled = await page.evaluate(() => document.getElementById('scroller').scrollTop);
+  const homeShown = () => page.evaluate(() => getComputedStyle(document.getElementById('home')).contentVisibility);
+  assert.equal(await homeShown(), 'hidden', 'the Lists screen sleeps while the list is open');
+  const back = await center(page, '#back');
+  const farRows = () => page.evaluate(() => document.querySelectorAll('#open > .row.far, #done > .row.far').length);
+  assert.equal(await farRows(), 0);
+  const press = await hand(page); await press.down(back); await page.waitForTimeout(150);
+  assert.equal(await homeShown(), 'visible', 'a finger on Back wakes the Lists screen before it lifts');
+  const passedOver = await farRows();
+  assert.ok(passedOver > 200, `and the rows a screen or more away are passed over before it lifts (${passedOver})`);
+  assert.equal(await page.getAttribute('#app', 'data-view'), 'list', '(and nothing else happens yet)');
+  await press.cancel(); await page.waitForTimeout(1400);
+  assert.equal(await homeShown(), 'hidden', 'a press that comes to nothing lets it sleep again');
+  assert.ok(await farRows() < passedOver, 'and starts drawing the rows again (a few at a time, while nothing else is going on)');
+  assert.equal(await page.evaluate(() => document.getElementById('scroller').scrollTop), scrolled, 'where it was');
+  await page.evaluate(() => {
+    const pane = document.getElementById('list');
+    window.__setAside = null;
+    let folding = false;
+    new MutationObserver(() => {
+      if (pane.classList.contains('let-through') && window.__setAside === null) window.__setAside = getComputedStyle(document.getElementById('content')).contentVisibility;
+      if (pane.classList.contains('morphing')) folding = true;
+      else if (folding) { folding = false; performance.mark('z-landed'); }
+    }).observe(pane, { attributes: true, attributeFilter: ['class'] });
+  });
+  const fold = await zTrace(page, () => tapNow(page, '#back'), { wait: 1000, until: 'z-landed' });
+  assert.ok(fold.answered && fold.ended, 'the fold was traced from the tap to its landing');
+  assert.equal(await page.evaluate(() => window.__setAside), 'hidden', 'once faded, the rows are set aside as touches go through');
+  assert.ok(Math.max(0, ...fold.styled) < 300, `nothing mid-fold restyles the rows (most elements styled at once: ${Math.max(0, ...fold.styled)}; ${fold.styled.join(' ')})`);
+  const redraws = fold.calls.filter(call => call.name === 'catchUp' && call.ms > 2).map(call => call.ms.toFixed(1));
+  assert.deepEqual(redraws, [], 'the list left is not redrawn until the fold has landed (ms)');
+  assert.equal(await page.getAttribute('#app', 'data-view'), 'home');
+  await page.tap(`#lists .tile-row[data-id="${LONG_LIST}"] .tile-open`); await page.waitForTimeout(1200);
+  assert.equal(await page.evaluate(() => document.getElementById('scroller').scrollTop), scrolled, 'opened again, it is at the same place');
+};
+// Rewards opened again, with the CPU four times slower: the path is the one already built (no rung, nor what one says,
+// rebuilt), and as the sheet rises no rung in view is drawn blank: the path is drawn before it comes into view, and a
+// rung skipped below the first screen is drawn before it is reached. Every reward stays in the accessibility tree,
+// and the last one can be reached by focus.
+const zRewardsKept = async page => {
+  await page.tap('#back'); await page.waitForTimeout(900);
+  await page.tap('#open-rewards'); await page.waitForTimeout(900);
+  await page.tap('#rewards-dialog [data-close]'); await page.waitForTimeout(800);
+  const count = await page.evaluate(() => { for (const li of document.querySelectorAll('#rw-path > li')) { li.zKept = true; li.querySelector('small').firstChild.zKept = true; } return document.querySelectorAll('#rw-path > li').length; });
+  assert.ok(count > 10, `the path was built on the first open (${count} rungs)`);
+  await page.evaluate(() => {
+    const sheet = document.getElementById('rewards-dialog'), body = document.getElementById('rewards-body'), path = document.getElementById('rw-path'), t0 = performance.now();
+    const skipped = new Map();
+    document.addEventListener('contentvisibilityautostatechange', event => skipped.set(event.target, event.skipped), true);
+    window.zBlank = []; window.zFrames = 0;
+    const look = () => {
+      if (sheet.open) {
+        window.zFrames++;
+        const view = body.getBoundingClientRect(), bottom = Math.min(view.bottom, innerHeight);
+        if (path.classList.contains('unshown')) { if (path.getBoundingClientRect().top < bottom) window.zBlank.push('the path, not drawn yet, in view'); }
+        else for (const li of path.children) {
+          const box = li.getBoundingClientRect();
+          const autoSkip = getComputedStyle(li).contentVisibility === 'auto' && skipped.get(li) !== false;
+          if (autoSkip && box.bottom > view.top && box.top < bottom) window.zBlank.push(`${li.dataset.id} at ${Math.round(box.top)} (view ${Math.round(view.top)}-${Math.round(bottom)})`);
+        }
+      }
+      if (performance.now() - t0 < 2500) requestAnimationFrame(look);
+    };
+    requestAnimationFrame(look);
+  });
+  const cdp = await page.context().newCDPSession(page);
+  await cdp.send('Emulation.setCPUThrottlingRate', { rate: 4 });
+  try { await tapNow(page, '#open-rewards'); await page.waitForTimeout(1600); }
+  finally { await cdp.send('Emulation.setCPUThrottlingRate', { rate: 1 }); await cdp.detach(); }
+  assert.ok(await page.evaluate(() => window.zFrames) > 5);
+  assert.deepEqual(await page.evaluate(() => window.zBlank), [], 'nothing in view is drawn blank as the sheet rises');
+  assert.deepEqual(await page.evaluate(() => [...document.querySelectorAll('#rw-path > li')].filter(li => !li.zKept || !li.querySelector('small').firstChild.zKept).map(li => li.dataset.id)), [],
+    'opened again, no rung (nor what one says) is rebuilt');
+  // the rungs below the first screen are still there for a screen reader, and focus reaches the last
+  const cdpAx = await page.context().newCDPSession(page);
+  const { nodes } = await cdpAx.send('Accessibility.getFullAXTree');
+  await cdpAx.detach();
+  const previews = nodes.filter(node => /^Preview /.test(node.name?.value ?? '') && !node.ignored).length;
+  assert.equal(previews, count, 'every reward\'s Preview is in the accessibility tree');
+  await page.focus('#rw-path > li:last-child .preview-btn'); await page.waitForTimeout(400);
+  assert.equal(await page.evaluate(() => document.activeElement === document.querySelector('#rw-path > li:last-child .preview-btn')), true);
+  const last = await page.evaluate(() => { const b = document.querySelector('#rw-path > li:last-child .rung-main b'), r = b.getBoundingClientRect(), v = document.getElementById('rewards-body').getBoundingClientRect(); return { drawn: b.checkVisibility({ contentVisibilityAuto: true }), inView: r.top >= v.top && r.bottom <= v.bottom, text: b.textContent }; });
+  assert.ok(last.drawn && last.inView && last.text, `the last reward, focused, is drawn in view (${JSON.stringify(last)})`);
+  await page.tap('#rewards-dialog [data-close]'); await page.waitForTimeout(700);
+  assert.equal(await leftovers(page), 0);
+};
+// Settings, with the CPU four times slower: the groups below its first screen are not drawn in the frame that answers
+// the tap, are never in view undrawn as the sheet rises, and are all drawn (and read out) once it is up.
+const zSettingsLater = async page => {
+  await page.tap('#back'); await page.waitForTimeout(900);
+  await page.evaluate(() => {
+    const sheet = document.getElementById('settings-dialog'), body = document.getElementById('settings-body'), t0 = performance.now();
+    window.zSeen = { later: 0, undrawnInView: [] };
+    document.getElementById('open-settings').addEventListener('click', () => queueMicrotask(() => { window.zSeen.atTap = body.classList.contains('later'); }), { once: true });
+    const look = () => {
+      if (sheet.open && body.classList.contains('later')) {
+        window.zSeen.later++;
+        const first = body.querySelector(':scope > section ~ section'), bottom = Math.min(body.getBoundingClientRect().bottom, innerHeight);
+        if (first.getBoundingClientRect().top < bottom) window.zSeen.undrawnInView.push(Math.round(first.getBoundingClientRect().top));
+      }
+      if (performance.now() - t0 < 2500) requestAnimationFrame(look);
+    };
+    requestAnimationFrame(look);
+  });
+  const cdp = await page.context().newCDPSession(page);
+  await cdp.send('Emulation.setCPUThrottlingRate', { rate: 4 });
+  try { await tapNow(page, '#open-settings'); await page.waitForTimeout(1600); }
+  finally { await cdp.send('Emulation.setCPUThrottlingRate', { rate: 1 }); await cdp.detach(); }
+  const seen = await page.evaluate(() => window.zSeen);
+  assert.equal(seen.atTap, true, 'the groups below the first screen wait out the frame that answers the tap');
+  assert.deepEqual(seen.undrawnInView, [], 'and are never in view undrawn');
+  assert.equal(await page.evaluate(() => [...document.querySelectorAll('#settings-body > section:not([hidden]) > h3')].every(h => h.checkVisibility({ contentVisibilityAuto: true }))
+    && !document.getElementById('settings-body').classList.contains('later')), true, 'once the sheet is up, every group is drawn');
+  const cdpAx = await page.context().newCDPSession(page);
+  const { nodes } = await cdpAx.send('Accessibility.getFullAXTree');
+  await cdpAx.detach();
+  for (const name of ['Sound and feel', 'Lists', 'About']) assert.ok(nodes.some(node => node.name?.value === name && !node.ignored), `${name} is read out`);
+  await page.tap('#settings-close-x'); await page.waitForTimeout(700);
+  assert.equal(await leftovers(page), 0);
+};
+
 /* ---------- [bv] round 8 visual fixes ---------- */
 // Lists of one warm, one cool and one pale colour, every theme earned, the first list with no icon.
 const bvLooks = () => earned({ version: 2, lists: [
@@ -7211,6 +7386,11 @@ const bvMarks = async page => {
   // [bp] speed
   await run('[bp] A 300-task list: swipe icons drawn only mid-swipe, every row read out, near rows glide, the screen out of view sleeps', { ...devices['iPhone 13'], fixture: longListData() }, bpLongList, `/#list-${LONG_LIST}`);
   await run('[bp] Rewards rising: its path is filled as the sheet comes up, never seen empty; Reduce Motion all at once', { ...devices['iPhone 13'], fixture: longListData() }, bpRewardsPath, `/#list-${LONG_LIST}`);
+  // [z-speed] tap-to-frame
+  await run('[z-speed] Sheets rise, spring home and leave on the compositor; Rewards too while its path is filled', devices['iPhone 13'], zSheetsComposited);
+  await run('[z-speed] Back on a 300-task list: woken and far rows passed over on the press, no row restyled mid-fold, the redraw after landing, the place kept', { ...devices['iPhone 13'], fixture: longListData() }, zBackLongList, `/#list-${LONG_LIST}`);
+  await run('[z-speed] Rewards opened again: its path kept, nothing in view drawn blank as it rises at 4x, every reward read out and reachable', devices['iPhone 13'], zRewardsKept);
+  await run('[z-speed] Settings at 4x: the groups below the first screen wait out the tap\'s frame, never in view undrawn, all drawn and read out once up', devices['iPhone 13'], zSettingsLater);
   // [f6] One Look and a shorter Settings: six ready-made looks (theme, task cards and surface in one tap), the fine
   // controls one tap deeper under Fine-tune, the assistant connection under Advanced, and the groups in their order.
   {

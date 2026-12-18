@@ -1888,6 +1888,16 @@ dialog.sheet.leaving { z-index: 60; pointer-events: none; }
 @keyframes ring-wave { from { opacity: 0.55; transform: none; } to { opacity: 0; transform: scale(1.42); } }
 .moment-next { display: flex; align-items: center; justify-content: center; gap: 6px; font-weight: 700; text-wrap: balance; }
 .moment-foot { margin-top: 4px; font-size: 0.875rem; color: var(--muted); }
+/* The clean-sweep card's one quiet action: Share (or Save image), a picture of the moment (share-card.js). A small
+   round button in the card's corner, so the card keeps its size and its words; seen only once the count has landed. */
+.share-btn {
+  position: absolute; top: 12px; right: 12px; width: 44px; height: 44px; border-radius: 50%; display: grid; place-items: center;
+  color: var(--ink); background: oklch(var(--ink-lc) var(--room-hue, var(--h)) / 0.08); border: 1px solid var(--edge);
+}
+.share-btn svg { width: 20px; height: 20px; margin-top: -1px; }
+.moment-card:not(.landed) .share-btn { visibility: hidden; }
+.moment-card.landed .share-btn { animation: fade-in var(--t-move) ease-out 0.45s backwards; }
+.share-btn[aria-busy="true"] { opacity: 0.55; }
 /* what was unlocked */
 #unlock-card .moment-title { font-size: 1.75rem; }
 #unlock-card .moment-next { margin-top: 8px; font-weight: 600; }

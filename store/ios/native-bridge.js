@@ -1,8 +1,8 @@
 // Quiet List's bridge to the iPhone. It is loaded only inside the Capacitor shell (store/ios), before the
 // app's own script; on the web this file does not exist and `window.QuietNative` is undefined.
 //
-// The app asks the phone for things through `window.QuietNative?.…`. Until it does, what it already asks
-// the browser for is answered natively here, with no change to the app: navigator.vibrate (haptics),
+// The app asks the phone for things through `window.QuietNative?.…` (haptics, by name: dist/haptics.js).
+// What it still asks the browser for is answered natively here, with no change to the app:
 // navigator.setAppBadge / clearAppBadge (the number on the icon) and navigator.share.
 //
 // Everything travels over Capacitor's own message channel (window.Capacitor.nativePromise), which the shell
@@ -16,15 +16,12 @@
   document.documentElement.dataset.native = 'ios';          // so the app's styles can hide what only makes sense in a browser
 
   /* ---------- haptics ---------- */
-  const TAPS = { tick: 'LIGHT', light: 'LIGHT', sweep: 'MEDIUM', medium: 'MEDIUM', heavy: 'HEAVY' };
-  const NOTES = { success: 'SUCCESS', warning: 'WARNING', error: 'ERROR' };
+  // The app's names (dist/haptics.js) as the phone's own feedback: taps for gestures, notifications for outcomes.
+  const TAPS = { tick: 'LIGHT', light: 'LIGHT', arm: 'MEDIUM', sweep: 'MEDIUM', medium: 'MEDIUM', heavy: 'HEAVY' };
+  const NOTES = { success: 'SUCCESS', cleansweep: 'SUCCESS', unlock: 'SUCCESS', warn: 'WARNING', warning: 'WARNING', error: 'ERROR' };
   function haptic(name = 'tick') {
     if (NOTES[name]) call('Haptics', 'notification', { type: NOTES[name] });
     else call('Haptics', 'impact', { style: TAPS[name] ?? 'LIGHT' });
-  }
-  // The app's buzz(ms): a short buzz is a tick, a longer one a firmer tap, a pattern (the sweep) a medium tap.
-  if (!('vibrate' in navigator)) {
-    navigator.vibrate = pattern => { haptic(Array.isArray(pattern) ? 'sweep' : pattern >= 20 ? 'medium' : 'tick'); return true; };
   }
 
   /* ---------- the number on the app's icon ---------- */

@@ -687,7 +687,8 @@ function commitDraft({ keepFocus = true } = {}) {
     const fresh = crypto.randomUUID(), closing = shrinkingRow(field.closest('.row'));
     if (act({ type: 'add_item', listId: current().id, id: fresh, text, ...(beforeId ? { beforeId } : {}) })) { id = enteringId = fresh; hand = closing; sound.play('add'); }
   }
-  render({ focus: keepFocus && id ? 't:' + id : null });
+  render();
+  if (keepFocus && id) placeFocus(content.querySelector(`[data-fk="t:${CSS.escape(id)}"]`));
   const row = id && rowOf(id);
   if (row) { row.classList.remove('entering'); hand(row); }    // (marked entering only so the redraw leaves its arrival to this)
 }
@@ -1285,7 +1286,7 @@ function showHome({ focus = true, fold = false } = {}) {
   const tileRow = listsEl.querySelector(`.tile-row[data-id="${CSS.escape(activeId)}"]`);
   const place = () => {
     if (!focus || wide.matches) return;
-    tileRow?.querySelector('.tile-open').focus({ preventScroll: true });
+    placeFocus(tileRow?.querySelector('.tile-open'));
     tileRow?.scrollIntoView({ block: 'nearest' });
   };
   if (folding && tileRow) runMorph('home', tileRow, place);
@@ -1334,8 +1335,15 @@ function route() {
 
 /* ---------- item actions ---------- */
 let usingKeyboard = false;
-addEventListener('keydown', () => { usingKeyboard = true; }, true);
+// Keys typed into a text box on a touch screen are typing, not moving about with keys: a phone's own keyboard sends
+// letters, Backspace and Enter (Tab, Escape or an arrow there is a real keyboard, and counts).
+const typedOnScreen = event => touchFirst.matches && typing(event.target) && (event.key.length === 1 || event.isComposing || /^(Enter|Backspace|Unidentified|Process)$/.test(event.key));
+addEventListener('keydown', event => { if (!typedOnScreen(event)) usingKeyboard = true; }, true);
 addEventListener('pointerdown', () => { usingKeyboard = false; }, true);
+// Focus the app moves for its own reasons (Back to the list's tile, a task just added or edited, a list just renamed)
+// keeps the place, a screen reader's too, but rings it only for someone moving about with keys. Left to itself the
+// browser rings it after any key at all, a phone keyboard's Enter included, and when nothing has been touched yet.
+function placeFocus(node) { node?.focus({ preventScroll: true, focusVisible: usingKeyboard }); }
 // A double tap is one tap. Thumbs double-tap by habit, and the first tap of the pair opens, reveals or moves
 // something, so the second comes down on whatever has just arrived under the finger: the next task's circle, a
 // task in the list being opened, the editor's text, a fresh draft, a sheet's backdrop. A touch that lands soon after
@@ -1642,7 +1650,7 @@ function finishEdit({ save = true, refocus = true } = {}) {
     hand(now);
   } else render({ flip: false });
   if (homeOnShow()) renderHome(); else staleHome = true;
-  if (refocus) document.querySelector(`[data-fk="t:${CSS.escape(taskId)}"]`)?.focus({ preventScroll: true });
+  if (refocus) placeFocus(document.querySelector(`[data-fk="t:${CSS.escape(taskId)}"]`));
 }
 
 /* ---------- touch: swipe, hold-to-drag, drag by grip ---------- */
@@ -3370,8 +3378,7 @@ function endRename(save) {
     landed?.classList.add('renamed');
     setTimeout(() => landed?.classList.remove('renamed'), 700);
   }
-  if (where === 'title') $('title').focus({ preventScroll: true });
-  else listsEl.querySelector(`.tile-row[data-id="${CSS.escape(listId)}"] .tile-open`)?.focus({ preventScroll: true });
+  placeFocus(where === 'title' ? $('title') : listsEl.querySelector(`.tile-row[data-id="${CSS.escape(listId)}"] .tile-open`));
 }
 // Press and hold: a finger or pen held still on the name. A mouse uses a double click instead.
 function watchHold(node, { selector, run, ms = 460 }) {

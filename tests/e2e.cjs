@@ -8391,6 +8391,46 @@ const bvMarks = async page => {
   await run('[z-final-b] Pull up to sweep at everyday paces (Pixel 7)', { ...devices['Pixel 7'], fixture: gestureData() }, zfbPulls);
   await run('[z-final-b] Pull up to sweep at everyday paces (iPhone 13, Reduce Motion)', { ...devices['iPhone 13'], reducedMotion: 'reduce', fixture: gestureData() }, zfbPulls);
 
+  // Focus the app moves for its own reasons (Back to the list's tile; a task added, edited or a list renamed with the
+  // phone keyboard's Enter) keeps the place for a screen reader but draws no ring for a finger, even straight after
+  // launch, when nothing has been touched yet. A real Tab still rings, and with keys the same moves ring as before.
+  const zfbFocus = page => page.evaluate(() => { const a = document.activeElement; return { on: a.matches('.tile-open') ? 'tile' : a.matches('button.text') ? 'task' : a.id || a.className, ring: a.matches(':focus-visible'), outline: getComputedStyle(a).outlineStyle }; });
+  const zfbNoRing = async (page, on, label) => assert.deepEqual(await zfbFocus(page), { on, ring: false, outline: 'none' }, label);
+  const zfbTouchFocus = async page => {
+    await page.tap('#back'); await page.waitForTimeout(900);
+    await zfbNoRing(page, 'tile', 'launched into a list, Back: the tile has the focus, with no ring');
+    await page.tap('#lists .tile-row:nth-child(1) .tile-open'); await page.waitForTimeout(900);
+    await page.tap('#thought'); await page.keyboard.type('Sample parcel to collect'); await page.keyboard.press('Enter'); await page.waitForTimeout(400);
+    await page.tap('#back'); await page.waitForTimeout(900);
+    await zfbNoRing(page, 'tile', 'a task added with Enter, then Back');
+    await page.tap('#lists .tile-row:nth-child(2) .tile-open'); await page.waitForTimeout(900);
+    assert.equal(await page.textContent('#title'), 'Sample short');
+    const below = await page.locator('#done-wrap').boundingBox();
+    await page.touchscreen.tap(195, Math.min(below.y + below.height + 50, page.viewportSize().height - 40)); await page.waitForSelector('#open .draft'); await page.waitForTimeout(400);
+    await page.keyboard.type('Sample typed below'); await page.keyboard.press('Enter'); await page.waitForTimeout(600);
+    assert.ok((await openTexts(page)).includes('Sample typed below'));
+    await zfbNoRing(page, 'task', 'typed under the last task and added with Enter: the new task has the focus, with no ring');
+    await page.tap('#open .row:nth-child(1) button.text'); await page.waitForTimeout(500);
+    await page.keyboard.type(' today'); await page.keyboard.press('Enter'); await page.waitForTimeout(600);
+    await zfbNoRing(page, 'task', 'a task edited and saved with Enter');
+    await finger(page, [await center(page, '#title')], { hold: 700 });
+    assert.equal(await page.locator('#title .rename-field').count(), 1);
+    await page.keyboard.type('Sample short, renamed'); await page.keyboard.press('Enter'); await page.waitForTimeout(600);
+    await zfbNoRing(page, 'title', 'a list renamed with Enter');
+    await page.keyboard.press('Tab'); await page.waitForTimeout(200);
+    assert.equal((await zfbFocus(page)).ring, true, 'a real Tab still shows where focus is');
+  };
+  await run('[z-final-b] No focus ring for a finger after Back, Enter in a field or a rename; a real Tab still rings (Pixel 7)', { ...devices['Pixel 7'], fixture: gestureData() }, zfbTouchFocus);
+  await run('[z-final-b] No focus ring for a finger after Back, Enter in a field or a rename (iPhone 13)', { ...devices['iPhone 13'], fixture: gestureData() }, zfbTouchFocus);
+  await run('[z-final-b] With keys at phone size, Back and Enter in a field still ring where focus lands', { viewport: { width: 390, height: 844 }, fixture: gestureData() }, async page => {
+    await page.focus('#back'); await page.keyboard.press('Enter'); await page.waitForTimeout(900);
+    assert.deepEqual(await zfbFocus(page), { on: 'tile', ring: true, outline: 'solid' }, 'Back by keys: the tile rings');
+    await page.keyboard.press('Enter'); await page.waitForTimeout(900);
+    await page.click('#open .row:nth-child(1) button.text'); await page.waitForTimeout(500);
+    await page.keyboard.type(' today'); await page.keyboard.press('Enter'); await page.waitForTimeout(600);
+    assert.deepEqual(await zfbFocus(page), { on: 'task', ring: true, outline: 'solid' }, 'saved with a real Enter: the task rings');
+  });
+
   if (!process.env.ONLY || /account|sync/i.test(process.env.ONLY)) await accountFlows();
   running.server.close(); previewServer.close();
   for (const r of results) console.log(r.join('  '));

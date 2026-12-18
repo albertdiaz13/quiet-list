@@ -954,6 +954,7 @@ dialog.sheet::backdrop { background: var(--scrim); --dim: inherit; opacity: var(
 :is(.sheet-foot, .dialog-actions) button { white-space: nowrap; }
 .btn-pair { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; margin-left: auto; }
 .btn-pair > button { flex: 1 0 auto; }
+@media (max-width: 359px) { .sheet-foot .quiet-btn { padding: 0 14px; } }      /* on the narrowest phones a word-only button gives back a little air, so Back keeps its row beside the pair */
 #settings-confirm .dialog-actions { width: fit-content; max-width: 100%; margin-left: auto; }      /* Settings' Replace confirm is a pair the same way, by style alone */
 #settings-confirm .dialog-actions > .spacer { display: none; }
 #settings-confirm .dialog-actions > button { flex: 1 0 auto; }

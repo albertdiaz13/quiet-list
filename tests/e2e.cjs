@@ -7567,6 +7567,11 @@ const bvMarks = async page => {
       const [button, footer] = [await zlOklch(page, await bvPixel(page, look.at[0], look.at[1])), await zlOklch(page, await bvPixel(page, look.at[2], look.at[3]))];
       assert.ok(Math.abs(button.l - footer.l) <= 0.12, `${theme}: a quiet well, close to the footer it sits on, not a mid-tone slab (${JSON.stringify({ button, footer })})`);
     }
+    // looking it over, Back keeps its row beside the main button: the footer is one row and the preview keeps the height
+    await page.fill('#bring-text', 'Sample trip\n- [ ] Sample pack bags\n\n# Sample house\n- [ ] Sample fix tap');
+    await page.evaluate(() => document.getElementById('bring-go').click()); await page.waitForSelector('#bring-back:not([hidden])'); await page.waitForTimeout(400);
+    const row = await page.$$eval('#bring-dialog .sheet-foot button:not([hidden])', nodes => nodes.map(n => Math.round(n.getBoundingClientRect().top)));
+    assert.ok(row.length >= 2 && new Set(row).size === 1, `Back and Bring in share one row at 320px and the largest text (${row})`);
     // Choose three keeps its pair too
     await zlGo(page, '#list-' + (await stored(page)).lists[0].id, '#open .row');
     await page.evaluate(() => document.getElementById('focus-open').click()); await page.waitForSelector('#focus-pick-dialog[open]'); await page.waitForTimeout(400);

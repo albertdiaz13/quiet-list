@@ -345,6 +345,8 @@ function measure() {
 //   quick: a move made from the keyboard, where keys repeat
 //   drop:  `lift` was carried and let go: it springs into its slot (the hand gave it momentum) and sets its lift down
 const gliding = new Map();       // node -> its glide, while one is running
+// Which side of the screen a position is a whole screen beyond, if any (-1 above, 1 below, 0 near enough to be seen).
+const offView = top => (top < -innerHeight ? -1 : top > 2 * innerHeight ? 1 : 0);
 function playFlip(before, { delay = 0, skip = null, lift = null, from = 0, quick = false, drop = false } = {}) {
   const nodes = gliders().filter(node => node.dataset.id !== skip || !node.classList.contains('row'));
   for (const glide of gliding.values()) glide.cancel();        // one still running starts again from where it is drawn (it was measured there)
@@ -371,7 +373,8 @@ function playFlip(before, { delay = 0, skip = null, lift = null, from = 0, quick
       return;
     }
     if (Math.abs(dy) <= 1) return;
-    const far = row && (was.zone !== node.parentElement || jumped.has(node) || node.dataset.id === lift);
+    if (offView(was.top) && offView(was.top) === offView(now[i].top)) return;         // never seen moving (on a long list, most rows)
+    const far = row &&(was.zone !== node.parentElement || jumped.has(node) || node.dataset.id === lift);
     if (far && Math.abs(dy) > innerHeight) { arriving.push(node); return; }          // too far to follow: it appears where it now belongs
     const glide = node.animate([{ transform: `translateY(${dy}px)` }, { transform: 'none' }],
       { duration: quick ? 120 : far ? MOTION.move + Math.min(120, Math.abs(dy) / 4) : MOTION.move, delay, easing: MOTION.ease, fill: 'backwards' });
@@ -648,6 +651,26 @@ function keptRow(task, index, openTasks) {
   rowCache.set(task.id, { sig, li: fresh });
   return fresh;
 }
+// A long list costs what is near the screen, not its length. A row a screen or more out of view, once it has been
+// drawn (so its height is known), skips its styling and layout (style.css: .row.far) and keeps the height it was
+// last drawn at: every restyle of the page (a sheet opening, Back, the room's colour) then passes it by. A row on
+// show is never one, so nothing on the screen looks different. Whatever could change a row's height without
+// redrawing it (the look, the text size, the width) has them all drawn once more.
+const farRows = window.IntersectionObserver ? new IntersectionObserver(entries => {
+  for (const { target, isIntersecting, boundingClientRect } of entries) target.classList.toggle('far', !isIntersecting && boundingClientRect.height > 0);
+}, { root: scroller, rootMargin: '100% 0px' }) : null;
+const watchedRows = new Set();
+function watchRows() {
+  if (!farRows) return;
+  for (const li of watchedRows) if (!li.isConnected) { farRows.unobserve(li); li.classList.remove('far'); watchedRows.delete(li); }
+  for (const li of [...openEl.children, ...doneEl.children]) if (!watchedRows.has(li) && li.dataset.id !== 'draft') { farRows.observe(li); watchedRows.add(li); }
+}
+function redrawFarRows() {
+  for (const li of watchedRows) if (li.classList.contains('far')) { li.classList.remove('far'); farRows.unobserve(li); farRows.observe(li); }
+}
+new MutationObserver(redrawFarRows).observe(document.documentElement, { attributeFilter: ['data-theme', 'data-size', 'data-cards', 'data-surface'] });
+let rowsWidth = innerWidth;
+addEventListener('resize', () => { if (innerWidth !== rowsWidth) { rowsWidth = innerWidth; redrawFarRows(); } });
 let paintedListId = null;        // the list the header is showing
 function renderList({ landing = false } = {}) {
   const list = current();
@@ -681,6 +704,7 @@ function renderList({ landing = false } = {}) {
   arrange(doneEl, doneTasks.map(t => keptRow(t)));
   const live = new Set(list.tasks.map(t => t.id));
   for (const id of rowCache.keys()) if (!live.has(id)) rowCache.delete(id);
+  watchRows();
 
   $('empty').hidden = openTasks.length > 0 || !!draft;
   [$('empty-title').textContent, $('empty-text').textContent] = emptyWords(list);

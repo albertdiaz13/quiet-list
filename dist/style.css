@@ -655,6 +655,10 @@ kbd { font: 600 0.8em var(--font-body); padding: 1px 6px; border-radius: 6px; ba
 /* ---------- rows: the words are the loudest thing on the screen ---------- */
 .rows { display: grid; gap: 8px; }
 .row { position: relative; border-radius: var(--r-row); }
+/* A row a screen or more out of view (script: farRows) is passed over by styling and layout at the height it was
+   last drawn at (auto: remembered whenever it is drawn; 76px is never used, as a row is drawn before it is far). */
+#open > .row, #done > .row { contain-intrinsic-block-size: auto 76px; }
+#open > .row.far, #done > .row.far { content-visibility: auto; }
 .row[data-swipe="complete"] { background: var(--accent); color: var(--on-accent); }
 .row[data-swipe="delete"] { background: var(--danger); color: var(--on-danger); }
 /* An open task has a first stop on the way left: let go there and its steps open. Further, it deletes. */

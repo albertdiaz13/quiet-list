@@ -244,6 +244,9 @@ function takeNewer() {
   // the change itself may redraw only what it touched (an edit swaps one row): the rest follows once it has
   setTimeout(() => { if (!editingId && !account) { recheckRewards(); render({ flip: false }); } });
 }
+// Stores the lists as they stand without a change (sample lists never touched are stored, so what refers to them by
+// id finds them again), on top of whatever another tab saved meanwhile, never over it.
+function keepLocal() { if (!account) { takeNewer(); store.save(state); } }
 function snapshot() { return { state: structuredClone(state), activeId, mark: account ? sync.mark() : store.mark() }; }
 
 // Applies one or more changes, saves them, and optionally offers Undo.
@@ -1431,6 +1434,7 @@ function finishEdit({ save = true, refocus = true } = {}) {
   if (!taskId) return;
   if (save && !commitEditText()) { removeTask(taskId, content.querySelector(`.row[data-id="${CSS.escape(taskId)}"]`)); return; }
   editingId = null;
+  if (!account) takeNewer();               // what another tab saved during the edit was set aside until now
   // Swap just this row so a tap that caused the blur still lands on its target.
   const li = content.querySelector(`.row[data-id="${CSS.escape(taskId)}"]`);
   const open = current().tasks.filter(t => !t.done);
@@ -5096,7 +5100,7 @@ $('focus-start').addEventListener('click', () => {
   if (!picking.length) return;
   prefs.focus = { items: picking.map(ref => ({ ...ref })), celebrated: false };
   savePrefs();
-  if (!account) store.save(state);         // sample lists that were never changed get stored now, so the session can find its tasks again
+  keepLocal();                             // the session must find its tasks again, under the same ids
   focusPick.close();
   openStage({ fresh: true });
 });
@@ -5358,7 +5362,7 @@ $('pin-toggle').addEventListener('click', () => {
   const on = prefs.pinnedId !== activeId;
   prefs.pinnedId = on ? activeId : null;
   savePrefs();
-  if (!account) store.save(state);         // as above: the pinned list must still be there, under the same id, next time
+  keepLocal();                             // the pinned list must still be there, under the same id, next time
   $('pin-toggle').setAttribute('aria-checked', String(on));
   sound.play('toggle', { on }); buzz(6);
 });

@@ -5532,6 +5532,27 @@ const baTwoTabs = async page => {
   assert.ok(saved.includes('Second from the other tab') && saved.includes('Added in the other tab'), 'and nothing the other tab added is lost');
   await page.waitForTimeout(400);
   assert.ok((await openTexts(page)).includes('Second from the other tab'), 'this tab shows it once the edit is done');
+  // an edit left without a change, then the pin switch and Focus, which store the lists without changing them
+  for (const [i, then] of ['pin', 'focus'].entries()) {
+    const text = `${then} from the other tab`;
+    await page.click(`#open .row:nth-child(${i + 2}) .text`); await page.waitForTimeout(350);
+    await addThought(other, text);
+    await page.waitForTimeout(300);
+    await page.keyboard.press('Escape'); await page.waitForTimeout(400);
+    assert.ok((await openTexts(page)).includes(text), `after an edit with no change this tab shows what the other added (${then})`);
+    if (then === 'pin') {
+      await page.click('#list-more'); await page.waitForTimeout(500);
+      await page.click('#pin-toggle'); await page.waitForTimeout(300);
+      await page.keyboard.press('Escape'); await page.waitForTimeout(400);
+    } else {
+      await page.click('#focus-open'); await page.waitForTimeout(500);
+      for (let n = 0; n < 3; n++) { await page.evaluate(() => document.querySelector('#focus-pick-list input[type=checkbox]:not(:checked)')?.click()); await page.waitForTimeout(120); }
+      await page.click('#focus-start'); await page.waitForTimeout(500);
+    }
+    assert.ok((await baStored(page)).includes(text), `${then === 'pin' ? 'the pin switch' : 'starting Focus'} keeps what the other tab added`);
+    await other.waitForTimeout(300);
+    assert.ok((await openTexts(other)).includes(text), 'and the other tab still shows it');
+  }
   await other.close();
 };
 // Signed in on a slow connection: Undo puts back everything it offered, and signing out waits for changes on their way.
@@ -5770,7 +5791,7 @@ const baListOptions = async page => {
   await run('Motion: a card opening for editing has a whole lower edge on every frame', devices['iPhone 13'], motionEditEdge);
   await run('Motion: Match phone opens in the phone\'s look before the stylesheet arrives', { ...devices['iPhone 13'], colorScheme: 'dark', theme: 'auto' }, motionAutoBoot);
   // [ba] data, sync, store, accessibility and copy
-  await run('[ba] Two signed-out tabs: an Undo or an edit in one never deletes what the other added', desktop, baTwoTabs);
+  await run('[ba] Two signed-out tabs: an Undo, an edit, the pin switch or Focus in one never deletes what the other added', desktop, baTwoTabs);
   await run('[ba] Slow connection: Undo puts back everything it offered; signing out waits for changes on their way', { ...desktop, expected: /Failed to load resource: the server responded with a status of 401/ }, baSlowConnection);
   await run('[ba] Controls and counts say task, in the right number', { ...devices['iPhone 13'], fixture: baWordsDoc }, baTaskWords);
   await run('[ba] iPhone shell: invitation links are built on the real server\'s address', devices['iPhone 13'], baShellLinks);

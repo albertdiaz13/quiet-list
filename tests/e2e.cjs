@@ -5714,6 +5714,38 @@ const motionAutoBoot = async page => {
     assert.ok(tiles.length >= 4 && tiles.every(n => n <= 3), `tile names keep to three lines (${tiles})`);
     assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), 'no sideways scroll on All lists');
   });
+  // [bl] Focus on the smallest phone: ordinary three-line tasks, while the session runs and once it is complete.
+  const blFocus = done => {
+    const id = (kind, k) => `${kind}0000000-0000-4000-8000-${String(k).padStart(12, '0')}`;
+    const texts = ['Sample call about moving the cleaning appointment to next Tuesday', 'Sample pick-up of the dry cleaning and the parcel from the post office', 'Sample email about the leaking kitchen tap and the broken blind upstairs'];
+    return { version: 2, lists: [{ id: id('c', 1), name: 'Sample home', color: 'sage', rev: 1, tasks: [...texts.map((text, k) => ({ id: id('b', k + 1), text, done, rev: 1 })), { id: id('b', 9), text: 'Sample other', done: false, rev: 1 }] }] };
+  };
+  const blFocusCards = page => page.evaluate(() => {
+    const box = document.getElementById('focus-cards').getBoundingClientRect();
+    return [...document.querySelectorAll('.focus-card')].map((c, i, all) => {
+      const r = c.getBoundingClientRect(), k = c.querySelector('.check').getBoundingClientRect(), words = c.lastElementChild.getBoundingClientRect(), next = all[i + 1]?.getBoundingClientRect();
+      return { inside: words.top >= r.top - 1 && words.bottom <= r.bottom + 1 && k.top >= r.top - 1 && k.bottom <= r.bottom + 1, apart: !next || r.bottom <= next.top + 1, inView: Math.round(Math.min(r.bottom, box.bottom) - Math.max(r.top, box.top)) };
+    });
+  });
+  for (const done of [false, true]) await run(`[bl] Focus on a 320px phone: three ordinary long tasks fit their cards${done ? ', once complete too' : ', the foot on one row'}`, { ...devices['iPhone SE'], viewport: { width: 320, height: 568 }, fixture: blFocus(done) }, async page => {
+    const doc = await stored(page), list = doc.lists[0];
+    await page.evaluate(focus => localStorage.setItem('quiet-list-ui', JSON.stringify({ focus })), { items: list.tasks.slice(0, 3).map(t => ({ listId: list.id, taskId: t.id })), celebrated: done });
+    await page.reload(); await page.waitForSelector('#open .row'); await page.waitForTimeout(450);
+    await page.evaluate(() => document.getElementById('focus-open').click()); await page.waitForTimeout(1100);
+    assert.equal(await page.evaluate(() => document.getElementById('focus-dialog').classList.contains('finished')), done);
+    const cards = await blFocusCards(page);
+    assert.deepEqual(cards.map(c => [c.inside, c.apart]), [[true, true], [true, true], [true, true]], `each card holds its words and its check, apart from the next (${JSON.stringify(cards)})`);
+    if (!done) {
+      assert.ok(cards[2].inView >= 40, `the third card is in sight (${cards[2].inView}px)`);
+      const foot = await page.$$eval('.stage-foot > button:not([hidden])', nodes => nodes.map(n => Math.round(n.getBoundingClientRect().top)));
+      assert.equal(new Set(foot).size, 1, `End session and Back to lists share a row (${foot})`);
+    }
+    // the cards scroll to the last one, which then sits whole in view
+    await page.evaluate(() => { const fc = document.getElementById('focus-cards'); fc.scrollTop = fc.scrollHeight; }); await page.waitForTimeout(200);
+    const last = await page.evaluate(() => { const r = document.querySelector('.focus-card:last-child').getBoundingClientRect(), box = document.getElementById('focus-cards').getBoundingClientRect(); return r.top >= box.top - 1 && r.bottom <= box.bottom + 1; });
+    assert.ok(last, 'the last card scrolls whole into view');
+    assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), 'no sideways scroll');
+  });
   if (!process.env.ONLY || /account|sync/i.test(process.env.ONLY)) await accountFlows();
   running.server.close(); previewServer.close();
   for (const r of results) console.log(r.join('  '));

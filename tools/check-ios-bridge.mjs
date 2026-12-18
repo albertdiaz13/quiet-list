@@ -89,7 +89,7 @@ try {
   await app.page.locator('#open .row .check').first().tap();
   await app.page.waitForTimeout(400);
   check('finishing a task asks the phone for its success haptic (the app asks QuietNative by name)', await app.asked('Haptics', 'notification', o => o.type === 'SUCCESS'));
-  await app.page.tap('#open-settings'); await app.page.waitForTimeout(500);
+  await app.page.evaluate(() => document.getElementById('open-settings').click()); await app.page.waitForTimeout(500);
   check('Settings offers the Haptics switch in the shell, though the web view cannot vibrate', await app.page.isVisible('#haptics-toggle'));
   await app.page.tap('#haptics-toggle'); await app.page.evaluate(() => { window.asked = []; });
   await app.page.evaluate(() => document.getElementById('settings-close-x').click()); await app.page.waitForTimeout(400);

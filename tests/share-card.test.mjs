@@ -19,7 +19,7 @@ function recorder() {
   });
   return { ctx, words };
 }
-const COLOURS = { pale: false, bg: '#111', ink: '#fff', muted: '#ccc', line: '#9cf', tile: '#36c', tile2: '#25b', onTile: '#fff' };
+const COLOURS = { pale: false, bg: [17, 17, 17], ink: [255, 255, 255], muted: [204, 204, 204], line: [153, 204, 255], tile: [51, 102, 204], tile2: [34, 85, 187], onTile: [255, 255, 255] };
 
 test('the words: a count, "task" or "tasks", the weekday and the name', () => {
   const words = cardWords(12, new Date(2026, 11, 17));

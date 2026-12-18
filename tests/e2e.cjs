@@ -5739,10 +5739,8 @@ const motionAutoBoot = async page => {
   await run('[f34] Share card in all ten themes, with the palest and deepest colours: words readable, the drawing drawn', devices['iPhone 13'], async page => {
     const report = await page.evaluate(async () => {
       const card = await import('./share-card.js');
-      const pixel = document.createElement('canvas').getContext('2d', { willReadFrequently: true });
-      const rgb = colour => { pixel.fillStyle = '#000'; pixel.fillRect(0, 0, 1, 1); pixel.fillStyle = colour; pixel.fillRect(0, 0, 1, 1); return [...pixel.getImageData(0, 0, 1, 1).data].slice(0, 3); };
       const lum = c => c.map(v => { v /= 255; return v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4; }).reduce((sum, v, i) => sum + v * [0.2126, 0.7152, 0.0722][i], 0);
-      const ratio = (a, b) => { const [x, y] = [lum(rgb(a)), lum(rgb(b))].sort((p, q) => q - p); return (x + 0.05) / (y + 0.05); };
+      const ratio = (a, b) => { const [x, y] = [lum(a), lum(b)].sort((p, q) => q - p); return (x + 0.05) / (y + 0.05); };
       const low = { ink: 99, muted: 99, pill: 99 }, blank = [];
       const probe = document.createElement('i'); probe.className = 'hue'; probe.hidden = true; document.body.append(probe);
       for (const theme of ['jewel', 'noir', 'neon', 'aurora', 'deepsea', 'blossom', 'moonstone', 'gilt', 'sunset', 'light']) {

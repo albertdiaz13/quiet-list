@@ -19,20 +19,25 @@ export function cardWords(count, date = new Date()) {
   };
 }
 
-// The room's colours as the app paints them, read from an element that wears the swept list's colour (class "hue").
+// The room's colours as the app paints them, read from an element that wears the swept list's colour (class "hue"),
+// each as [red, green, blue]: the picture is sRGB, and plain numbers draw the same in every browser's canvas.
 const CARD_COLOURS = { bg: '--bg', ink: '--ink', muted: '--muted', line: '--list-line', tile: '--tile', tile2: '--tile2', onTile: '--on-tile' };
 export function cardColours(probe, theme) {
   const colours = { pale: PALE_ROOMS.includes(theme) };
+  const swatch = document.createElement('canvas').getContext('2d', { willReadFrequently: true });
   for (const [name, variable] of Object.entries(CARD_COLOURS)) {
     probe.style.color = `var(${variable})`;
-    colours[name] = getComputedStyle(probe).color;
+    swatch.fillStyle = '#000';
+    swatch.fillStyle = getComputedStyle(probe).color;
+    swatch.fillRect(0, 0, 1, 1);
+    colours[name] = [...swatch.getImageData(0, 0, 1, 1).data.slice(0, 3)];
   }
   probe.style.color = '';
   return colours;
 }
 
-// The same colour, see-through (any CSS colour the canvas understands).
-const seeThrough = (colour, alpha) => `color-mix(in oklab, ${colour} ${Math.round(alpha * 100)}%, transparent)`;
+// A colour from cardColours, optionally see-through.
+const paint = ([r, g, b], alpha = 1) => `rgba(${r}, ${g}, ${b}, ${alpha})`;
 
 // The fonts the card is drawn in, loaded first; if they cannot be (offline in the preview, say), the card is drawn in
 // the fallbacks rather than waiting.
@@ -59,13 +64,13 @@ function waveRow(ctx, left, y, width, height) {
 export function drawCard(ctx, words, colours) {
   const { width: W, height: H } = CARD_SIZE, mid = W / 2;
   ctx.save();
-  ctx.fillStyle = colours.bg;
+  ctx.fillStyle = paint(colours.bg);
   ctx.fillRect(0, 0, W, H);
   // the room's one light, in the list's colour, behind the drawing
   const glow = ctx.createRadialGradient(mid, 470, 0, mid, 470, 720);
-  glow.addColorStop(0, seeThrough(colours.tile, colours.pale ? 0.42 : 0.3));
-  glow.addColorStop(0.55, seeThrough(colours.tile, colours.pale ? 0.12 : 0.08));
-  glow.addColorStop(1, seeThrough(colours.tile, 0));
+  glow.addColorStop(0, paint(colours.tile, colours.pale ? 0.42 : 0.3));
+  glow.addColorStop(0.55, paint(colours.tile, colours.pale ? 0.12 : 0.08));
+  glow.addColorStop(1, paint(colours.tile, 0));
   ctx.fillStyle = glow;
   ctx.fillRect(0, 0, W, H);
 
@@ -75,17 +80,17 @@ export function drawCard(ctx, words, colours) {
   for (const [y, height, alpha] of [[372, 66, 0.3], [480, 26, 0.6], [588, 0, 1]]) {
     ctx.globalAlpha = alpha;
     if (colours.pale) {             // a pale room: a fine edge in ink under the colour, so a pale list's line still shows (as in the app)
-      ctx.strokeStyle = seeThrough(colours.ink, 0.2); ctx.lineWidth = 26;
+      ctx.strokeStyle = paint(colours.ink, 0.2); ctx.lineWidth = 26;
       waveRow(ctx, left, y + 1.5, 624, height);
     }
-    ctx.strokeStyle = colours.line; ctx.lineWidth = 20;
+    ctx.strokeStyle = paint(colours.line); ctx.lineWidth = 20;
     waveRow(ctx, left, y, 624, height);
   }
   ctx.globalAlpha = 1;
 
   // the words
   ctx.textAlign = 'center'; ctx.textBaseline = 'alphabetic';
-  ctx.fillStyle = colours.ink;
+  ctx.fillStyle = paint(colours.ink);
   ctx.font = `800 132px ${CARD_FONT}`;
   if ('letterSpacing' in ctx) ctx.letterSpacing = '-4px';
   ctx.fillText(words.title, mid, 812, W - 120);
@@ -98,16 +103,18 @@ export function drawCard(ctx, words, colours) {
   const rest = ctx.measureText(words.cleared).width, padX = 26, gap = 20;
   const pill = number + padX * 2, line = Math.min(pill + gap + rest, W - 120), start = mid - line / 2, top = 870, tall = 80;
   const jewel = ctx.createLinearGradient(start, top, start + pill * 0.6, top + tall);
-  jewel.addColorStop(0, colours.tile); jewel.addColorStop(1, colours.tile2);
+  jewel.addColorStop(0, paint(colours.tile)); jewel.addColorStop(1, paint(colours.tile2));
   ctx.fillStyle = jewel;
-  ctx.beginPath(); ctx.roundRect(start, top, pill, tall, 28); ctx.fill();
-  ctx.fillStyle = colours.onTile; ctx.font = `800 54px ${CARD_FONT}`; ctx.textAlign = 'left';
+  ctx.beginPath();
+  if (ctx.roundRect) ctx.roundRect(start, top, pill, tall, 28); else ctx.rect(start, top, pill, tall);      // (Safari before 16: square corners)
+  ctx.fill();
+  ctx.fillStyle = paint(colours.onTile); ctx.font = `800 54px ${CARD_FONT}`; ctx.textAlign = 'left';
   ctx.fillText(words.count, start + padX, top + 58);
-  ctx.fillStyle = colours.ink; ctx.font = `700 50px ${CARD_FONT}`;
+  ctx.fillStyle = paint(colours.ink); ctx.font = `700 50px ${CARD_FONT}`;
   ctx.fillText(words.cleared, start + pill + gap, top + 58, W - 120 - pill - gap);
 
   ctx.textAlign = 'center';
-  ctx.fillStyle = colours.muted; ctx.font = `500 42px ${CARD_BODY}`;
+  ctx.fillStyle = paint(colours.muted); ctx.font = `500 42px ${CARD_BODY}`;
   ctx.fillText(words.day, mid, 1032);
 
   // the wordmark, small, at the foot
